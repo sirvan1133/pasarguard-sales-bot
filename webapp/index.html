@@ -710,15 +710,9 @@
       </div>
 
       <div class="card">
-        <div class="card-title"><span>📊 گزارش امروز و وضعیت سرورها</span><button class="btn btn-sm btn-primary" onclick="admLoadServers()">📡 بررسی سرورها</button></div>
-        <div id="admTodayReport" class="muted" style="line-height:1.8">در حال بارگذاری...</div>
-        <div id="admServersOut" style="margin-top:8px"></div>
-      </div>
-
-      <div class="card">
         <div class="card-title"><span>🔍 مدیریت و جستجوی کاربر</span></div>
         <div class="btn-row" style="margin-bottom:8px">
-          <input id="admLookupQ" placeholder="آیدی عددی تلگرام یا نام کاربری اکانت..." />
+          <input id="admLookupQ" placeholder="آیدی عددی، @یوزرنیم تلگرام یا نام کاربری..." />
           <button class="btn btn-primary btn-sm" onclick="admLookupUser()">جستجو</button>
         </div>
         <div id="admLookupOut" class="muted"></div>
@@ -1475,9 +1469,6 @@
       const cps = adm.coupons || {};
       const cKeys = Object.keys(cps);
       cBox.innerHTML = cKeys.length ? cKeys.map(k => `<div class="stat-box" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center"><span><strong>${k}</strong> (${cps[k].percent}٪)</span><button class="btn btn-danger btn-sm" onclick="admDelCoupon('${k}')">🗑</button></div>`).join('') : '<div class="muted">کد تخفیفی نیست.</div>';
-      const tr = adm.today_report || {};
-      const trBox = document.getElementById('admTodayReport');
-      if (trBox) trBox.innerHTML = `✅ سفارش‌های ۲۴ ساعت اخیر: <strong>${tr.approved_count || 0}</strong> | 💰 فروش امروز: <strong>${(tr.approved_toman || 0).toLocaleString()} ت</strong> | ⏳ معلق: <strong>${tr.pending_count || 0}</strong>`;
       const rBox = document.getElementById('admResellersList');
       const rList = adm.resellers || [];
       if (rBox) rBox.innerHTML = rList.length ? rList.map(r => `<div class="stat-box" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center"><span><strong>${r.user_id}</strong> • تعرفه: ${r.custom_price_per_gb ? Number(r.custom_price_per_gb).toLocaleString() + ' ت' : 'پیش‌فرض'} • ${r.accounts_created} اکانت (${r.total_gb_sold}GB)</span><button class="btn btn-danger btn-sm" onclick="admDelReseller(${r.user_id})">🗑</button></div>`).join('') : '<div class="muted">نماینده‌ای ثبت نشده است.</div>';
@@ -1552,17 +1543,6 @@
         document.getElementById('admWalDelta').value = '';
       } catch (e) { showToast('❌ ' + e.message); }
     }
-    async function admLoadServers() {
-      const box = document.getElementById('admServersOut');
-      box.innerHTML = '<div class="muted">⏳ در حال بررسی...</div>';
-      try {
-        const res = await api('admin/servers_status', 'POST', {});
-        const s = res.system || {};
-        const nodes = res.nodes || [];
-        box.innerHTML = `<div class="stat-box" style="margin-bottom:6px">🟢 فعال: <strong>${s.active_users || 0}</strong> | 🌐 آنلاین: <strong>${s.online_users || 0}</strong> | 👥 کل: <strong>${s.total_user || 0}</strong></div>` +
-          nodes.map(n => `<div class="stat-box" style="margin-bottom:4px;display:flex;justify-content:space-between"><span>${n.name} (${n.address})</span><strong>${n.status}</strong></div>`).join('');
-      } catch (e) { box.innerHTML = `<div class="muted">❌ ${e.message}</div>`; }
-    }
     async function admLookupUser() {
       const q = document.getElementById('admLookupQ').value.trim();
       const box = document.getElementById('admLookupOut');
@@ -1574,7 +1554,7 @@
           const p = res.panel_user;
           box.innerHTML = `<div class="stat-box">🆔 <strong>${p.username}</strong> (${p.status})<div class="muted">مصرف: ${p.used_gb} / ${p.limit_gb || '∞'} GB</div></div>`;
         } else {
-          box.innerHTML = `<div class="stat-box">👤 کاربر <strong>${res.user_id}</strong> | موجودی: <strong>${(res.balance || 0).toLocaleString()} ت</strong> | سفارش‌ها: <strong>${res.orders_count}</strong> | نماینده: <strong>${res.is_reseller ? 'بله' : 'خیر'}</strong> | سرویس‌ها: <strong>${(res.subs || []).length}</strong></div>`;
+          box.innerHTML = `<div class="stat-box">👤 کاربر <strong>${res.user_id}</strong>${res.username ? ' (@' + res.username + ')' : ''} | موجودی: <strong>${(res.balance || 0).toLocaleString()} ت</strong> | سفارش‌ها: <strong>${res.orders_count}</strong> | نماینده: <strong>${res.is_reseller ? 'بله' : 'خیر'}</strong> | سرویس‌ها: <strong>${(res.subs || []).length}</strong></div>`;
         }
       } catch (e) { box.innerHTML = `❌ ${e.message}`; }
     }

@@ -513,11 +513,6 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         for k, v in bot.load_json(bot.RESELLERS_PATH).items()
                         if v.get("active")
                     ],
-                    "today_report": (lambda day_ts: {
-                        "approved_count": sum(1 for o in appr_list if int(o.get("created_at") or 0) >= day_ts),
-                        "approved_toman": sum(int(o.get("total_toman") or 0) for o in appr_list if int(o.get("created_at") or 0) >= day_ts),
-                        "pending_count": sum(1 for o in pend_list if int(o.get("created_at") or 0) >= day_ts),
-                    })(int(time.time()) - 86400),
                 }
             self._send_json(200, {
                 "user": {
@@ -724,20 +719,37 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if path == "/vpnapp/api/admin/user_lookup":
                 q = str(body.get("query") or "").strip()
                 if not q:
-                    return self._send_json(400, {"error": "آیدی عددی یا نام کاربری اکانت را وارد کنید"})
+                    return self._send_json(400, {"error": "آیدی عددی، @یوزرنیم تلگرام یا نام کاربری اکانت را وارد کنید"})
                 orders = bot.load_json(bot.ORDERS_PATH)
-                if q.isdigit():
-                    t_uid = int(q)
+                users = bot.load_json(bot.USERS_PATH)
+                t_uid = int(q) if q.isdigit() else 0
+                if not t_uid:
+                    q_un = q.lstrip("@").lower()
+                    for k, urec in users.items():
+                        if str(urec.get("username") or "").lstrip("@").lower() == q_un and str(k).isdigit():
+                            t_uid = int(k)
+                            break
+                    if not t_uid:
+                        for o in orders.values():
+                            if str(o.get("username") or "").lstrip("@").lower() == q_un and o.get("user_id"):
+                                t_uid = int(o["user_id"])
+                                break
+                if t_uid:
                     u_orders = [o for o in orders.values() if int(o.get("user_id") or 0) == t_uid]
                     subs = fetch_user_subs(env, t_uid)
+                    urec = users.get(str(t_uid), {})
                     return self._send_json(200, {
                         "user_id": t_uid,
+                        "username": urec.get("username", ""),
                         "balance": bot.get_wallet_balance(t_uid),
                         "is_reseller": bool(bot.get_reseller(t_uid)),
                         "orders_count": len(u_orders),
                         "subs": subs,
                     })
-                pu = bot.panel_request(env, f"/api/user/{urllib.parse.quote(q)}")
+                try:
+                    pu = bot.panel_request(env, f"/api/user/{urllib.parse.quote(q.lstrip('@'))}")
+                except Exception:
+                    pu = None
                 if not pu or not pu.get("username"):
                     return self._send_json(404, {"error": "کاربر یا اکانت یافت نشد"})
                 used_gb = round((pu.get("used_traffic") or 0) / (1024 ** 3), 2)
@@ -782,20 +794,6 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 finally:
                     zp.unlink(missing_ok=True)
                 return self._send_json(200, {"message": f"♻️ بازیابی انجام شد: {restored} فایل بازگردانی و {skipped} فایل رد شد"})
-            if path == "/vpnapp/api/admin/servers_status":
-                sys_info = bot.panel_request(env, "/api/system")
-                nodes = bot.panel_request(env, "/api/nodes?limit=100").get("nodes", [])
-                return self._send_json(200, {
-                    "system": {
-                        "active_users": int(sys_info.get("active_users", 0)),
-                        "online_users": int(sys_info.get("online_users", 0)),
-                        "total_user": int(sys_info.get("total_user", 0)),
-                    },
-                    "nodes": [
-                        {"name": n.get("name", "-"), "address": n.get("address", ""), "status": n.get("status", "")}
-                        for n in nodes
-                    ],
-                })
             if path == "/vpnapp/api/admin/update_bot":
                 repo_dir = Path(__file__).resolve().parent
                 res = subprocess.run(["git", "pull", "origin", "main"], cwd=str(repo_dir), capture_output=True, text=True, timeout=20)

@@ -1168,7 +1168,7 @@ def show_reseller_panel(token: str, chat_id: int, env: dict[str, str], user_id: 
         "inline_keyboard": [
             [{"text": "➕ ساخت اکانت جدید", "callback_data": "res_create"}, {"text": "📦 ساخت گروهی (Bulk)", "callback_data": "res_bulk"}],
             [{"text": "📋 اکانت‌های من (نمایندگی)", "callback_data": "res_list"}, {"text": "👛 شارژ کیف پول", "callback_data": "wallet_topup"}],
-            [{"text": "📜 گزارش تراکنش‌ها", "callback_data": "wallet_ledger"}, {"text": "📡 وضعیت سرورها", "callback_data": "res_nodes"}],
+            [{"text": "📜 گزارش تراکنش‌ها", "callback_data": "wallet_ledger"}],
             [{"text": "🤖 ربات اختصاصی من (White-Label)", "callback_data": "res_subbot"}],
             [{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}],
         ]
@@ -1622,7 +1622,7 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
         [{"text": "🔍 مدیریت کاربر", "callback_data": "adm_find_user"}, {"text": "👛 شارژ دستی کیف‌پول", "callback_data": "adm_wallet"}],
         [{"text": "💼 مدیریت نمایندگان", "callback_data": "adm_resellers"}, {"text": "💵 قیمت گیگ نماینده", "callback_data": "adm_set:reseller_price_per_gb"}],
         [{"text": "📦 حداقل گیگ نمایندگی", "callback_data": "adm_set:reseller_min_gb"}, {"text": "🎯 سقف گیگ اکانت نماینده", "callback_data": "adm_set:reseller_max_gb_per_acc"}],
-        [{"text": "📢 پیام همگانی", "callback_data": "adm_broadcast"}, {"text": "📊 گزارش امروز", "callback_data": "adm_report_today"}],
+        [{"text": "📢 پیام همگانی", "callback_data": "adm_broadcast"}],
     ])
     if not tenant:
         kb_rows.extend([
@@ -1635,7 +1635,7 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
         [{"text": "📦 بسته‌های حجم پیش‌فرض", "callback_data": "adm_set:gb_options"}, {"text": "⚡ حالت کارت‌به‌کارت", "callback_data": "adm_cycle_card_mode"}],
         [{"text": "🏅 حداقل خرید مشتری قدیمی", "callback_data": "adm_set:trusted_min_orders"}],
         [{"text": "🛠 روشن/خاموش تعمیر", "callback_data": "adm_toggle_maint"}, {"text": "📝 متن پیام تعمیر", "callback_data": "adm_set:maintenance_msg"}],
-        [{"text": "⏰ هشدار سفارش معوق", "callback_data": "adm_set:pending_alert_minutes"}, {"text": "📡 وضعیت سرورها", "callback_data": "adm_nodes"}],
+        [{"text": "⏰ هشدار سفارش معوق", "callback_data": "adm_set:pending_alert_minutes"}],
         [{"text": f"🎛 حالت منو: { {'both': 'کیبورد + شیشه‌ای', 'inline': 'فقط شیشه‌ای', 'keyboard': 'فقط کیبوردی'}.get(get_user_menu_mode(0, env), 'فقط شیشه‌ای') }", "callback_data": "menu_mode"}],
     ])
     if not tenant:
@@ -3553,30 +3553,6 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             sign = "+" if d > 0 else ""
             lines.append(f"• <code>{dt_s}</code> | <b>{sign}{d:,}</b> ت | مانده: <code>{int(e['balance']):,}</code> | {html.escape(str(e.get('note', '')))}")
         send_message(token, chat_id, "\n".join(lines), env=env, user_id=user_id)
-        return
-
-    if data in ("adm_nodes", "res_nodes"):
-        if data == "adm_nodes" and user_id not in get_admin_ids(env):
-            return
-        if data == "res_nodes" and not get_reseller(user_id):
-            return
-        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
-        try:
-            nodes = panel_request(env, "/api/nodes?limit=100").get("nodes", [])
-            mask_ip = (data == "res_nodes") or is_tenant_bot(env)
-            online = sum(1 for n in nodes if n.get("status") == "connected")
-            lines = [f"📡 <b>وضعیت سرورها</b> (🟢 {online} آنلاین از {len(nodes)})\n"]
-            for idx, n in enumerate(nodes, 1):
-                name = str(n.get("name") or f"Server {idx}")
-                if mask_ip:
-                    name = re.sub(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", "***", name).strip()
-                    if not name or name == "***":
-                        name = f"سرور #{idx}"
-                ic = "🟢 آنلاین" if n.get("status") == "connected" else f"🔴 {n.get('status') or 'قطع'}"
-                lines.append(f"• <b>{html.escape(name)}</b>: {ic}")
-            send_message(token, chat_id, "\n".join(lines), env=env, user_id=user_id)
-        except Exception as e:
-            send_message(token, chat_id, f"❌ خطا در دریافت وضعیت سرورها: {html.escape(str(e))}", env=env, user_id=user_id)
         return
 
     if data == "wallet_transfer":
