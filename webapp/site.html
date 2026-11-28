@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FreeNetwork Cloud | زیرساخت شبکه ابری و اتصال پرسرعت</title>
-  <meta name="description" content="سرویس شبکه ابری پرسرعت، پایدار و ایمن با تحویل آنی، پشتیبانی ۲۴ ساعته و بهینه‌سازی مسیر ارتباطی برای تمام دستگاه‌ها." />
+  <title>FreeNetwork | سرویس VPN پرسرعت و اختصاصی</title>
+  <meta name="description" content="خرید VPN پرسرعت و پایدار V2Ray / VLESS با تحویل آنی، پشتیبانی ۲۴ ساعته و پرداخت ریالی و تتر." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
@@ -12,9 +12,9 @@
     :root {
       --bg: #070b18;
       --bg2: #0d1328;
-      --card: rgba(255, 255, 255, 0.055);
-      --card2: rgba(255, 255, 255, 0.085);
-      --line: rgba(255, 255, 255, 0.09);
+      --card: rgba(255, 255, 255, 0.048);
+      --card2: rgba(255, 255, 255, 0.08);
+      --line: rgba(255, 255, 255, 0.085);
       --tx: #eef2ff;
       --mut: #8b93b5;
       --a1: #7c5cff;
@@ -22,7 +22,7 @@
       --ok: #34e3a1;
       --warn: #ffb020;
       --grad: linear-gradient(135deg, var(--a1), var(--a2));
-      --sh: 0 22px 48px -20px rgba(0, 0, 0, 0.85);
+      --sh: 0 24px 54px -22px rgba(0, 0, 0, 0.85);
       --r: 22px;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -31,68 +31,76 @@
       font-family: 'Vazirmatn', system-ui, sans-serif;
       background: var(--bg);
       color: var(--tx);
-      line-height: 1.75;
+      line-height: 1.8;
       overflow-x: hidden;
       min-height: 100vh;
     }
 
-    /* Aurora Background */
+    /* Aurora + Grid */
     .aurora { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
-    .blob { position: absolute; border-radius: 50%; filter: blur(85px); opacity: .38; animation: float 18s ease-in-out infinite; }
-    .b1 { width: 420px; height: 420px; background: #6d3bff; top: -140px; right: -100px; }
-    .b2 { width: 380px; height: 380px; background: #00b3ff; top: 32%; left: -150px; animation-delay: -6s; }
-    .b3 { width: 340px; height: 340px; background: #ff3d9a; bottom: -140px; right: 15%; animation-delay: -11s; opacity: .26; }
+    .blob { position: absolute; border-radius: 50%; filter: blur(90px); opacity: .36; animation: float 18s ease-in-out infinite; }
+    .b1 { width: 420px; height: 420px; background: #6d3bff; top: -150px; right: -100px; }
+    .b2 { width: 380px; height: 380px; background: #00b3ff; top: 36%; left: -160px; animation-delay: -6s; }
+    .b3 { width: 320px; height: 320px; background: #ff3d9a; bottom: -140px; right: 20%; animation-delay: -11s; opacity: .24; }
     @keyframes float { 0%,100%{transform:translate(0,0) scale(1)} 33%{transform:translate(-35px,40px) scale(1.1)} 66%{transform:translate(35px,-25px) scale(.92)} }
     .grid-bg {
       position: fixed; inset: 0; z-index: 0; pointer-events: none;
-      background-image: linear-gradient(rgba(255,255,255,.026) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.026) 1px, transparent 1px);
-      background-size: 42px 42px;
-      mask-image: radial-gradient(circle at 50% 0%, #000, transparent 78%);
+      background-image: linear-gradient(rgba(255,255,255,.024) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.024) 1px, transparent 1px);
+      background-size: 44px 44px;
+      mask-image: radial-gradient(circle at 50% 0%, #000, transparent 76%);
     }
 
-    .wrap { position: relative; z-index: 1; max-width: 1140px; margin: 0 auto; padding: 0 20px; }
+    .wrap { position: relative; z-index: 1; max-width: 1060px; margin: 0 auto; padding: 0 20px; }
+
+    /* Reveal animation */
+    .reveal { opacity: 0; transform: translateY(24px); transition: opacity .65s cubic-bezier(.2,.8,.2,1), transform .65s cubic-bezier(.2,.8,.2,1); }
+    .reveal.in { opacity: 1; transform: none; }
 
     /* Navbar */
     .nav {
-      position: sticky; top: 12px; z-index: 50;
-      margin: 12px auto 0; max-width: 1100px;
-      background: rgba(14, 19, 40, 0.74);
-      border: 1px solid var(--line); border-radius: 20px;
+      position: sticky; top: 14px; z-index: 50;
+      margin: 14px auto 0; max-width: 1020px;
+      background: rgba(14, 19, 40, 0.72);
+      border: 1px solid var(--line); border-radius: 18px;
       backdrop-filter: blur(18px) saturate(160%);
-      padding: 10px 18px;
+      padding: 10px 16px;
       display: flex; align-items: center; justify-content: space-between; gap: 16px;
       box-shadow: var(--sh);
+      animation: drop .6s cubic-bezier(.2,.8,.2,1) both;
     }
-    .brand { display: flex; align-items: center; gap: 11px; text-decoration: none; color: var(--tx); }
+    @keyframes drop { from { opacity: 0; transform: translateY(-16px); } to { opacity: 1; transform: none; } }
+    .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--tx); }
     .logo {
-      width: 40px; height: 40px; border-radius: 13px; background: var(--grad);
-      display: grid; place-items: center; font-weight: 900; font-size: 16px; color: #fff;
-      box-shadow: 0 8px 20px -8px var(--a1);
+      width: 38px; height: 38px; border-radius: 12px; background: var(--grad);
+      display: grid; place-items: center; font-weight: 900; font-size: 15px; color: #fff;
+      position: relative; box-shadow: 0 8px 20px -8px var(--a1);
     }
-    .brand-txt b { display: block; font-size: 15px; font-weight: 800; line-height: 1.2; }
+    .logo::after {
+      content: ""; position: absolute; inset: -3px; border-radius: 15px;
+      border: 1.5px solid transparent; background: var(--grad) border-box;
+      -webkit-mask: linear-gradient(#000 0 0) padding-box, linear-gradient(#000 0 0);
+      -webkit-mask-composite: xor; mask-composite: exclude;
+      opacity: .55; animation: spinb 5s linear infinite;
+    }
+    @keyframes spinb { to { filter: hue-rotate(360deg); } }
+    .brand-txt b { display: block; font-size: 14.5px; font-weight: 800; line-height: 1.2; }
     .brand-txt span { font-size: 11px; color: var(--mut); }
-    .nav-links { display: flex; align-items: center; gap: 22px; }
-    .nav-links a {
-      color: var(--mut); text-decoration: none; font-size: 13.5px; font-weight: 600;
-      transition: color .2s ease;
-    }
+    .nav-links { display: flex; align-items: center; gap: 24px; }
+    .nav-links a { color: var(--mut); text-decoration: none; font-size: 13px; font-weight: 600; transition: color .2s ease; }
     .nav-links a:hover { color: #fff; }
-    .nav-actions { display: flex; align-items: center; gap: 10px; }
+    .nav-actions { display: flex; align-items: center; gap: 8px; }
     .menu-btn {
       display: none; background: var(--card2); border: 1px solid var(--line);
-      color: #fff; width: 40px; height: 40px; border-radius: 12px; font-size: 18px; cursor: pointer;
+      color: #fff; width: 38px; height: 38px; border-radius: 11px; font-size: 17px; cursor: pointer;
     }
     .mobile-drawer {
       display: none; flex-direction: column; gap: 8px;
-      margin: 10px auto 0; max-width: 1100px;
+      margin: 8px auto 0; max-width: 1020px;
       background: rgba(14, 19, 40, 0.92); border: 1px solid var(--line);
-      border-radius: 18px; padding: 14px; backdrop-filter: blur(18px);
+      border-radius: 16px; padding: 12px; backdrop-filter: blur(18px);
     }
-    .mobile-drawer.open { display: flex; }
-    .mobile-drawer a {
-      color: var(--tx); text-decoration: none; font-size: 14px; font-weight: 600;
-      padding: 8px 10px; border-radius: 10px; background: var(--card);
-    }
+    .mobile-drawer.open { display: flex; animation: drop .25s ease; }
+    .mobile-drawer a { color: var(--tx); text-decoration: none; font-size: 13.5px; font-weight: 600; padding: 9px 12px; border-radius: 10px; background: var(--card); }
 
     /* Buttons */
     .btn {
@@ -100,134 +108,140 @@
       border: none; border-radius: 14px; padding: 12px 22px;
       font-family: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer;
       color: #fff; text-decoration: none; position: relative; overflow: hidden;
-      transition: transform .18s cubic-bezier(.34,1.56,.64,1), box-shadow .2s ease;
+      transition: transform .2s cubic-bezier(.34,1.56,.64,1), box-shadow .25s ease;
     }
-    .btn:active { transform: scale(.95); }
-    .btn-grad { background: var(--grad); box-shadow: 0 12px 26px -12px var(--a1); }
+    .btn:active { transform: scale(.94); }
+    .btn-grad { background: var(--grad); box-shadow: 0 12px 28px -12px var(--a1); }
     .btn-grad::after {
       content: ""; position: absolute; top: 0; bottom: 0; width: 45%;
-      background: linear-gradient(90deg, transparent, rgba(255,255,255,.32), transparent);
+      background: linear-gradient(90deg, transparent, rgba(255,255,255,.36), transparent);
       animation: shine 2.8s infinite; transform: skewX(-20deg); pointer-events: none;
     }
     @keyframes shine { 0%{right:-60%} 60%,100%{right:130%} }
     .btn-ghost { background: var(--card2); border: 1px solid var(--line); }
     .btn-sm { padding: 9px 16px; font-size: 12.5px; border-radius: 12px; }
+    .ripple { position: absolute; border-radius: 50%; background: rgba(255,255,255,.4); transform: scale(0); animation: rip .55s ease-out; pointer-events: none; }
+    @keyframes rip { to { transform: scale(4); opacity: 0; } }
 
-    /* Notice */
     .notice-bar {
-      margin-top: 16px; border-radius: 16px; padding: 11px 16px;
+      margin-top: 18px; border-radius: 14px; padding: 10px 16px;
       background: linear-gradient(135deg, rgba(255,176,32,.18), rgba(124,92,255,.16));
       border: 1px solid rgba(255,176,32,.4);
-      font-size: 13px; font-weight: 700; text-align: center;
-      display: none;
+      font-size: 12.5px; font-weight: 700; text-align: center; display: none;
     }
 
-    /* Hero */
+    /* Minimal Hero */
     .hero {
-      display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 28px; align-items: center;
-      padding: 46px 0 36px;
+      display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 36px; align-items: center;
+      padding: 64px 0 46px;
     }
     .pill {
       display: inline-flex; align-items: center; gap: 8px;
-      font-size: 12px; font-weight: 700; padding: 6px 14px; border-radius: 999px;
-      background: rgba(52, 227, 161, 0.14); color: var(--ok);
-      border: 1px solid rgba(52, 227, 161, 0.28); margin-bottom: 16px;
+      font-size: 11.5px; font-weight: 700; padding: 6px 13px; border-radius: 999px;
+      background: rgba(52, 227, 161, 0.13); color: var(--ok);
+      border: 1px solid rgba(52, 227, 161, 0.28); margin-bottom: 18px;
     }
     .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); animation: pulse 1.6s infinite; }
-    @keyframes pulse { 0%,100%{box-shadow:0 0 0 0 rgba(52,227,161,.6)} 50%{box-shadow:0 0 0 7px rgba(52,227,161,0)} }
-    .hero h1 { font-size: clamp(26px, 4vw, 44px); font-weight: 900; line-height: 1.35; margin-bottom: 14px; }
+    @keyframes pulse { 0%,100%{box-shadow:0 0 0 0 rgba(52,227,161,.65)} 50%{box-shadow:0 0 0 7px rgba(52,227,161,0)} }
+    .hero h1 { font-size: clamp(28px, 4.2vw, 46px); font-weight: 900; line-height: 1.32; margin-bottom: 14px; letter-spacing: -.3px; }
     .hero h1 span { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
-    .hero p { color: var(--mut); font-size: 15px; max-width: 540px; margin-bottom: 24px; }
-    .hero-btns { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 26px; }
-    .trust-row { display: flex; flex-wrap: wrap; gap: 20px; font-size: 12.5px; color: var(--mut); }
-    .trust-row div { display: flex; align-items: center; gap: 6px; }
+    .hero p { color: var(--mut); font-size: 15px; max-width: 490px; margin-bottom: 26px; }
+    .hero-btns { display: flex; flex-wrap: wrap; gap: 12px; }
 
-    /* Cards */
+    /* Cards & Status Widget */
     .card {
       background: var(--card); border: 1px solid var(--line); border-radius: var(--r);
       padding: 22px; backdrop-filter: blur(16px); box-shadow: var(--sh);
+      transition: transform .25s cubic-bezier(.2,.8,.2,1), border-color .25s ease;
     }
-    .status-card { position: relative; overflow: hidden; }
+    .status-card { position: relative; overflow: hidden; animation: floatCard 6s ease-in-out infinite; }
+    @keyframes floatCard { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-6px)} }
     .node-row {
       display: flex; align-items: center; justify-content: space-between;
       padding: 11px 14px; border-radius: 14px; background: var(--card2);
-      border: 1px solid var(--line); margin-bottom: 10px; font-size: 13px;
+      border: 1px solid var(--line); margin-bottom: 9px; font-size: 13px;
     }
-    .node-row:last-child { margin-bottom: 0; }
-    .lat { color: var(--ok); font-weight: 800; font-size: 12.5px; dir: ltr; }
+    .node-row:last-of-type { margin-bottom: 0; }
+    .lat { display: inline-flex; align-items: center; gap: 6px; color: var(--ok); font-weight: 800; font-size: 12px; dir: ltr; }
+    .bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
+    .bars i { width: 3px; border-radius: 2px; background: var(--ok); animation: eq 1.4s ease-in-out infinite; }
+    .bars i:nth-child(1) { height: 5px; animation-delay: 0s; }
+    .bars i:nth-child(2) { height: 9px; animation-delay: .2s; }
+    .bars i:nth-child(3) { height: 12px; animation-delay: .4s; }
+    @keyframes eq { 0%,100%{opacity:.55;transform:scaleY(.7)} 50%{opacity:1;transform:scaleY(1.1)} }
 
     /* Sections */
-    .sec { padding: 34px 0; }
-    .sec-head { text-align: center; margin-bottom: 26px; }
-    .sec-head h2 { font-size: clamp(20px, 3vw, 28px); font-weight: 800; margin-bottom: 6px; }
-    .sec-head p { color: var(--mut); font-size: 14px; }
+    .sec { padding: 42px 0; }
+    .sec-head { text-align: center; margin-bottom: 28px; }
+    .sec-head h2 { font-size: clamp(21px, 3vw, 28px); font-weight: 800; margin-bottom: 6px; }
+    .sec-head p { color: var(--mut); font-size: 13.5px; }
 
     .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
     .grid-2 { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 20px; align-items: start; }
+    .feat-card:hover { transform: translateY(-5px); border-color: rgba(124,92,255,.45); }
     .feat-ico {
-      width: 44px; height: 44px; border-radius: 14px; background: var(--card2);
+      width: 42px; height: 42px; border-radius: 13px; background: var(--card2);
       border: 1px solid var(--line); display: grid; place-items: center;
-      font-size: 20px; margin-bottom: 12px;
+      font-size: 19px; margin-bottom: 12px;
     }
-    .card h3 { font-size: 15.5px; font-weight: 800; margin-bottom: 6px; }
+    .card h3 { font-size: 15px; font-weight: 800; margin-bottom: 6px; }
     .card p.mut { color: var(--mut); font-size: 13px; }
 
-    /* Calculator */
-    .lbl { display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; margin: 14px 0 8px; }
-    .lbl span.val { color: var(--a2); }
+    /* Minimal Calculator */
+    .lbl { display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; margin: 14px 0 9px; }
+    .lbl span.val { color: var(--a2); transition: .2s; }
+    .lbl span.val.bump { animation: bump .35s cubic-bezier(.2,1.8,.4,1); }
+    @keyframes bump { 0%{transform:scale(1)} 40%{transform:scale(1.22);color:#fff} 100%{transform:scale(1)} }
     input[type=range] {
       -webkit-appearance: none; width: 100%; height: 8px; border-radius: 99px; outline: none;
       background: linear-gradient(270deg, var(--a2) 0%, var(--a1) var(--p, 20%), rgba(255,255,255,.1) var(--p, 20%));
+      transition: background .12s linear;
     }
     input[type=range]::-webkit-slider-thumb {
       -webkit-appearance: none; width: 22px; height: 22px; border-radius: 50%;
-      background: #fff; border: 5px solid var(--a1); cursor: pointer;
-      box-shadow: 0 4px 14px rgba(124,92,255,.65);
+      background: #fff; border: 5px solid var(--a1); cursor: grab;
+      box-shadow: 0 4px 14px rgba(124,92,255,.7);
+      transition: transform .2s cubic-bezier(.2,1.8,.4,1);
     }
-    .pills { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+    input[type=range]:active::-webkit-slider-thumb { transform: scale(1.28); }
+    .pills { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
     .pill-opt {
       padding: 10px 6px; text-align: center; border-radius: 13px; cursor: pointer;
-      background: var(--card2); border: 1px solid var(--line); font-size: 13px; font-weight: 700;
-      transition: all .2s ease;
+      background: var(--card2); border: 1px solid var(--line); font-size: 12.5px; font-weight: 700;
+      transition: all .22s cubic-bezier(.2,.8,.2,1);
     }
+    .pill-opt:active { transform: scale(.93); }
     .pill-opt.on { background: var(--grad); border-color: transparent; box-shadow: 0 10px 22px -10px var(--a1); transform: translateY(-2px); }
+
     .sum-box {
       background: linear-gradient(135deg, rgba(124,92,255,.22), rgba(0,212,255,.1));
       border: 1px solid rgba(124,92,255,.38);
     }
-    .sum-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px dashed var(--line); font-size: 13.5px; }
+    .sum-row { display: flex; justify-content: space-between; align-items: center; padding: 11px 0; border-bottom: 1px dashed var(--line); font-size: 13.5px; }
     .sum-row:last-of-type { border-bottom: none; }
-    .price-big { font-size: 24px; font-weight: 900; color: var(--ok); }
+    .price-big { font-size: 24px; font-weight: 900; color: var(--ok); display: inline-block; }
+    .price-big.bump { animation: bump .4s cubic-bezier(.2,1.8,.4,1); }
 
-    /* Plans */
-    .plan-card { transition: transform .22s ease, border-color .22s ease; cursor: pointer; }
-    .plan-card:hover { transform: translateY(-4px); border-color: rgba(124,92,255,.5); }
-    .plan-hot { border-color: rgba(124,92,255,.55); background: linear-gradient(160deg, rgba(124,92,255,.2), rgba(255,255,255,.04)); }
-    .plan-tag { font-size: 11px; font-weight: 800; color: var(--a2); margin-bottom: 6px; }
-    .plan-gb { font-size: 28px; font-weight: 900; margin-bottom: 10px; }
-    .plan-gb small { font-size: 13px; color: var(--mut); font-weight: 500; }
-    .plan-list { list-style: none; font-size: 12.5px; color: var(--mut); margin-bottom: 16px; }
-    .plan-list li { margin-bottom: 5px; }
-
-    /* FAQ Accordion */
-    .acc { border: 1px solid var(--line); border-radius: 16px; margin-bottom: 10px; background: var(--card); overflow: hidden; }
+    /* Compact FAQ */
+    .acc { border: 1px solid var(--line); border-radius: 16px; margin-bottom: 10px; background: var(--card); overflow: hidden; transition: border-color .25s ease; }
+    .acc[open] { border-color: rgba(124,92,255,.45); }
     .acc summary { padding: 14px 16px; font-size: 13.5px; font-weight: 700; cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center; }
     .acc summary::-webkit-details-marker { display: none; }
     .acc p { padding: 0 16px 14px; font-size: 13px; color: var(--mut); }
 
     /* Footer */
     footer {
-      border-top: 1px solid var(--line); margin-top: 40px; padding: 24px 0 36px;
+      border-top: 1px solid var(--line); margin-top: 44px; padding: 24px 0 36px;
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
       font-size: 12.5px; color: var(--mut);
     }
 
-    /* Responsive Mobile */
+    /* Responsive */
     @media (max-width: 860px) {
-      .nav-links, .nav-actions .btn-ghost { display: none; }
+      .nav-links { display: none; }
       .menu-btn { display: grid; place-items: center; }
       .hero, .grid-3, .grid-2 { grid-template-columns: 1fr; }
-      .hero { padding: 28px 0 20px; gap: 20px; }
+      .hero { padding: 34px 0 24px; gap: 22px; }
       .pills { grid-template-columns: repeat(2, 1fr); }
       .wrap { padding: 0 14px; }
       .nav { margin: 10px 14px 0; padding: 10px 14px; }
@@ -247,26 +261,24 @@
     <a href="#" class="brand">
       <div class="logo">FN</div>
       <div class="brand-txt">
-        <b>FreeNetwork Cloud</b>
-        <span>زیرساخت شبکه ابری پرسرعت</span>
+        <b>FreeNetwork VPN</b>
+        <span>سرویس پرسرعت و پایدار</span>
       </div>
     </a>
     <nav class="nav-links">
+      <a href="#calculator">محاسبه قیمت</a>
       <a href="#features">امکانات</a>
-      <a href="#calculator">محاسبه تعرفه</a>
-      <a href="#plans">پلن‌ها</a>
-      <a href="#guide">راهنما و سوالات</a>
+      <a href="#guide">راهنما</a>
     </nav>
     <div class="nav-actions">
-      <a href="https://t.me/vpnnnVipbot" target="_blank" class="btn btn-grad btn-sm">🚀 ورود به پنل تلگرام</a>
+      <a href="https://t.me/vpnnnVipbot" target="_blank" class="btn btn-grad btn-sm">🚀 ورود به ربات</a>
       <button class="menu-btn" onclick="document.getElementById('mDrawer').classList.toggle('open')" aria-label="منو">☰</button>
     </div>
   </header>
 
   <div id="mDrawer" class="mobile-drawer">
-    <a href="#features" onclick="this.parentElement.classList.remove('open')">✨ امکانات شبکه</a>
-    <a href="#calculator" onclick="this.parentElement.classList.remove('open')">🧮 محاسبه تعرفه زنده</a>
-    <a href="#plans" onclick="this.parentElement.classList.remove('open')">📦 پلن‌های آماده</a>
+    <a href="#calculator" onclick="this.parentElement.classList.remove('open')">🧮 محاسبه قیمت</a>
+    <a href="#features" onclick="this.parentElement.classList.remove('open')">✨ امکانات</a>
     <a href="#guide" onclick="this.parentElement.classList.remove('open')">📖 راهنما و سوالات</a>
   </div>
 
@@ -275,29 +287,24 @@
 
     <!-- HERO -->
     <section class="hero">
-      <div>
-        <div class="pill"><i class="dot"></i> ۹ نود ابری فعال · آپتایم ۹۹.۹٪</div>
-        <h1>ارتباط ابری <span>پرسرعت، پایدار</span> و کاملاً اختصاصی</h1>
-        <p>دسترسی به مسیرهای بهینه بین‌الملل با کمترین تاخیر، رمزنگاری چندلایه، تحویل آنی از طریق ربات هوشمند تلگرام و پشتیبانی از پرداخت ریالی و رمزارزی.</p>
+      <div class="reveal in">
+        <div class="pill"><i class="dot"></i> ۹ سرور فعال · پینگ ۳۸ms</div>
+        <h1>اینترنت آزاد با <span>VPN پرسرعت</span> و بدون قطعی</h1>
+        <p>پروتکل V2Ray / VLESS-Reality با تحویل آنی در ربات تلگرام، سازگار با اندروید، آیفون، ویندوز و مک.</p>
         <div class="hero-btns">
-          <a href="https://t.me/vpnnnVipbot" target="_blank" class="btn btn-grad">🛒 دریافت اشتراک آنی</a>
-          <a href="#calculator" class="btn btn-ghost">🧮 محاسبه قیمت آنلاین</a>
-        </div>
-        <div class="trust-row">
-          <div>⚡ تحویل خودکار زیر ۱۰ ثانیه</div>
-          <div>💎 کیفیت تضمین‌شده گیمینگ و استریم</div>
-          <div>💬 پشتیبانی ۲۴ ساعته</div>
+          <a href="https://t.me/vpnnnVipbot" target="_blank" class="btn btn-grad">🛒 خرید اشتراک آنی</a>
+          <a href="#calculator" class="btn btn-ghost">🧮 محاسبه تعرفه</a>
         </div>
       </div>
 
-      <div class="card status-card">
+      <div class="card status-card reveal in">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
-          <strong style="font-size:14.5px">🌐 وضعیت زنده نودهای ابری</strong>
-          <span style="font-size:11px;color:var(--ok);font-weight:700">● پایدار</span>
+          <strong style="font-size:14px">🌐 وضعیت زنده سرورها</strong>
+          <span style="font-size:11px;color:var(--ok);font-weight:700">● آنلاین</span>
         </div>
-        <div class="node-row"><span>🇩🇪 سرور ابری آلمان (مسیریابی مستقیم)</span><span class="lat">38 ms</span></div>
-        <div class="node-row"><span>🇳🇱 سرور ابری هلند (ترافیک پرسرعت)</span><span class="lat">42 ms</span></div>
-        <div class="node-row"><span>🇫🇮 سرور ابری فنلاند (گیمینگ و استریم)</span><span class="lat">46 ms</span></div>
+        <div class="node-row"><span>🇩🇪 آلمان (تانل مستقیم)</span><span class="lat"><span class="bars"><i></i><i></i><i></i></span>38 ms</span></div>
+        <div class="node-row"><span>🇳🇱 هلند (پرسرعت)</span><span class="lat"><span class="bars"><i></i><i></i><i></i></span>42 ms</span></div>
+        <div class="node-row"><span>🇫🇮 فنلاند (گیمینگ)</span><span class="lat"><span class="bars"><i></i><i></i><i></i></span>46 ms</span></div>
         <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;font-size:12px">
           <span style="color:var(--mut)">💵 نرخ لحظه‌ای تتر:</span>
           <strong id="heroRate" style="color:var(--warn)">در حال دریافت...</strong>
@@ -305,40 +312,15 @@
       </div>
     </section>
 
-    <!-- FEATURES -->
-    <section id="features" class="sec">
-      <div class="sec-head">
-        <h2>چرا FreeNetwork Cloud؟</h2>
-        <p>زیرساخت مهندسی‌شده برای حداکثر سرعت، پایداری و سادگی مدیریت</p>
-      </div>
-      <div class="grid-3">
-        <div class="card">
-          <div class="feat-ico">⚡</div>
-          <h3>مسیریابی بهینه و کم‌تاخیر</h3>
-          <p class="mut">استفاده از تانل‌های اختصاصی و سرورهای دیتاسنترهای تراز اول اروپا برای کمترین پینگ و بیشترین سرعت دانلود و آپلود.</p>
-        </div>
-        <div class="card">
-          <div class="feat-ico">🤖</div>
-          <h3>تحویل و تمدید کاملاً خودکار</h3>
-          <p class="mut">بلافاصله پس از ثبت سفارش در ربات یا مینی‌اپ، لینک اتصال و QR Code اختصاصی شما صادر و فعال می‌شود.</p>
-        </div>
-        <div class="card">
-          <div class="feat-ico">💳</div>
-          <h3>پرداخت هوشمند کارت و تتر</h3>
-          <p class="mut">پشتیبانی از کارت‌به‌کارت با شناسه دقیق، کیف‌پول داخلی و درگاه خودکار تتر (BEP20) با نرخ لحظه‌ای بازار.</p>
-        </div>
-      </div>
-    </section>
-
     <!-- CALCULATOR -->
-    <section id="calculator" class="sec">
+    <section id="calculator" class="sec reveal">
       <div class="sec-head">
-        <h2>محاسبه‌گر آنلاین تعرفه</h2>
-        <p>حجم و مدت زمان دلخواه را انتخاب کنید تا قیمت دقیق به تومان و تتر محاسبه شود</p>
+        <h2>محاسبه‌گر آنلاین تعرفه VPN</h2>
+        <p>حجم و مدت زمان دلخواه را تنظیم کنید؛ قیمت لحظه‌ای از سرور محاسبه می‌شود</p>
       </div>
       <div class="grid-2">
         <div class="card">
-          <div class="lbl"><span>📦 حجم ترافیک انتخابی</span><span class="val" id="cGbLbl">50 گیگابایت</span></div>
+          <div class="lbl"><span>📦 حجم ترافیک</span><span class="val" id="cGbLbl">50 گیگابایت</span></div>
           <input type="range" id="cGb" min="10" max="500" step="10" value="50" oninput="onCalcChange()" />
           <div class="pills" style="grid-template-columns:repeat(5,1fr);margin-top:12px">
             <div class="pill-opt" onclick="setGb(20)">20G</div>
@@ -358,94 +340,91 @@
         </div>
 
         <div class="card sum-box">
-          <h3 style="margin-bottom:10px">🧾 پیش‌فاکتور آنلاین</h3>
-          <div class="sum-row"><span style="color:var(--mut)">حجم و مدت:</span><strong id="sPlan">50 گیگ / 1 ماه</strong></div>
-          <div class="sum-row"><span style="color:var(--mut)">مبلغ نهایی (تومان):</span><span class="price-big" id="sTmn">...</span></div>
+          <h3 style="margin-bottom:8px">🧾 پیش‌فاکتور آنی</h3>
+          <div class="sum-row"><span style="color:var(--mut)">پلن انتخابی:</span><strong id="sPlan">50 گیگ / 1 ماه</strong></div>
+          <div class="sum-row"><span style="color:var(--mut)">مبلغ نهایی:</span><span class="price-big" id="sTmn">...</span></div>
           <div class="sum-row"><span style="color:var(--mut)">معادل تتر (BEP20):</span><strong id="sUsdt" dir="ltr">...</strong></div>
           <div style="font-size:11.5px;color:var(--warn);margin:8px 0 16px" id="sRateNote">💵 نرخ لحظه‌ای تتر به‌صورت خودکار از بازار بروزرسانی می‌شود.</div>
-          <a href="https://t.me/vpnnnVipbot" target="_blank" class="btn btn-grad" style="width:100%">🚀 سفارش و فعال‌سازی در ربات</a>
+          <a href="https://t.me/vpnnnVipbot" target="_blank" class="btn btn-grad" style="width:100%">🚀 سفارش و تحویل فوری در ربات</a>
         </div>
       </div>
     </section>
 
-    <!-- PLANS -->
-    <section id="plans" class="sec">
-      <div class="sec-head">
-        <h2>پلن‌های پیشنهادی</h2>
-        <p>با کلیک روی هر پلن، قیمت زنده آن در ماشین‌حساب بالا نمایش داده می‌شود</p>
-      </div>
+    <!-- FEATURES -->
+    <section id="features" class="sec reveal">
       <div class="grid-3">
-        <div class="card plan-card" onclick="applyPlan(30, 1)">
-          <div class="plan-tag">شروع سریع</div>
-          <div class="plan-gb">30 <small>گیگابایت</small></div>
-          <ul class="plan-list">
-            <li>✓ اعتبار ۱ ماهه</li>
-            <li>✓ مناسب استفاده روزمره و وب‌گردی</li>
-            <li>✓ اتصال هم‌زمان چند دستگاه</li>
-          </ul>
-          <span class="btn btn-ghost" style="width:100%">انتخاب پلن</span>
+        <div class="card feat-card">
+          <div class="feat-ico">⚡</div>
+          <h3>تحویل آنی و خودکار</h3>
+          <p class="mut">بلافاصله پس از پرداخت در ربات یا مینی‌اپ، لینک اشتراک و QR Code شما فعال می‌شود.</p>
         </div>
-        <div class="card plan-card plan-hot" onclick="applyPlan(100, 3)">
-          <div class="plan-tag">⭐ پرفروش‌ترین</div>
-          <div class="plan-gb">100 <small>گیگابایت</small></div>
-          <ul class="plan-list">
-            <li>✓ اعتبار ۳ ماهه</li>
-            <li>✓ مناسب استریم، دانلود و گیمینگ</li>
-            <li>✓ شامل تخفیف حجمی</li>
-          </ul>
-          <span class="btn btn-grad" style="width:100%">انتخاب پلن ویژه</span>
+        <div class="card feat-card">
+          <div class="feat-ico">🛡️</div>
+          <h3>پایدار روی همه اپراتورها</h3>
+          <p class="mut">تنظیم‌شده با پروتکل‌های جدید برای عبور پایدار روی همراه اول، ایرانسل و اینترنت خانگی.</p>
         </div>
-        <div class="card plan-card" onclick="applyPlan(300, 6)">
-          <div class="plan-tag">حرفه‌ای و تیمی</div>
-          <div class="plan-gb">300 <small>گیگابایت</small></div>
-          <ul class="plan-list">
-            <li>✓ اعتبار ۶ ماهه</li>
-            <li>✓ بهترین تعرفه به‌ازای هر گیگ</li>
-            <li>✓ مناسب مصرف بالا و تیم‌ها</li>
-          </ul>
-          <span class="btn btn-ghost" style="width:100%">انتخاب پلن</span>
+        <div class="card feat-card">
+          <div class="feat-ico">💳</div>
+          <h3>پرداخت کارت و تتر</h3>
+          <p class="mut">پشتیبانی از کارت‌به‌کارت با شناسه دقیق، کیف‌پول داخلی و درگاه خودکار تتر (BEP20).</p>
         </div>
       </div>
     </section>
 
     <!-- GUIDE & FAQ -->
-    <section id="guide" class="sec">
+    <section id="guide" class="sec reveal">
       <div class="sec-head">
-        <h2>راهنمای اتصال و سوالات متداول</h2>
-        <p>در کمتر از یک دقیقه سرویس خود را روی اندروید، آیفون، ویندوز یا مک فعال کنید</p>
+        <h2>راهنمای سریع و سوالات متداول</h2>
       </div>
       <div class="grid-2">
         <div class="card">
-          <h3 style="margin-bottom:12px">📲 مراحل راه‌اندازی در ۳ قدم</h3>
-          <div class="node-row"><span>۱. نصب کلاینت استاندارد (v2rayNG / Streisand / v2Box)</span><span style="color:var(--a2)">گام ۱</span></div>
-          <div class="node-row"><span>۲. دریافت لینک اشتراک اختصاصی از ربات @vpnnnVipbot</span><span style="color:var(--a2)">گام ۲</span></div>
-          <div class="node-row"><span>۳. افزودن لینک در برنامه (Import from Clipboard) و اتصال</span><span style="color:var(--ok)">گام ۳</span></div>
+          <h3 style="margin-bottom:12px">📲 اتصال در ۳ قدم</h3>
+          <div class="node-row"><span>۱. نصب برنامه v2rayNG (اندروید) یا Streisand (آیفون)</span><span style="color:var(--a2)">گام ۱</span></div>
+          <div class="node-row"><span>۲. دریافت لینک اشتراک از ربات @vpnnnVipbot</span><span style="color:var(--a2)">گام ۲</span></div>
+          <div class="node-row"><span>۳. افزودن لینک در برنامه و اتصال</span><span style="color:var(--ok)">گام ۳</span></div>
         </div>
         <div>
           <details class="acc" open>
-            <summary>چطور اشتراک را تهیه کنم؟ <span>▾</span></summary>
-            <p>کافیست وارد ربات تلگرام @vpnnnVipbot شوید، بخش خرید یا مینی‌اپ را باز کنید و پس از پرداخت ریالی یا تتر، لینک اشتراک خود را آنی تحویل بگیرید.</p>
+            <summary>چطور اشتراک VPN را تهیه کنم؟ <span>▾</span></summary>
+            <p>کافیست وارد ربات @vpnnnVipbot شوید و از مینی‌اپ یا منوی ربات پس از پرداخت، لینک خود را آنی دریافت کنید.</p>
           </details>
           <details class="acc">
-            <summary>آیا امکان تست رایگان قبل از خرید وجود دارد؟ <span>▾</span></summary>
-            <p id="faqTrial">بله، برای کاربران جدید امکان دریافت سرویس تست رایگان مستقیماً از داخل ربات و مینی‌اپ فراهم است.</p>
+            <summary>آیا تست رایگان وجود دارد؟ <span>▾</span></summary>
+            <p id="faqTrial">بله، کاربران جدید می‌توانند از داخل ربات یا مینی‌اپ اکانت تست رایگان دریافت کنند.</p>
           </details>
           <details class="acc">
-            <summary>اگر حجم یا زمان اشتراک تمام شود چه می‌شود؟ <span>▾</span></summary>
-            <p>با تمدید سرویس از داخل ربات یا مینی‌اپ، همان لینک قبلی شما با تخفیف تمدید شارژ می‌شود و نیازی به تنظیم مجدد نخواهید داشت.</p>
+            <summary>تمدید سرویس چگونه است؟ <span>▾</span></summary>
+            <p>با تمدید از داخل ربات یا مینی‌اپ، همان لینک قبلی شما با تخفیف تمدید شارژ می‌شود.</p>
           </details>
         </div>
       </div>
     </section>
 
     <footer>
-      <div>© 2026 FreeNetwork Cloud — زیرساخت شبکه ابری پرسرعت</div>
-      <div>ربات و پشتیبانی تلگرام: <a href="https://t.me/vpnnnVipbot" target="_blank" style="color:var(--a2);text-decoration:none">@vpnnnVipbot</a></div>
+      <div>© 2026 FreeNetwork VPN</div>
+      <div>پشتیبانی و خرید در تلگرام: <a href="https://t.me/vpnnnVipbot" target="_blank" style="color:var(--a2);text-decoration:none">@vpnnnVipbot</a></div>
     </footer>
   </main>
 
   <script>
-    let curGb = 50, curMo = 1, timer = null;
+    let curGb = 50, curMo = 1, timer = null, shownTmn = 0;
+
+    function bump(el) {
+      if (!el) return;
+      el.classList.remove('bump');
+      void el.offsetWidth;
+      el.classList.add('bump');
+    }
+
+    function tween(a, b, dur, cb) {
+      const t0 = performance.now();
+      (function f(t) {
+        const p = Math.min((t - t0) / dur, 1);
+        const e = 1 - Math.pow(1 - p, 3);
+        cb(Math.round(a + (b - a) * e));
+        if (p < 1) requestAnimationFrame(f);
+      })(t0);
+    }
 
     function updateRangeBg() {
       const el = document.getElementById('cGb');
@@ -456,9 +435,6 @@
     function setGb(v) {
       curGb = v;
       document.getElementById('cGb').value = v;
-      document.querySelectorAll('#calculator .pills:first-of-type .pill-opt').forEach(p => {
-        p.classList.toggle('on', parseInt(p.innerText) === v);
-      });
       onCalcChange();
     }
 
@@ -467,24 +443,21 @@
       document.querySelectorAll('#moPills .pill-opt').forEach(p => {
         p.classList.toggle('on', parseInt(p.dataset.m) === m);
       });
+      bump(document.getElementById('cMoLbl'));
       fetchCalc();
     }
 
     function onCalcChange() {
       curGb = parseInt(document.getElementById('cGb').value) || 50;
-      document.getElementById('cGbLbl').innerText = curGb + ' گیگابایت';
+      const lbl = document.getElementById('cGbLbl');
+      lbl.innerText = curGb + ' گیگابایت';
+      bump(lbl);
       document.querySelectorAll('#calculator .pills:first-of-type .pill-opt').forEach(p => {
         p.classList.toggle('on', parseInt(p.innerText) === curGb);
       });
       updateRangeBg();
       clearTimeout(timer);
-      timer = setTimeout(fetchCalc, 120);
-    }
-
-    function applyPlan(gb, mo) {
-      setGb(gb);
-      setMo(mo);
-      document.getElementById('calculator').scrollIntoView({ behavior: 'smooth' });
+      timer = setTimeout(fetchCalc, 110);
     }
 
     async function fetchCalc() {
@@ -493,10 +466,17 @@
       try {
         const r = await fetch(`/vpnapp/api/public_calc?gb=${curGb}&months=${curMo}`);
         const d = await r.json();
-        document.getElementById('sTmn').innerText = Number(d.total_toman || 0).toLocaleString() + ' تومان';
+        const targetTmn = Number(d.total_toman || 0);
+        const tmnEl = document.getElementById('sTmn');
+        bump(tmnEl);
+        if (shownTmn > 0) {
+          tween(shownTmn, targetTmn, 420, v => { tmnEl.innerText = v.toLocaleString() + ' تومان'; });
+        } else {
+          tmnEl.innerText = targetTmn.toLocaleString() + ' تومان';
+        }
+        shownTmn = targetTmn;
         document.getElementById('sUsdt').innerText = `${d.usdt_amount} USDT`;
-        const rateTxt = `${Number(d.usdt_rate || 0).toLocaleString()} تومان (بروزرسانی خودکار)`;
-        document.getElementById('heroRate').innerText = rateTxt;
+        document.getElementById('heroRate').innerText = `${Number(d.usdt_rate || 0).toLocaleString()} تومان (بروزرسانی خودکار)`;
         document.getElementById('sRateNote').innerText = `💵 نرخ لحظه‌ای تتر: ${Number(d.usdt_rate || 0).toLocaleString()} تومان (بروزرسانی خودکار از بازار)`;
         const nb = document.getElementById('noticeBar');
         if (d.notice_banner) { nb.innerText = d.notice_banner; nb.style.display = 'block'; }
@@ -506,6 +486,23 @@
         }
       } catch (e) {}
     }
+
+    // Button ripple
+    document.addEventListener('pointerdown', e => {
+      const b = e.target.closest('.btn');
+      if (!b) return;
+      const r = b.getBoundingClientRect(), s = Math.max(r.width, r.height), d = document.createElement('span');
+      d.className = 'ripple';
+      d.style.cssText = `width:${s}px;height:${s}px;left:${e.clientX - r.left - s / 2}px;top:${e.clientY - r.top - s / 2}px`;
+      b.appendChild(d);
+      setTimeout(() => d.remove(), 550);
+    });
+
+    // Scroll reveal
+    const io = new IntersectionObserver(entries => {
+      entries.forEach(en => { if (en.isIntersecting) { en.target.classList.add('in'); io.unobserve(en.target); } });
+    }, { threshold: 0.12 });
+    document.querySelectorAll('.reveal').forEach(el => io.observe(el));
 
     updateRangeBg();
     fetchCalc();
