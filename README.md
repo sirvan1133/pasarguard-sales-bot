@@ -8,15 +8,11 @@
 
 ---
 
-## 📱 تصاویر مینی‌اپ اختصاصی و رابط کاربری ربات
+## 📱 تصاویر واقعی مینی‌اپ اختصاصی (Telegram Mini App)
 
-<div align="center">
-  <img src="docs/screenshots/miniapp-showcase.jpg" width="100%" alt="Telegram Mini App Showcase" />
-</div>
-
-| منوی شیشه‌ای چت و دکمه مینی‌اپ | منوی کیبوردی و پنل مدیریت ادمین |
-| :---: | :---: |
-| <img src="docs/screenshots/bot-inline-showcase.jpg" width="340" alt="Bot Inline Menu" /> | <img src="docs/screenshots/bot-keyboard-admin.jpg" width="340" alt="Bot Keyboard & Admin Panel" /> |
+| داشبورد و درخواست نمایندگی | خرید و پرداخت تتر یکتا | سرویس‌ها و ایمپورت یک‌کلیکی | پنل ادمین جامع در مینی‌اپ |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/real-home.png" width="210" alt="Mini App Home"/> | <img src="docs/screenshots/real-shop.png" width="210" alt="Mini App Shop & USDT"/> | <img src="docs/screenshots/real-subs.png" width="210" alt="Mini App Subscriptions"/> | <img src="docs/screenshots/real-admin.png" width="210" alt="Mini App Admin"/> |
 
 ### امکانات مینی‌اپ (کاملاً مستقل از چت ربات)
 - **طراحی شیشه‌ای و انیمیشنی (`Glassmorphism + Ripple`):** رابط کاربری تیره با افکت موج نوری روی دکمه‌ها، کنترل‌های کشویی اختصاصی (بدون منوی پیش‌فرض گوشی) و احراز هویت امن تلگرام (`WebAppData` HMAC-SHA256).
