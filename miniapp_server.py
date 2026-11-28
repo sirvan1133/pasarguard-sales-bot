@@ -871,6 +871,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 o["panel_username"] = uname
                 o["sub_url"] = sub_url
                 bot.save_json(bot.ORDERS_PATH, orders)
+                rev_owner = bot.get_revenue_owner_uid(env)
+                if rev_owner and o.get("pay_method") in ("card", "usdt", "card_miniapp", "usdt_miniapp") and str(o.get("user_id")) != str(rev_owner):
+                    bot.add_sales_wallet_balance(rev_owner, int(o.get("total_toman") or 0), note=f"فروش مستقیم #{oid} ({uname})")
                 try:
                     bot.send_qr_with_sub(token, int(o["user_id"]), sub_url, f"✅ <b>سفارش #{oid} تایید و فعال شد!</b>\n🆔 نام کاربری: <code>{html.escape(uname)}</code>\n🔗 لینک ساب:\n<code>{html.escape(sub_url)}</code>", env, int(o["user_id"]))
                 except Exception:

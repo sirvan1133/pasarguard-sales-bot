@@ -1250,7 +1250,7 @@ def revert_approved_order(env: dict[str, str], order_id: str) -> tuple[bool, str
         if amt > 0 and rev_owner and (pm in ("admin_manual", "admin_miniapp") or str(target_uid) != str(rev_owner)):
             add_sales_wallet_balance(rev_owner, -amt, note=f"بازگردانی شارژ #{order_id}")
     else:
-        if pm in ("card", "usdt") and amt > 0 and rev_owner and str(target_uid) != str(rev_owner):
+        if pm in ("card", "usdt", "card_miniapp", "usdt_miniapp") and amt > 0 and rev_owner and str(target_uid) != str(rev_owner):
             add_sales_wallet_balance(rev_owner, -amt, note=f"بازگردانی سفارش #{order_id}")
         elif pm in ("wallet", "wallet_miniapp", "reseller_wallet", "reseller_miniapp") and amt > 0 and target_uid > 0:
             adjust_wallet_balance(target_uid, amt, note=f"بازگردانی سفارش #{order_id}")
@@ -2068,7 +2068,7 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
         consume_coupon(order["coupon_code"], order["user_id"])
 
     rev_owner = get_revenue_owner_uid(env)
-    if rev_owner and order.get("pay_method") in ("card", "usdt") and str(order["user_id"]) != str(rev_owner):
+    if rev_owner and order.get("pay_method") in ("card", "usdt", "card_miniapp", "usdt_miniapp") and str(order["user_id"]) != str(rev_owner):
         add_sales_wallet_balance(rev_owner, int(order.get("total_toman") or 0), note=f"فروش مستقیم #{order_id} ({uname})")
 
     send_qr_with_sub(token, order["user_id"], full_sub, caption, env, order["user_id"])
