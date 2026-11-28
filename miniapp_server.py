@@ -61,6 +61,54 @@ def verify_tg_init_data(init_data: str, bot_token: str) -> dict | None:
         return None
 
 
+def _build_resellers_summary(env: dict[str, str]) -> list[dict]:
+    """Return active resellers with accurate account counts, GB, sales totals, and sub-bot stats."""
+    res_map = bot.load_json(bot.RESELLERS_PATH)
+    users_map = bot.load_json(bot.USERS_PATH)
+    orders_map = bot.load_json(bot.ORDERS_PATH)
+    out = []
+    for k, v in res_map.items():
+        if not v.get("active"):
+            continue
+        uid_int = int(k) if str(k).isdigit() else 0
+        u_rec = users_map.get(str(k), {})
+        acc_orders = [
+            o for o in orders_map.values()
+            if str(o.get("user_id")) == str(k)
+            and o.get("status") == "approved"
+            and o.get("type") not in ("topup", "trial")
+        ]
+        ord_cnt = len(acc_orders)
+        ord_gb = sum(int(o.get("gb") or 0) for o in acc_orders)
+        ord_tmn = sum(int(o.get("total_toman") or 0) for o in acc_orders)
+        sub_users = 0
+        sub_sales = 0
+        t_dir = bot.TENANTS_DIR / str(k)
+        if t_dir.exists():
+            t_users = bot.load_json(t_dir / "users.json")
+            t_orders = bot.load_json(t_dir / "orders.json")
+            sub_users = len(t_users)
+            sub_sales = sum(
+                int(o.get("total_toman") or 0)
+                for o in t_orders.values()
+                if o.get("status") == "approved" and o.get("type") != "trial"
+            )
+        out.append({
+            "user_id": k,
+            "username": u_rec.get("username") or "",
+            "balance": bot.get_wallet_balance(uid_int) if uid_int else 0,
+            "custom_price_per_gb": v.get("price_per_gb"),
+            "effective_price_per_gb": bot.get_reseller_price_per_gb(uid_int, env) if uid_int else 0,
+            "accounts_created": max(int(v.get("accounts_created", 0)), ord_cnt),
+            "total_gb_sold": max(int(v.get("total_gb_sold", 0)), ord_gb),
+            "total_spent_toman": ord_tmn,
+            "sub_bot_username": v.get("sub_bot_username") or "",
+            "sub_bot_users_count": sub_users,
+            "sub_bot_sales_toman": sub_sales,
+        })
+    return out
+
+
 def fmt_ts(ts: int) -> str:
     if not ts:
         return "-"
@@ -539,16 +587,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "pending_orders": pend_list[:15],
                     "open_tickets": all_tks[:25],
                     "coupons": bot.load_json(bot.COUPONS_PATH),
-                    "resellers": [
-                        {
-                            "user_id": k,
-                            "custom_price_per_gb": v.get("price_per_gb"),
-                            "accounts_created": int(v.get("accounts_created", 0)),
-                            "total_gb_sold": int(v.get("total_gb_sold", 0)),
-                        }
-                        for k, v in bot.load_json(bot.RESELLERS_PATH).items()
-                        if v.get("active")
-                    ],
+                    "resellers": _build_resellers_summary(env),
                 }
             self._send_json(200, {
                 "user": {

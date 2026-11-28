@@ -1545,7 +1545,26 @@
       cBox.innerHTML = cKeys.length ? cKeys.map(k => `<div class="stat-box" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center"><span><strong>${k}</strong> (${cps[k].percent}٪)</span><button class="btn btn-danger btn-sm" onclick="admDelCoupon('${k}')">🗑</button></div>`).join('') : '<div class="muted">کد تخفیفی نیست.</div>';
       const rBox = document.getElementById('admResellersList');
       const rList = adm.resellers || [];
-      if (rBox) rBox.innerHTML = rList.length ? rList.map(r => `<div class="stat-box" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center"><span><strong>${r.user_id}</strong> • تعرفه: ${r.custom_price_per_gb ? Number(r.custom_price_per_gb).toLocaleString() + ' ت' : 'پیش‌فرض'} • ${r.accounts_created} اکانت (${r.total_gb_sold}GB)</span><button class="btn btn-danger btn-sm" onclick="admDelReseller(${r.user_id})">🗑</button></div>`).join('') : '<div class="muted">نماینده‌ای ثبت نشده است.</div>';
+      if (rBox) rBox.innerHTML = rList.length ? rList.map(r => {
+        const safeU = String(r.username || '').replace(/[<>&"]/g, '');
+        const safeSubU = String(r.sub_bot_username || '').replace(/[<>&"]/g, '');
+        const uname = safeU ? ` (@${safeU})` : '';
+        const rateTxt = r.custom_price_per_gb ? `${Number(r.custom_price_per_gb).toLocaleString()} ت (ویژه)` : `${Number(r.effective_price_per_gb || 0).toLocaleString()} ت (پیش‌فرض)`;
+        const subBotLine = safeSubU
+          ? `<div class="muted" style="font-size:11.5px;margin-top:3px">🤖 ربات @${safeSubU} • 👥 ${Number(r.sub_bot_users_count || 0).toLocaleString()} کاربر • 💰 فروش ربات: ${Number(r.sub_bot_sales_toman || 0).toLocaleString()} ت</div>`
+          : '';
+        return `<div class="stat-box" style="margin-bottom:8px;padding:10px 12px">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <div><strong dir="ltr">${r.user_id}</strong><span class="muted">${uname}</span></div>
+            <button class="btn btn-danger btn-sm" onclick="admDelReseller(${r.user_id})">🗑</button>
+          </div>
+          <div class="muted" style="font-size:12px;margin-top:5px;line-height:1.7">
+            💵 تعرفه: <strong>${rateTxt}</strong> | 👛 کیف پول: <strong>${Number(r.balance || 0).toLocaleString()} ت</strong><br/>
+            📦 اکانت‌ها: <strong>${Number(r.accounts_created || 0).toLocaleString()}</strong> (${Number(r.total_gb_sold || 0).toLocaleString()} GB) | 💳 مبلغ خرید: <strong>${Number(r.total_spent_toman || 0).toLocaleString()} ت</strong>
+          </div>
+          ${subBotLine}
+        </div>`;
+      }).join('') : '<div class="muted">نماینده‌ای ثبت نشده است.</div>';
     }
 
     async function admAddCoupon() {
