@@ -738,6 +738,16 @@
       </div>
 
       <div class="card">
+        <div class="card-title"><span>🧪 راه‌اندازی خودکار ربات تست (دامنه جدا)</span></div>
+        <label>🤖 توکن ربات تست (از @BotFather):</label>
+        <input id="admDemoToken" dir="ltr" placeholder="123456:ABC..." />
+        <label>🌐 دامنه تست (متصل به IP همین سرور):</label>
+        <input id="admDemoDomain" dir="ltr" placeholder="demo.example.com" />
+        <div class="muted" style="font-size:11px;margin:4px 0 8px">پس از ثبت، Nginx، گواهی SSL، فایل .env و سرویس systemd ربات تست به‌صورت خودکار ساخته و اجرا می‌شوند.</div>
+        <button id="btnSetupDemo" class="btn btn-primary" onclick="admSetupDemo()">🚀 ساخت و راه‌اندازی خودکار ربات تست</button>
+      </div>
+
+      <div class="card">
         <div class="card-title"><span>🗄 بکاپ، بازیابی و آپدیت ربات</span></div>
         <div class="btn-row" style="margin-bottom:8px">
           <button class="btn btn-primary" onclick="admBackupNow()">🗄 بکاپ فوری</button>
@@ -1596,6 +1606,18 @@
         showToast(res.message);
         await admLookupUser();
       } catch (e) { showToast('❌ ' + e.message); }
+    }
+    async function admSetupDemo() {
+      const demo_token = document.getElementById('admDemoToken').value.trim();
+      const demo_domain = document.getElementById('admDemoDomain').value.trim();
+      if (!demo_token || !demo_domain) return showToast('توکن و دامنه تست را وارد کنید');
+      const btn = document.getElementById('btnSetupDemo');
+      btn.disabled = true; btn.innerText = '⏳ در حال راه‌اندازی Nginx، SSL و سرویس...';
+      try {
+        const res = await api('admin/setup_demo', 'POST', { demo_token, demo_domain });
+        showToast(res.message);
+      } catch (e) { showToast('❌ ' + e.message); }
+      finally { btn.disabled = false; btn.innerText = '🚀 ساخت و راه‌اندازی خودکار ربات تست'; }
     }
     async function admSaveReseller() {
       const user_id = parseInt(document.getElementById('admResUid').value);
