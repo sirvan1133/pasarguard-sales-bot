@@ -392,7 +392,7 @@
           <span class="muted">معادل تتر (BEP20):</span>
           <strong id="priceUsdt">0 USDT</strong>
         </div>
-        <div id="priceUsdtRate" class="muted" style="font-size:11px;margin-bottom:12px">💵 نرخ لحظه‌ای تتر: در حال دریافت... (بروزرسانی خودکار)</div>
+        <div id="priceUsdtRate" class="muted" style="font-size:11px;margin-bottom:12px;color:#fbbf24">💵 نرخ لحظه‌ای تتر: در حال دریافت... (بروزرسانی خودکار)</div>
         <button id="btnBuyWallet" class="btn btn-success" style="margin-bottom:8px" onclick="payWallet()">👛 پرداخت آنی از کیف پول</button>
         <div class="btn-row">
           <button id="btnPayCard" class="btn" onclick="openPayBox('card')">💳 کارت‌به‌کارت</button>
@@ -879,8 +879,8 @@
         const w = state.payment.usdt_bep20 || 'ثبت نشده';
         info.innerHTML = `
           <div>مبلغ دقیق و یکتا: <strong dir="ltr">${state.exactUsdt} USDT</strong></div>
-          <div class="muted" style="font-size:11px;margin:2px 0">💵 نرخ لحظه‌ای تتر: <strong>${Number(rate).toLocaleString()} تومان</strong> (بروزرسانی خودکار)</div>
-          <div class="muted" style="font-size:11px;margin:0 0 6px">ارقام انتهایی برای شناسایی دقیق تراکنش شما اضافه شده است.</div>
+          <div class="muted" style="font-size:11px;margin:2px 0;color:#fbbf24">💵 نرخ لحظه‌ای تتر: <strong>${Number(rate).toLocaleString()} تومان</strong> (بروزرسانی خودکار)</div>
+          <div class="muted" style="font-size:11px;margin:0 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را واریز کنید (ارقام انتهایی برای شناسایی دقیق تراکنش شما اضافه شده است).</div>
           <div style="word-break:break-all">آدرس ولت BEP20:<br><strong dir="ltr" style="font-size:12px">${w}</strong></div>
           <div class="btn-row" style="margin-top:10px">
             <button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${state.exactUsdt}')">📋 کپی مبلغ</button>
@@ -1069,7 +1069,7 @@
         const baseU = Math.round((amt / rate) * 100) / 100;
         topupExactUsdt = (baseU + Math.floor(1001 + Math.random() * 8999) / 1000000).toFixed(6);
         const w = state.payment.usdt_bep20 || 'ثبت نشده';
-        info.innerHTML = `<div>مبلغ دقیق: <strong dir="ltr">${topupExactUsdt} USDT</strong></div><div class="muted" style="font-size:11px;margin:2px 0">💵 نرخ لحظه‌ای تتر: ${Number(rate).toLocaleString()} تومان (بروزرسانی خودکار)</div><div style="word-break:break-all">ولت BEP20: <strong dir="ltr" style="font-size:12px">${w}</strong></div><div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${topupExactUsdt}')">📋 کپی مبلغ</button><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${w}')">📋 کپی آدرس ولت</button></div>`;
+        info.innerHTML = `<div>مبلغ دقیق و یکتا: <strong dir="ltr">${topupExactUsdt} USDT</strong></div><div class="muted" style="font-size:11px;margin:2px 0;color:#fbbf24">💵 نرخ لحظه‌ای تتر: <strong>${Number(rate).toLocaleString()} تومان</strong> (بروزرسانی خودکار)</div><div class="muted" style="font-size:11px;margin:0 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را واریز کنید (ارقام انتهایی برای شناسایی دقیق تراکنش اضافه شده است).</div><div style="word-break:break-all">ولت BEP20: <strong dir="ltr" style="font-size:12px">${w}</strong></div><div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${topupExactUsdt}')">📋 کپی مبلغ دقیق</button><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${w}')">📋 کپی آدرس ولت</button></div>`;
       }
     }
     async function submitTopup() {
