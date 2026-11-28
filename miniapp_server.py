@@ -506,11 +506,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "resellers": [
                         {
                             "user_id": k,
-                            "custom_price_per_gb": v.get("custom_price_per_gb"),
+                            "custom_price_per_gb": v.get("price_per_gb"),
                             "accounts_created": int(v.get("accounts_created", 0)),
                             "total_gb_sold": int(v.get("total_gb_sold", 0)),
                         }
                         for k, v in bot.load_json(bot.RESELLERS_PATH).items()
+                        if v.get("active")
                     ],
                     "today_report": (lambda day_ts: {
                         "approved_count": sum(1 for o in appr_list if int(o.get("created_at") or 0) >= day_ts),
@@ -756,14 +757,14 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 ppg = int(ppg_raw) if str(ppg_raw or "").strip().isdigit() and int(ppg_raw) > 0 else None
                 if t_uid <= 0:
                     return self._send_json(400, {"error": "آیدی عددی نماینده نامعتبر است"})
-                bot.set_reseller(t_uid, ppg)
+                bot.set_reseller(t_uid, active=True, price_per_gb=ppg)
                 return self._send_json(200, {"message": f"✅ نماینده {t_uid} ثبت/بروزرسانی شد"})
             if path == "/vpnapp/api/admin/reseller_del":
                 t_uid = int(body.get("user_id") or 0)
                 if t_uid <= 0:
                     return self._send_json(400, {"error": "آیدی نامعتبر است"})
-                bot.remove_reseller(t_uid)
-                return self._send_json(200, {"message": f"🗑 نماینده {t_uid} حذف شد"})
+                bot.set_reseller(t_uid, active=False)
+                return self._send_json(200, {"message": f"🗑 نماینده {t_uid} غیرفعال و حذف شد"})
             if path == "/vpnapp/api/admin/backup_now":
                 cnt = bot.send_backup_zip(token, env, targets={uid}, use_backup_bot=False)
                 return self._send_json(200, {"message": f"🗄 فایل بکاپ فوری به چت تلگرام شما ارسال شد ({cnt} ارسال)"})
