@@ -2243,12 +2243,6 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             reply_markup=kb,
         )
         return
-            f"🆔 آیدی عددی شما (برای کپی لمس کنید): <code>{user_id}</code>\n\n"
-            f"💵 موجودی فعلی: <b>{bal:,} تومان</b>\n\n"
-            "با شارژ کیف پول می‌توانید بدون نیاز به تایید دوباره، خرید و تمدید را به‌صورت <b>آنی</b> انجام دهید.",
-            reply_markup=kb,
-        )
-        return
 
     if t in (BTN_RESELLER, "/reseller", "🤝 پنل نمایندگی"):
         user_states.pop(user_id, None)
