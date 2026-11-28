@@ -446,7 +446,7 @@
           <div class="opt-pill" data-amt="500000" onclick="setTopupAmt(500000)">۵۰۰ هزار</div>
         </div>
         <label>یا مبلغ دلخواه (تومان):</label>
-        <input id="topupAmt" type="number" value="250000" min="10000" oninput="refreshTopupInfo()" />
+        <input id="topupAmt" type="text" inputmode="numeric" dir="ltr" value="250,000" oninput="formatPriceInput(this); refreshTopupInfo()" />
         <div class="btn-row" style="margin-top:10px">
           <button id="btnTopCard" class="btn btn-primary" onclick="setTopupMethod('card')">💳 کارت‌به‌کارت</button>
           <button id="btnTopUsdt" class="btn" onclick="setTopupMethod('usdt')">🪙 تتر (BEP20)</button>
@@ -466,7 +466,7 @@
         <label>آیدی عددی گیرنده:</label>
         <input id="txTarget" type="number" placeholder="مثلاً 123456789" />
         <label>مبلغ (تومان):</label>
-        <input id="txAmount" type="number" placeholder="حداقل 10000" />
+        <input id="txAmount" type="text" inputmode="numeric" dir="ltr" placeholder="حداقل 10,000" oninput="formatPriceInput(this)" />
         <button class="btn btn-primary" style="margin-top:10px" onclick="doTransfer()">ارسال موجودی</button>
       </div>
 
@@ -556,7 +556,7 @@
         <div class="card-title"><span>⚙️ تنظیمات جامع پنل ادمین</span><button class="btn btn-sm" onclick="loadBootstrap()">🔄</button></div>
 
         <label>💵 قیمت پایه هر گیگ (تومان):</label>
-        <input id="adm_base_price_per_gb" type="number" />
+        <input id="adm_base_price_per_gb" type="text" inputmode="numeric" dir="ltr" oninput="formatPriceInput(this)" />
         <div class="btn-row">
           <div style="flex:1"><label>📈 سود زیر سقف (٪):</label><input id="adm_pct_under_threshold" type="number" step="0.1" /></div>
           <div style="flex:1"><label>📈 سود بالای سقف (٪):</label><input id="adm_pct_over_threshold" type="number" step="0.1" /></div>
@@ -623,7 +623,7 @@
         </div>
 
         <div class="btn-row">
-          <div style="flex:1"><label>💼 قیمت گیگ نماینده:</label><input id="adm_reseller_price_per_gb" type="number" /></div>
+          <div style="flex:1"><label>💼 قیمت گیگ نماینده:</label><input id="adm_reseller_price_per_gb" type="text" inputmode="numeric" dir="ltr" oninput="formatPriceInput(this)" /></div>
           <div style="flex:1"><label>کف گیگ نماینده:</label><input id="adm_reseller_min_gb" type="number" /></div>
         </div>
         <label>🎯 سقف گیگ هر اکانت نماینده:</label>
@@ -649,7 +649,7 @@
         <div class="card-title"><span>👛 شارژ / کسر دستی کیف پول کاربر</span></div>
         <div class="btn-row">
           <input id="admWalUid" type="number" placeholder="آیدی عددی کاربر" />
-          <input id="admWalDelta" type="number" placeholder="مبلغ (+ یا -)" />
+          <input id="admWalDelta" type="text" inputmode="numeric" dir="ltr" placeholder="مبلغ (+ یا -)" oninput="formatPriceInput(this, true)" />
         </div>
         <button class="btn btn-success" style="margin-top:8px" onclick="admWalletAdjust()">اعمال روی کیف پول</button>
       </div>
@@ -1019,7 +1019,7 @@
 
     async function doTransfer() {
       const target_id = parseInt(document.getElementById('txTarget').value);
-      const amount = parseInt(document.getElementById('txAmount').value);
+      const amount = parseNumInput(document.getElementById('txAmount'));
       if (!target_id || !amount) return showToast('آیدی و مبلغ را وارد کنید');
       try {
         const res = await api('transfer', 'POST', { target_id, amount });
@@ -1037,8 +1037,29 @@
       box.style.display = box.style.display === 'none' ? 'block' : 'none';
       if (box.style.display === 'block') refreshTopupInfo();
     }
+    function parseNumInput(elOrVal) {
+      const raw = (typeof elOrVal === 'string' ? elOrVal : (elOrVal?.value || '')).toString()
+        .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+        .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+        .replace(/,/g, '')
+        .trim();
+      const m = raw.match(/^-?\d+/);
+      return m ? parseInt(m[0], 10) : 0;
+    }
+    function formatPriceInput(el, allowSign = false) {
+      if (!el) return 0;
+      let raw = (el.value || '').toString()
+        .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+        .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+      const neg = allowSign && raw.trim().startsWith('-');
+      const digits = raw.replace(/\D/g, '');
+      if (!digits) { el.value = neg ? '-' : ''; return 0; }
+      const n = parseInt(digits, 10);
+      el.value = (neg ? '-' : '') + n.toLocaleString('en-US');
+      return neg ? -n : n;
+    }
     function setTopupAmt(a) {
-      document.getElementById('topupAmt').value = a;
+      document.getElementById('topupAmt').value = Number(a || 0).toLocaleString('en-US');
       refreshTopupInfo();
     }
     function setTopupMethod(m) {
@@ -1048,7 +1069,7 @@
       refreshTopupInfo();
     }
     function refreshTopupInfo() {
-      const amt = parseInt(document.getElementById('topupAmt').value) || 0;
+      const amt = parseNumInput(document.getElementById('topupAmt'));
       document.querySelectorAll('#topupPills .opt-pill').forEach(el => {
         el.classList.toggle('selected', parseInt(el.dataset.amt) === amt);
       });
@@ -1076,7 +1097,7 @@
       }
     }
     async function submitTopup() {
-      const amt = parseInt(document.getElementById('topupAmt').value) || 0;
+      const amt = parseNumInput(document.getElementById('topupAmt'));
       const note = document.getElementById('topupNote').value.trim();
       const fileInp = document.getElementById('topupFile');
       const file = fileInp?.files && fileInp.files[0];
@@ -1244,6 +1265,7 @@
         const el = document.getElementById('adm_' + k);
         if (el && s[k] !== undefined) {
           el.value = s[k];
+          if (k === 'base_price_per_gb' || k === 'reseller_price_per_gb') formatPriceInput(el);
           setSeg('adm_' + k, s[k]);
         }
       });
@@ -1317,7 +1339,7 @@
         const payload = {};
         ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','maintenance_msg','notice_banner'].forEach(k => {
           const el = document.getElementById('adm_' + k);
-          if (el) payload[k] = el.value;
+          if (el) payload[k] = (k === 'base_price_per_gb' || k === 'reseller_price_per_gb') ? parseNumInput(el) : el.value;
         });
         ['trial_enabled','force_join_enabled','maintenance_mode','backup_enabled'].forEach(k => {
           const el = document.getElementById('adm_' + k);
@@ -1331,7 +1353,7 @@
 
     async function admWalletAdjust() {
       const user_id = parseInt(document.getElementById('admWalUid').value);
-      const delta = parseInt(document.getElementById('admWalDelta').value);
+      const delta = parseNumInput(document.getElementById('admWalDelta'));
       if (!user_id || !delta) return showToast('آیدی و مبلغ را وارد کنید');
       try {
         const res = await api('admin/wallet_adjust', 'POST', { user_id, delta });
