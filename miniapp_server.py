@@ -440,6 +440,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 except Exception:
                     pass
             is_adm = uid in bot.get_admin_ids(env)
+            urec_self = bot.load_json(bot.USERS_PATH).get(str(uid), {})
+            if not is_adm and urec_self.get("silent_block"):
+                return self._send_json(503, {"error": "در حال حاضر سرویس در دسترس نیست"})
+            blk, blk_rem = (False, 0) if is_adm else bot.is_user_blocked(uid)
             adm_data = None
             if is_adm:
                 all_orders = bot.load_json(bot.ORDERS_PATH)
@@ -522,6 +526,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "balance": bot.get_wallet_balance(uid),
                     "is_admin": is_adm,
                     "is_demo": False,
+                    "blocked": blk,
+                    "blocked_rem_hours": max(1, (blk_rem + 3599) // 3600) if (blk and blk_rem > 0) else 0,
                 },
                 "settings": {"gb_options": cfg.get("gb_options", bot.DEFAULT_GB_OPTIONS), "notice_banner": str(cfg.get("notice_banner") or "")},
                 "payment": {
@@ -568,6 +574,14 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         token = load_demo_token(env) if is_demo else env["BOT_TOKEN"]
         path = urllib.parse.urlparse(self.path).path
         body = self._read_json()
+
+        if not is_demo and uid not in bot.get_admin_ids(env):
+            urec_self = bot.load_json(bot.USERS_PATH).get(str(uid), {})
+            if urec_self.get("silent_block"):
+                return self._send_json(503, {"error": "در حال حاضر سرویس در دسترس نیست"})
+            blk_p, _ = bot.is_user_blocked(uid)
+            if blk_p and path not in ("/vpnapp/api/tickets", "/vpnapp/api/tickets/reply"):
+                return self._send_json(403, {"error": "⛔ حساب شما مسدود شده است. برای رفع محدودیت به پشتیبانی تیکت ارسال کنید."})
 
         if path == "/vpnapp/api/send_menu":
             target_env = dict(env)
@@ -1319,6 +1333,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             tickets = load_tickets()
             tk = tickets.get(tid)
             is_adm = uid in bot.get_admin_ids(env)
+            urec_self = bot.load_json(bot.USERS_PATH).get(str(uid), {})
+            if not is_adm and urec_self.get("silent_block"):
+                return self._send_json(503, {"error": "در حال حاضر سرویس در دسترس نیست"})
+            blk, blk_rem = (False, 0) if is_adm else bot.is_user_blocked(uid)
             if not tk or (int(tk.get("user_id", 0)) != uid and not is_adm):
                 return self._send_json(404, {"error": "تیکت یافت نشد"})
             tk["status"] = "closed"
@@ -1341,6 +1359,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             tickets = load_tickets()
             tk = tickets.get(tid)
             is_adm = uid in bot.get_admin_ids(env)
+            urec_self = bot.load_json(bot.USERS_PATH).get(str(uid), {})
+            if not is_adm and urec_self.get("silent_block"):
+                return self._send_json(503, {"error": "در حال حاضر سرویس در دسترس نیست"})
+            blk, blk_rem = (False, 0) if is_adm else bot.is_user_blocked(uid)
             if not tk or (int(tk.get("user_id", 0)) != uid and not is_adm):
                 return self._send_json(404, {"error": "تیکت یافت نشد"})
             last_sender = (tk.get("messages") or [{}])[-1].get("sender")

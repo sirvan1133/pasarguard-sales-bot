@@ -362,6 +362,12 @@
       <div class="pill-bal" id="topBal">0 تومان</div>
     </div>
 
+    <div id="blockedBanner" class="card" style="display:none;background:rgba(239,68,68,0.14);border-color:rgba(239,68,68,0.55)">
+      <div style="font-size:14px;font-weight:800;color:#fca5a5;margin-bottom:6px">⛔ حساب کاربری شما مسدود شده است</div>
+      <div id="blockedBannerMsg" class="muted" style="line-height:1.7;margin-bottom:10px"></div>
+      <button class="btn btn-primary btn-sm" style="width:100%" onclick="goTab('tickets'); toggleNewTicket(true)">📩 ارسال پیام به پشتیبانی برای رفع محدودیت</button>
+    </div>
+
     <!-- PAGE 1: HOME -->
     <div id="page-home" class="page active">
       <div id="noticeBanner" class="card notice-banner" style="display:none"></div>
@@ -904,6 +910,22 @@
         renderResellerCard(d.reseller, d.user);
         renderAdmin(d.admin_data, d.user);
         renderTickets();
+        const bBan = document.getElementById('blockedBanner');
+        if (d.user.blocked && !d.user.is_admin) {
+          bBan.style.display = 'block';
+          document.getElementById('blockedBannerMsg').innerText = d.user.blocked_rem_hours
+            ? `دسترسی شما موقتاً به مدت ${d.user.blocked_rem_hours} ساعت محدود شده است. در صورت نیاز می‌توانید به پشتیبانی پیام دهید.`
+            : 'دسترسی شما توسط مدیریت مسدود شده است. برای پیگیری و رفع محدودیت می‌توانید به پشتیبانی پیام دهید.';
+          document.querySelectorAll('.bottom-nav .nav-item').forEach(el => {
+            el.style.display = (el.dataset.tab === 'tickets') ? 'flex' : 'none';
+          });
+          if (curTab !== 'tickets') goTab('tickets');
+        } else {
+          bBan.style.display = 'none';
+          document.querySelectorAll('.bottom-nav .nav-item').forEach(el => {
+            if (el.id !== 'navAdmin') el.style.display = 'flex';
+          });
+        }
         renderGbGrid();
         renderSubs();
         renderTickets();
