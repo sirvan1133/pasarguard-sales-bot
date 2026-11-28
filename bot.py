@@ -359,22 +359,32 @@ def calc_price(
     env: dict[str, str] | None = None,
     is_renew: bool = False,
     coupon_pct: float = 0.0,
+    user_id: int | None = None,
 ) -> dict:
-    cfg = get_settings(env or load_env())
-    base_price = int(cfg["base_price_per_gb"])
-    threshold = int(cfg["bulk_threshold_gb"])
-    pct_under = float(cfg["pct_under_threshold"])
-    pct_over = float(cfg["pct_over_threshold"])
-    renew_pct = float(cfg["renew_discount_pct"]) if is_renew else 0.0
-    global_pct = float(cfg.get("global_discount_pct", 0.0) or 0.0)
-    total_discount_pct = min(90.0, renew_pct + global_pct + float(coupon_pct or 0.0))
-    if months <= 1:
+    effective_env = env or load_env()
+    cfg = get_settings(effective_env)
+    is_reseller_rate = bool(user_id and get_reseller(user_id))
+    if is_reseller_rate:
+        per_gb = get_reseller_price_per_gb(int(user_id), effective_env)
         surcharge_pct = 0.0
-    elif gb >= threshold:
-        surcharge_pct = (months - 1) * pct_over
+        renew_pct = 0.0
+        global_pct = 0.0
+        total_discount_pct = min(90.0, float(coupon_pct or 0.0))
     else:
-        surcharge_pct = (months - 1) * pct_under
-    per_gb = round(base_price * (1.0 + surcharge_pct / 100.0))
+        base_price = int(cfg["base_price_per_gb"])
+        threshold = int(cfg["bulk_threshold_gb"])
+        pct_under = float(cfg["pct_under_threshold"])
+        pct_over = float(cfg["pct_over_threshold"])
+        renew_pct = float(cfg["renew_discount_pct"]) if is_renew else 0.0
+        global_pct = float(cfg.get("global_discount_pct", 0.0) or 0.0)
+        total_discount_pct = min(90.0, renew_pct + global_pct + float(coupon_pct or 0.0))
+        if months <= 1:
+            surcharge_pct = 0.0
+        elif gb >= threshold:
+            surcharge_pct = (months - 1) * pct_over
+        else:
+            surcharge_pct = (months - 1) * pct_under
+        per_gb = round(base_price * (1.0 + surcharge_pct / 100.0))
     raw_total = gb * per_gb
     total_toman = max(1000, round(raw_total * (1.0 - total_discount_pct / 100.0)))
     usdt_rate = get_usdt_toman_rate()
@@ -392,6 +402,7 @@ def calc_price(
         "total_toman": total_toman,
         "usdt_rate": usdt_rate,
         "usdt_amount": usdt_amount,
+        "is_reseller_rate": is_reseller_rate,
     }
 
 
@@ -1699,7 +1710,7 @@ def show_invoice(
     inv_id: str | None = None,
 ) -> None:
     is_renew = bool(target_username)
-    p = calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=coupon_pct)
+    p = calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=coupon_pct, user_id=chat_id)
     if not inv_id:
         rand_usdt = round(round(float(p["usdt_amount"]), 2) + random.randint(1001, 9999) / 1_000_000, 6)
         inv_id = save_invoice({
@@ -1893,7 +1904,7 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
         amt_tmn = int(st.get("card_toman") or st["topup_toman"])
         p = {"total_toman": amt_tmn, "usdt_rate": rate, "usdt_amount": round(amt_tmn / rate, 2)}
     else:
-        p = calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=coupon_pct)
+        p = calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=coupon_pct, user_id=user_id)
         if pay_method == "card" and st.get("card_toman"):
             p["total_toman"] = int(st["card_toman"])
         if pay_method == "usdt" and st.get("usdt_amount"):
@@ -3740,7 +3751,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         target_username = inv.get("target_username", "")
         coupon_code = inv.get("coupon_code", "")
         coupon_pct = float(inv.get("coupon_pct", 0.0) or 0.0)
-        p = calc_price(gb, months, env=env, is_renew=bool(target_username), coupon_pct=coupon_pct)
+        p = calc_price(gb, months, env=env, is_renew=bool(target_username), coupon_pct=coupon_pct, user_id=user_id)
         if method == "wallet":
             claimed = claim_invoice(inv_id)
             if not claimed:

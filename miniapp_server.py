@@ -1005,7 +1005,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 if not cp or not cp.get("active", True):
                     return self._send_json(400, {"error": "کد تخفیف نامعتبر است"})
                 cpct = float(cp.get("percent", 0))
-            p = bot.calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=cpct)
+            p = bot.calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=cpct, user_id=uid)
             return self._send_json(200, p)
 
         if path == "/vpnapp/api/buy_wallet":
@@ -1018,7 +1018,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 cp = bot.load_json(bot.COUPONS_PATH).get(coupon)
                 if cp and cp.get("active", True):
                     cpct = float(cp.get("percent", 0))
-            p = bot.calc_price(gb, months, env=env, is_renew=bool(target_un), coupon_pct=cpct)
+            p = bot.calc_price(gb, months, env=env, is_renew=bool(target_un), coupon_pct=cpct, user_id=uid)
             cost = int(p["total_toman"])
             if bot.get_wallet_balance(uid) < cost:
                 return self._send_json(400, {"error": "موجودی کیف پول کافی نیست"})
@@ -1101,7 +1101,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 cp = bot.load_json(bot.COUPONS_PATH).get(coupon)
                 if cp and cp.get("active", True):
                     cpct = float(cp.get("percent", 0))
-            p = bot.calc_price(gb, months, env=env, is_renew=bool(target_un), coupon_pct=cpct)
+            p = bot.calc_price(gb, months, env=env, is_renew=bool(target_un), coupon_pct=cpct, user_id=uid)
             if method == "usdt" and body.get("exact_usdt"):
                 try:
                     p["usdt_amount"] = round(float(body["exact_usdt"]), 6)
