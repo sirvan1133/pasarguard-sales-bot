@@ -539,7 +539,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 res_all = bot.load_json(bot.RESELLERS_PATH)
                 def _is_res_order(o: dict) -> bool:
                     uid_s = str(o.get("user_id") or "")
-                    return bool(res_all.get(uid_s, {}).get("active")) or str(o.get("type") or "").startswith("reseller_")
+                    return (uid_s in res_all) or str(o.get("type") or "").startswith("reseller_")
                 sales_ords = [o for o in appr_list if int(o.get("created_at") or 0) >= reset_at]
                 appr_ords = [o for o in appr_list if int(o.get("created_at") or 0) >= appr_reset_at]
                 user_total_tmn = sum(int(o.get("total_toman") or 0) for o in sales_ords if not _is_res_order(o))
