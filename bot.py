@@ -1225,7 +1225,7 @@ def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -
     return True, f"✅ اکانت {un} حذف شد و مبلغ {refund_amt:,} تومان به کیف پول شما برگشت", refund_amt, new_bal
 
 
-def revert_approved_order(env: dict[str, str], order_id: str) -> tuple[bool, str]:
+def revert_approved_order(env: dict[str, str], order_id: str, token: str = "") -> tuple[bool, str]:
     """Revert an approved order and reverse all wallet, revenue, panel, and reseller accounting."""
     with orders_lock:
         orders = load_json(ORDERS_PATH)
@@ -1263,6 +1263,20 @@ def revert_approved_order(env: dict[str, str], order_id: str) -> tuple[bool, str
             refund_upstream_chain(DATA_DIR, gb, note=f"بازگردانی سفارش #{order_id}")
             if otype.startswith("reseller_") or get_reseller(target_uid):
                 record_reseller_sale(target_uid, -gb, count=-1 if otype != "renew" else 0)
+
+    if token and target_uid > 0:
+        try:
+            send_message(
+                token,
+                target_uid,
+                f"با سلام و احترام،\n\n"
+                f"سفارش شماره <code>#{order_id}</code> (به مبلغ <b>{amt:,} تومان</b>) توسط مدیریت لغو گردید.\n"
+                "در صورت وجود هرگونه سوال یا مشکل، لطفاً با بخش پشتیبانی در ارتباط باشید.",
+                env=env,
+                user_id=target_uid,
+            )
+        except Exception:
+            pass
 
     return True, f"🚫 سفارش #{order_id} ({amt:,} ت) لغو و در حسابداری کسر شد"
 

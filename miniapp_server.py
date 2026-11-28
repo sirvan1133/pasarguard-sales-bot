@@ -883,7 +883,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 oid = str(body.get("order_id") or "").strip()
                 if not oid:
                     return self._send_json(400, {"error": "کد سفارش نامعتبر است"})
-                ok_rev, msg_rev = bot.revert_approved_order(env, oid)
+                ok_rev, msg_rev = bot.revert_approved_order(env, oid, token=token)
                 if not ok_rev:
                     return self._send_json(400, {"error": msg_rev})
                 return self._send_json(200, {"ok": True, "message": msg_rev})
