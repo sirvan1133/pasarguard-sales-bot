@@ -257,7 +257,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             app = (qs.get("app") or [""])[0].strip().lower()
             raw_url = (qs.get("url") or [""])[0].strip()
             if raw_url.startswith("/"):
-                raw_url = str(bot.get_panel_config(env).get("panel_url") or "").strip().rstrip("/") + raw_url
+                raw_url = str(bot.get_panel_config(bot.load_env()).get("panel_url") or "").strip().rstrip("/") + raw_url
             if not raw_url.startswith(("http://", "https://")):
                 self.send_error(400)
                 return
