@@ -48,7 +48,20 @@
       background: linear-gradient(135deg, #0084ff, #38bdf8);
       display: grid; place-items: center; font-weight: 800; font-size: 18px;
       box-shadow: 0 4px 14px rgba(0, 132, 255, 0.28);
+      overflow: hidden; position: relative;
     }
+    .avatar img, .prof-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .prof-avatar {
+      width: 78px; height: 78px; border-radius: 50%; margin: 0 auto 10px;
+      background: linear-gradient(135deg, #0084ff, #38bdf8);
+      display: grid; place-items: center; font-weight: 800; font-size: 28px;
+      box-shadow: 0 8px 24px rgba(0, 132, 255, 0.32); overflow: hidden;
+    }
+    .info-row {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 10px 0; border-bottom: 1px solid #23252c; font-size: 13px;
+    }
+    .info-row:last-child { border-bottom: none; padding-bottom: 0; }
     .user-meta h1 { margin: 0; font-size: 15px; font-weight: 800; }
     .user-meta span { font-size: 11.5px; color: var(--muted); cursor: pointer; display: block; margin-top: 1px; }
     .pill-bal {
@@ -337,11 +350,6 @@
       <div class="card">
         <div class="card-title"><span>💬 ربات تلگرام</span></div>
         <button class="btn btn-primary" onclick="sendBotMenu()">💬 ارسال منوی ربات در چت</button>
-      </div>
-
-      <div id="resellerCard" class="card">
-        <div class="card-title"><span id="resCardTitle">🤝 درخواست نمایندگی</span></div>
-        <div id="resCardBody" class="muted" style="line-height:1.7">در حال بارگذاری...</div>
       </div>
     </div>
 
@@ -669,6 +677,34 @@
         <div id="admTicketsList" class="muted">موردی نیست.</div>
       </div>
     </div>
+
+    <!-- PAGE 7: PROFILE -->
+    <div id="page-profile" class="page">
+      <div class="card" style="text-align:center;padding:22px 16px">
+        <div class="prof-avatar" id="profAvatar">V</div>
+        <div id="profName" style="font-size:17px;font-weight:800">کاربر گرامی</div>
+        <div id="profUsername" class="muted" dir="ltr" style="margin-top:3px">@username</div>
+      </div>
+
+      <div class="sec-hdr">🎧 پشتیبانی و تیکت‌ها</div>
+      <div class="card">
+        <div class="muted" style="line-height:1.7;margin-bottom:12px">برای ارتباط مستقیم با مدیریت، طرح مشکلات یا سوالات، می‌توانید تیکت ثبت کنید.</div>
+        <button class="btn btn-primary" onclick="goTab('tickets')">🎫 تیکت‌های پشتیبانی من</button>
+      </div>
+
+      <div class="sec-hdr">💼 بخش نمایندگان فروش</div>
+      <div id="resellerCard" class="card">
+        <div class="card-title"><span id="resCardTitle">🤝 درخواست نمایندگی</span></div>
+        <div id="resCardBody" class="muted" style="line-height:1.7">در حال بارگذاری...</div>
+      </div>
+
+      <div class="sec-hdr">ℹ️ خلاصه حساب</div>
+      <div class="card">
+        <div class="info-row"><span class="muted">شناسه کاربری (User ID)</span><strong dir="ltr" id="profUid" onclick="copyUid()" style="cursor:pointer">-</strong></div>
+        <div class="info-row"><span class="muted">نوع حساب</span><strong id="profRole">کاربر عادی</strong></div>
+        <div class="info-row"><span class="muted">وضعیت حساب</span><span class="badge b-open">فعال</span></div>
+      </div>
+    </div>
   </div>
 
   <!-- Bottom Navigation -->
@@ -678,6 +714,7 @@
     <div class="nav-item" data-tab="subs" onclick="goTab('subs')"><div class="ico">📲</div><div>سرویس‌ها</div></div>
     <div class="nav-item" data-tab="wallet" onclick="goTab('wallet')"><div class="ico">👛</div><div>کیف پول</div></div>
     <div class="nav-item" data-tab="tickets" onclick="goTab('tickets')"><div class="ico">🎫</div><div>تیکت</div></div>
+    <div class="nav-item" data-tab="profile" onclick="goTab('profile')"><div class="ico">👤</div><div>پروفایل</div></div>
     <div id="navAdmin" class="nav-item" style="display:none" data-tab="admin" onclick="goTab('admin')"><div class="ico">👑</div><div>ادمین</div></div>
   </div>
 
@@ -722,7 +759,19 @@
         const d = await api('bootstrap');
         state.user = d.user; state.settings = d.settings; state.payment = d.payment || {}; state.subs = d.subs || []; state.tickets = d.tickets || [];
         document.getElementById('uName').innerText = d.user.first_name || 'کاربر گرامی';
-        document.getElementById('uAvatar').innerText = (d.user.first_name || 'V')[0].toUpperCase();
+        const initLetter = (d.user.first_name || 'V')[0].toUpperCase();
+        const avatarUrl = tg?.initDataUnsafe?.user?.photo_url || `/vpnapp/api/avatar?uid=${d.user.id}&demo=${d.user.is_demo ? 1 : 0}`;
+        const setAv = (elId) => {
+          const el = document.getElementById(elId);
+          if (!el) return;
+          el.innerHTML = `<img src="${avatarUrl}" onerror="this.parentElement.innerText='${initLetter}'" alt="" />`;
+        };
+        setAv('uAvatar');
+        setAv('profAvatar');
+        document.getElementById('profName').innerText = d.user.first_name || 'کاربر گرامی';
+        document.getElementById('profUsername').innerText = d.user.username ? `@${d.user.username}` : `ID: ${d.user.id}`;
+        document.getElementById('profUid').innerText = String(d.user.id);
+        document.getElementById('profRole').innerText = d.user.is_admin ? 'مدیر (ادمین)' : (d.reseller?.is_reseller ? 'نماینده فروش' : 'کاربر عادی');
         document.getElementById('uIdCopy').innerText = `🆔 آیدی: ${d.user.id} (کپی)`;
         const balStr = `${(d.user.balance || 0).toLocaleString()} تومان`;
         document.getElementById('topBal').innerText = balStr;

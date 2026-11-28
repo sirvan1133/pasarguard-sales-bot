@@ -238,6 +238,37 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
+        if path == "/vpnapp/api/avatar":
+            qs = urllib.parse.parse_qs(parsed.query)
+            uid_s = (qs.get("uid") or [""])[0].strip()
+            is_d = (qs.get("demo") or ["0"])[0] == "1"
+            if not uid_s.isdigit():
+                self.send_error(404)
+                return
+            env = bot.load_env()
+            tok = load_demo_token(env) if is_d else env["BOT_TOKEN"]
+            try:
+                photos = bot.tg_api(tok, "getUserProfilePhotos", {"user_id": int(uid_s), "limit": 1}, timeout=8).get("result", {}).get("photos", [])
+                if not photos:
+                    self.send_error(404)
+                    return
+                fid = photos[0][-1]["file_id"]
+                fpath = bot.tg_api(tok, "getFile", {"file_id": fid}, timeout=8).get("result", {}).get("file_path")
+                if not fpath:
+                    self.send_error(404)
+                    return
+                import urllib.request
+                img_bytes = urllib.request.urlopen(f"https://api.telegram.org/file/bot{tok}/{fpath}", timeout=10).read()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(img_bytes)))
+                self.send_header("Cache-Control", "public, max-age=3600")
+                self.end_headers()
+                self.wfile.write(img_bytes)
+            except Exception:
+                self.send_error(404)
+            return
+
         if path == "/vpnapp/api/qr":
             qs = urllib.parse.parse_qs(parsed.query)
             text = (qs.get("text") or [""])[0][:1000]
