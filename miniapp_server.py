@@ -553,7 +553,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 def _is_res_order(o: dict) -> bool:
                     uid_s = str(o.get("user_id") or "")
                     return (uid_s in res_all) or str(o.get("type") or "").startswith("reseller_")
-                sales_ords = [o for o in appr_list if int(o.get("created_at") or 0) >= reset_at]
+                sales_ords = [
+                    o for o in appr_list
+                    if int(o.get("created_at") or 0) >= reset_at
+                    and (o.get("type") == "topup" or o.get("pay_method") in ("card", "usdt", "card_miniapp", "usdt_miniapp"))
+                ]
                 appr_ords = [o for o in appr_list if int(o.get("created_at") or 0) >= appr_reset_at]
                 user_total_tmn = sum(int(o.get("total_toman") or 0) for o in sales_ords if not _is_res_order(o))
                 res_total_tmn = sum(int(o.get("total_toman") or 0) for o in sales_ords if _is_res_order(o))
