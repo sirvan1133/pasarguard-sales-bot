@@ -1131,8 +1131,24 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if not subject or not message:
                 return self._send_json(400, {"error": "موضوع و پیام الزامی است"})
             now = int(time.time())
-            tid = f"T{secrets.token_hex(3).upper()}"
             tickets = load_tickets()
+            existing = sorted(
+                (x for x in tickets.values() if int(x.get("user_id") or 0) == uid),
+                key=lambda x: int(x.get("updated_at") or 0),
+                reverse=True,
+            )
+            if existing:
+                tk = existing[0]
+                tid = tk["id"]
+                msg_txt = f"📌 {subject}\n{message}" if subject and subject != tk.get("subject") else message
+                tk["username"] = u.get("username", "") or tk.get("username", "")
+                tk["status"] = "waiting_admin"
+                tk["updated_at"] = now
+                tk.setdefault("messages", []).append({"sender": "user", "text": msg_txt, "ts": now})
+                save_tickets(tickets)
+                notify_admins_ticket(env, tk, msg_txt, is_new=False)
+                return self._send_json(200, {"ticket": tk})
+            tid = f"T{secrets.token_hex(3).upper()}"
             tk = {
                 "id": tid, "user_id": uid, "username": u.get("username", ""),
                 "subject": subject, "category": category, "status": "waiting_admin",

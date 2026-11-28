@@ -2501,15 +2501,28 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             user_states.pop(user_id, None)
             uname_tg = m["from"].get("username") or "-"
             now = int(time.time())
-            tid = f"T{secrets.token_hex(3).upper()}"
             tickets = load_json(TICKETS_PATH)
-            tickets[tid] = {
-                "id": tid, "user_id": user_id, "username": uname_tg,
-                "subject": (t[:60] + "...") if len(t) > 60 else t,
-                "category": "پشتیبانی ربات", "status": "waiting_admin",
-                "created_at": now, "updated_at": now,
-                "messages": [{"sender": "user", "text": t, "ts": now}],
-            }
+            existing = sorted(
+                (tk for tk in tickets.values() if int(tk.get("user_id") or 0) == user_id),
+                key=lambda x: int(x.get("updated_at") or 0),
+                reverse=True,
+            )
+            if existing:
+                tk = existing[0]
+                tid = tk["id"]
+                tk["username"] = uname_tg
+                tk["status"] = "waiting_admin"
+                tk["updated_at"] = now
+                tk.setdefault("messages", []).append({"sender": "user", "text": t, "ts": now})
+            else:
+                tid = f"T{secrets.token_hex(3).upper()}"
+                tickets[tid] = {
+                    "id": tid, "user_id": user_id, "username": uname_tg,
+                    "subject": (t[:60] + "...") if len(t) > 60 else t,
+                    "category": "پشتیبانی ربات", "status": "waiting_admin",
+                    "created_at": now, "updated_at": now,
+                    "messages": [{"sender": "user", "text": t, "ts": now}],
+                }
             save_json(TICKETS_PATH, tickets)
             kb = {
                 "inline_keyboard": [[
