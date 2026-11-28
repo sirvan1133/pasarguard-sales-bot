@@ -1174,9 +1174,54 @@ def record_reseller_sale(user_id: int, gb: int, count: int = 1) -> None:
     with resellers_lock:
         data = load_json(RESELLERS_PATH)
         if uid in data:
-            data[uid]["total_gb_sold"] = int(data[uid].get("total_gb_sold", 0)) + int(gb)
-            data[uid]["accounts_created"] = int(data[uid].get("accounts_created", 0)) + int(count)
+            data[uid]["total_gb_sold"] = max(0, int(data[uid].get("total_gb_sold", 0)) + int(gb))
+            data[uid]["accounts_created"] = max(0, int(data[uid].get("accounts_created", 0)) + int(count))
             save_json(RESELLERS_PATH, data)
+
+
+def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -> tuple[bool, str, int, int]:
+    """Delete a reseller panel user if usage < 5% and cleanly reverse all accounting entries."""
+    if not get_reseller(user_id):
+        return False, "دسترسی نمایندگی ندارید", 0, 0
+    with orders_lock:
+        orders = load_json(ORDERS_PATH)
+        matched = [
+            (oid, o) for oid, o in orders.items()
+            if str(o.get("user_id")) == str(user_id)
+            and o.get("panel_username") == un
+            and o.get("status") == "approved"
+            and o.get("type") not in ("topup", "trial")
+        ]
+    if not matched:
+        return False, "اکانت یافت نشد یا قبلاً حذف شده است", 0, 0
+    try:
+        pu = panel_request(env, f"/api/user/{urllib.parse.quote(un)}")
+        used = int(pu.get("used_traffic") or 0)
+        lim = int(pu.get("data_limit") or 1)
+        if used > max(50 * 1024 * 1024, int(lim * 0.05)):
+            return False, "بیش از ۵٪ حجم مصرف شده و قابل حذف و برگشت وجه نیست", 0, 0
+        panel_request(env, f"/api/user/{urllib.parse.quote(un)}", method="DELETE")
+    except Exception as e:
+        return False, f"خطا در حذف از پنل: {e}", 0, 0
+
+    refund_amt = sum(int(o.get("total_toman") or 0) for _, o in matched)
+    refund_gb = sum(int(o.get("gb") or 0) for _, o in matched)
+    direct_amt = sum(int(o.get("total_toman") or 0) for _, o in matched if o.get("pay_method") in ("card", "usdt"))
+    with orders_lock:
+        orders = load_json(ORDERS_PATH)
+        for oid, _ in matched:
+            if oid in orders:
+                orders[oid]["status"] = "refunded"
+        save_json(ORDERS_PATH, orders)
+    _, new_bal = adjust_wallet_balance(user_id, refund_amt, note=f"حذف و برگشت وجه {un}")
+    if direct_amt > 0:
+        rev_owner = get_revenue_owner_uid(env)
+        if rev_owner and str(user_id) != str(rev_owner):
+            add_sales_wallet_balance(rev_owner, -direct_amt, note=f"برگشت حذف اکانت نماینده ({un})")
+    if refund_gb > 0:
+        refund_upstream_chain(DATA_DIR, refund_gb, note=f"برگشت حذف نماینده ({un})")
+    record_reseller_sale(user_id, -refund_gb, count=-1)
+    return True, f"✅ اکانت {un} حذف شد و مبلغ {refund_amt:,} تومان به کیف پول شما برگشت", refund_amt, new_bal
 
 
 def get_reseller_price_per_gb(user_id: int, env: dict[str, str]) -> int:
@@ -3611,39 +3656,10 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         if not get_reseller(user_id):
             return
         un = data.split(":", 1)[1]
-        with orders_lock:
-            orders = load_json(ORDERS_PATH)
-            matched = [
-                (oid, o) for oid, o in orders.items()
-                if o.get("user_id") == user_id and o.get("panel_username") == un and o.get("status") == "approved" and o.get("type", "").startswith("reseller_")
-            ]
-        if not matched:
-            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "اکانت یافت نشد یا قبلاً حذف شده", "show_alert": True})
+        ok_del, msg_del, refund_amt, new_bal = delete_and_refund_reseller_sub(env, user_id, un)
+        if not ok_del:
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": msg_del[:180], "show_alert": True})
             return
-        try:
-            pu = panel_request(env, f"/api/user/{urllib.parse.quote(un)}")
-            used = int(pu.get("used_traffic") or 0)
-            lim = int(pu.get("data_limit") or 1)
-            if used > max(50 * 1024 * 1024, int(lim * 0.05)):
-                tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "بیش از ۵٪ حجم مصرف شده و قابل برگشت نیست", "show_alert": True})
-                return
-            panel_request(env, f"/api/user/{urllib.parse.quote(un)}", method="DELETE")
-        except Exception as e:
-            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "خطا در حذف از پنل", "show_alert": True})
-            send_message(token, chat_id, f"❌ خطا در حذف اکانت: {html.escape(str(e))}", env=env, user_id=user_id)
-            return
-
-        refund_amt = sum(int(o.get("total_toman") or 0) for _, o in matched)
-        refund_gb = sum(int(o.get("gb") or 0) for _, o in matched)
-        with orders_lock:
-            orders = load_json(ORDERS_PATH)
-            for oid, _ in matched:
-                if oid in orders:
-                    orders[oid]["status"] = "refunded"
-            save_json(ORDERS_PATH, orders)
-        _, new_bal = adjust_wallet_balance(user_id, refund_amt)
-        refund_upstream_chain(DATA_DIR, refund_gb)
-        record_reseller_sale(user_id, -refund_gb, count=-1)
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "✅ حذف و برگشت وجه انجام شد"})
         edit_message(token, chat_id, msg_id, f"✅ اکانت <code>{html.escape(un)}</code> حذف شد و مبلغ <b>{refund_amt:,} تومان</b> به کیف پول شما برگشت.\n👛 موجودی فعلی: <b>{new_bal:,} تومان</b>")
         return

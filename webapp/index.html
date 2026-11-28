@@ -965,6 +965,8 @@
         const nbTxt = (d.settings?.notice_banner || '').trim();
         if (nbTxt) { nb.innerText = nbTxt; nb.style.display = 'block'; } else { nb.style.display = 'none'; }
         renderResellerCard(d.reseller, d.user);
+        state.isReseller = Boolean(d.reseller?.is_reseller);
+        renderSubs();
         renderAdmin(d.admin_data, d.user);
         renderTickets();
         const wlBox = document.getElementById('walletLedgerBox');
@@ -1175,6 +1177,7 @@
               <button class="btn btn-sm btn-primary" onclick="openQr('${s.sub_url}')">📱 QR و لینک</button>
               <button class="btn btn-sm" onclick="startRenew('${s.username}')">🔄 تمدید</button>
               <button class="btn btn-sm" onclick="revokeSub('${s.username}')">🔑 تغییر ساب</button>
+              ${state.isReseller && pct < 5 && !String(s.username || '').startsWith('trial') ? `<button class="btn btn-danger btn-sm" onclick="deleteResellerSub('${s.username}')">🗑 حذف و برگشت وجه</button>` : ''}
             </div>
             ${s.sub_url ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
               <button class="btn btn-sm" style="width:100%;font-size:11.5px;gap:6px" onclick="importSub('hiddify','${s.sub_url}')">
@@ -1197,6 +1200,14 @@
     async function revokeSub(uname) {
       try {
         const res = await api('sub_revoke', 'POST', { username: uname });
+        showToast(res.message);
+        await loadBootstrap();
+      } catch (e) { showToast('❌ ' + e.message); }
+    }
+    async function deleteResellerSub(uname) {
+      if (!confirm(`آیا مطمئن هستید اکانت ${uname} حذف شود و مبلغ به کیف پول شما برگردد؟ (فقط در صورت مصرف کمتر از ۵٪)`)) return;
+      try {
+        const res = await api('reseller_sub_delete', 'POST', { username: uname });
         showToast(res.message);
         await loadBootstrap();
       } catch (e) { showToast('❌ ' + e.message); }

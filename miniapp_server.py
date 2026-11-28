@@ -1049,7 +1049,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         if is_demo and path in ("/vpnapp/api/buy_wallet", "/vpnapp/api/submit_receipt", "/vpnapp/api/trial", "/vpnapp/api/transfer", "/vpnapp/api/topup_submit"):
             return self._send_json(200, {"ok": True, "message": "🧪 این عملیات در حالت تست و نمایشی شبیه‌سازی شد (تغییری در سرور واقعی ثبت نشد)."})
 
-        if is_demo and path == "/vpnapp/api/reseller_apply":
+        if is_demo and path in ("/vpnapp/api/reseller_apply", "/vpnapp/api/reseller_sub_delete"):
             return self._send_json(200, {"ok": True, "message": "🧪 این عملیات در حالت تست و نمایشی شبیه‌سازی شد (تغییری در سرور واقعی ثبت نشد)."})
 
         if path == "/vpnapp/api/reseller_apply":
@@ -1343,6 +1343,15 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             }
             bot.save_json(bot.ORDERS_PATH, orders)
             return self._send_json(200, {"message": f"تست رایگان {uname} ({t_gb}GB / {t_hrs}h) آماده شد"})
+
+        if path == "/vpnapp/api/reseller_sub_delete":
+            uname = str(body.get("username") or "").strip()
+            if not uname:
+                return self._send_json(400, {"error": "نام کاربری سرویس نامعتبر است"})
+            ok_del, msg_del, refund_amt, new_bal = bot.delete_and_refund_reseller_sub(env, uid, uname)
+            if not ok_del:
+                return self._send_json(400, {"error": msg_del})
+            return self._send_json(200, {"ok": True, "refund": refund_amt, "balance": new_bal, "message": msg_del})
 
         if path == "/vpnapp/api/sub_revoke":
             import re
