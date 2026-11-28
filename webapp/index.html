@@ -440,6 +440,10 @@
           <span class="muted">اکانت: </span><strong id="renewTargetName"></strong>
           <button class="btn btn-sm" style="margin-right:8px" onclick="clearRenewTarget()">لغو تمدید</button>
         </div>
+        <div id="priceDiscountRow" style="display:none;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:12px">
+          <span id="priceDiscLbl" style="color:#fbbf24">🎁 تخفیف:</span>
+          <span><s id="priceRaw" class="muted" style="margin-left:6px"></s><strong id="priceDiscVal" style="color:#fbbf24"></strong></span>
+        </div>
         <div style="display:flex;justify-content:space-between;margin-bottom:6px">
           <span class="muted">مبلغ نهایی (تومان):</span>
           <strong id="priceTmn" style="font-size:16px;color:#86efac">0 تومان</strong>
@@ -971,6 +975,21 @@
         const p = await api('calc', 'POST', { gb: state.gb, months: state.months, is_renew: !!state.renewTarget, coupon });
         state.lastPrice = p;
         document.getElementById('priceTmn').innerText = `${p.total_toman.toLocaleString()} تومان`;
+        const dRow = document.getElementById('priceDiscountRow');
+        if (dRow) {
+          if (p.total_discount_pct > 0 && p.raw_total_toman > p.total_toman) {
+            const parts = [];
+            if (p.global_discount_pct > 0) parts.push(`کمپین ${p.global_discount_pct}٪`);
+            if (p.discount_pct > 0) parts.push(`تمدید ${p.discount_pct}٪`);
+            if (p.coupon_pct > 0) parts.push(`کد ${p.coupon_pct}٪`);
+            document.getElementById('priceDiscLbl').innerText = `🎁 تخفیف (${parts.join(' + ') || p.total_discount_pct + '٪'}):`;
+            document.getElementById('priceRaw').innerText = `${p.raw_total_toman.toLocaleString()} ت`;
+            document.getElementById('priceDiscVal').innerText = `-${(p.raw_total_toman - p.total_toman).toLocaleString()} ت`;
+            dRow.style.display = 'flex';
+          } else {
+            dRow.style.display = 'none';
+          }
+        }
         document.getElementById('priceUsdt').innerText = `${p.usdt_amount} USDT`;
         const rEl = document.getElementById('priceUsdtRate');
         if (rEl && p.usdt_rate) rEl.innerText = `💵 نرخ لحظه‌ای تتر: ${Number(p.usdt_rate).toLocaleString()} تومان (بروزرسانی خودکار از بازار)`;
