@@ -1196,9 +1196,8 @@ def show_reseller_panel(token: str, chat_id: int, env: dict[str, str], user_id: 
     )
     kb = {
         "inline_keyboard": [
-            [{"text": "➕ ساخت اکانت جدید", "callback_data": "res_create"}, {"text": "📦 ساخت گروهی (Bulk)", "callback_data": "res_bulk"}],
-            [{"text": "📋 اکانت‌های من (نمایندگی)", "callback_data": "res_list"}, {"text": "👛 شارژ کیف پول", "callback_data": "wallet_topup"}],
-            [{"text": "📜 گزارش تراکنش‌ها", "callback_data": "wallet_ledger"}],
+            [{"text": "📦 ساخت گروهی (Bulk)", "callback_data": "res_bulk"}, {"text": "📋 اکانت‌های من (نمایندگی)", "callback_data": "res_list"}],
+            [{"text": "👛 شارژ کیف پول", "callback_data": "wallet_topup"}, {"text": "📜 گزارش تراکنش‌ها", "callback_data": "wallet_ledger"}],
             [{"text": "🤖 ربات اختصاصی من (White-Label)", "callback_data": "res_subbot"}],
             [{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}],
         ]

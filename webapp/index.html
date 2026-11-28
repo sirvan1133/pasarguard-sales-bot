@@ -1451,12 +1451,7 @@
         const estGb = res.price_per_gb > 0 ? Math.floor((usr?.balance || 0) / res.price_per_gb) : 0;
         body.innerHTML = `
           <div>• تعرفه شما: <strong>${(res.price_per_gb || 0).toLocaleString()} ت/گیگ</strong> | ظرفیت فعلی: <strong>~${estGb} GB</strong></div>
-          <div>• اکانت‌های ساخته‌شده: <strong>${res.accounts_created || 0}</strong> | کل فروش: <strong>${res.total_gb_sold || 0} GB</strong></div>
-          <div class="btn-row" style="margin-top:10px">
-            <input id="resGb" type="number" placeholder="حجم (GB)" value="30" />
-            <input id="resMonths" type="number" placeholder="ماه" value="1" style="max-width:85px" />
-          </div>
-          <button class="btn btn-success" style="margin-top:8px" onclick="createResellerAcc()">➕ ساخت اکانت نماینده</button>`;
+          <div>• اکانت‌های ساخته‌شده: <strong>${res.accounts_created || 0}</strong> | کل فروش: <strong>${res.total_gb_sold || 0} GB</strong></div>`;
       }
     }
 
@@ -1464,17 +1459,6 @@
       try {
         const res = await api('reseller_apply', 'POST', {});
         showToast(res.message);
-      } catch (e) { showToast('❌ ' + e.message); }
-    }
-
-    async function createResellerAcc() {
-      const gb = parseInt(document.getElementById('resGb').value);
-      const months = parseInt(document.getElementById('resMonths').value);
-      if (!gb || !months) return showToast('حجم و مدت را وارد کنید');
-      try {
-        const res = await api('reseller_create', 'POST', { gb, months });
-        showToast(res.message);
-        await loadBootstrap();
       } catch (e) { showToast('❌ ' + e.message); }
     }
 
