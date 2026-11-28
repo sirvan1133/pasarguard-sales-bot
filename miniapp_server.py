@@ -664,6 +664,27 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     {**e, "time_text": fmt_ts(int(e.get("ts") or 0))}
                     for e in reversed(bot.load_json(bot.LEDGER_PATH).get(f"sales_{uid}", []))
                 ] if is_adm else [],
+                "orders_history": [
+                    {
+                        "id": o.get("id"),
+                        "type": o.get("type") or "buy",
+                        "pay_method": o.get("pay_method") or "",
+                        "status": o.get("status") or "",
+                        "total_toman": int(o.get("total_toman") or 0),
+                        "gb": int(o.get("gb") or 0),
+                        "months": int(o.get("months") or 0),
+                        "panel_username": o.get("panel_username") or "",
+                        "time_text": fmt_ts(int(o.get("created_at") or 0)),
+                    }
+                    for o in sorted(
+                        (
+                            v for v in bot.load_json(bot.ORDERS_PATH).values()
+                            if str(v.get("user_id")) == str(uid) and v.get("type") != "trial"
+                        ),
+                        key=lambda x: int(x.get("created_at") or 0),
+                        reverse=True,
+                    )[:50]
+                ],
                 "reseller": {
                     "is_reseller": bool(bot.get_reseller(uid)),
                     "price_per_gb": int(bot.get_reseller_price_per_gb(uid, env) if bot.get_reseller(uid) else cfg.get("reseller_price_per_gb", 5000)),

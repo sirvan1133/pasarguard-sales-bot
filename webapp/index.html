@@ -861,6 +861,12 @@
         <div class="info-row"><span class="muted">نوع حساب</span><strong id="profRole">کاربر عادی</strong></div>
         <div class="info-row"><span class="muted">وضعیت حساب</span><span class="badge b-open">فعال</span></div>
       </div>
+
+      <div class="sec-hdr">🧾 تاریخچه خرید و سفارش‌ها</div>
+      <div class="card">
+        <input id="profOrdersSearch" type="text" placeholder="🔍 جستجو در تاریخچه (کد سفارش، نام اکانت یا مبلغ)..." oninput="renderProfileOrders()" style="margin-bottom:8px" />
+        <div id="profOrdersList" class="muted">هنوز سفارشی ثبت نشده است.</div>
+      </div>
     </div>
   </div>
 
@@ -985,6 +991,8 @@
         renderSubs();
         renderAdmin(d.admin_data, d.user);
         renderTickets();
+        state.ordersHistory = d.orders_history || [];
+        renderProfileOrders();
         const wlBox = document.getElementById('walletLedgerBox');
         if (wlBox) {
           const led = d.ledger || [];
@@ -1012,6 +1020,8 @@
         renderGbGrid();
         renderSubs();
         renderTickets();
+        state.ordersHistory = d.orders_history || [];
+        renderProfileOrders();
         await calcPrice();
       } catch (e) {
         showToast('❌ ' + e.message);
@@ -1203,6 +1213,52 @@
         btn.disabled = false;
         btn.innerText = '📤 ثبت و بررسی تراکنش';
       }
+    }
+
+    function renderProfileOrders() {
+      const box = document.getElementById('profOrdersList');
+      if (!box) return;
+      const q = (document.getElementById('profOrdersSearch')?.value || '').trim().toLowerCase();
+      const all = state.ordersHistory || [];
+      const filtered = all.filter(o => {
+        if (!q) return true;
+        return String(o.id || '').toLowerCase().includes(q)
+          || String(o.panel_username || '').toLowerCase().includes(q)
+          || String(o.total_toman || '').toLowerCase().includes(q)
+          || String(o.time_text || '').toLowerCase().includes(q);
+      });
+      const shown = q ? filtered : filtered.slice(0, 5);
+      const stMap = {
+        approved: ['تاییدشده', 'b-open'],
+        pending: ['در انتظار', 'b-wait'],
+        processing: ['در حال پردازش', 'b-wait'],
+        refunded: ['برگشت وجه', 'b-closed'],
+        reverted: ['لغو شده', 'b-closed'],
+        rejected: ['رد شده', 'b-closed'],
+      };
+      const tMap = { topup: 'شارژ کیف پول', renew: 'تمدید سرویس', buy: 'خرید سرویس', reseller_single: 'ساخت نماینده', reseller_buy: 'ساخت نماینده', reseller_bulk: 'ساخت گروهی', reseller_renew: 'تمدید نماینده' };
+      const pMap = { card: 'کارت‌به‌کارت', card_miniapp: 'کارت‌به‌کارت', usdt: 'تتر', usdt_miniapp: 'تتر', wallet: 'کیف پول', wallet_miniapp: 'کیف پول', reseller_wallet: 'کیف پول نماینده', reseller_miniapp: 'کیف پول نماینده', admin_manual: 'شارژ مدیریت', admin_miniapp: 'شارژ مدیریت' };
+      let html = shown.length ? shown.map(o => {
+        const [stLbl, stCls] = stMap[o.status] || [o.status || '-', 'b-closed'];
+        const typeLbl = tMap[o.type] || 'خرید سرویس';
+        const pmLbl = pMap[o.pay_method] || o.pay_method || '-';
+        const planTxt = o.type === 'topup' ? 'شارژ اعتبار' : `${o.gb || 0} GB / ${o.months || 0} ماه`;
+        const accTxt = o.panel_username ? ` • 🆔 <span dir="ltr">${o.panel_username}</span>` : '';
+        return `<div class="stat-box" style="margin-bottom:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <div><strong dir="ltr">#${o.id}</strong> • <span>${typeLbl}</span></div>
+            <span class="badge ${stCls}">${stLbl}</span>
+          </div>
+          <div class="muted" style="font-size:11.5px;margin-top:4px;line-height:1.6">
+            📦 ${planTxt}${accTxt}<br/>
+            💰 <strong>${Number(o.total_toman || 0).toLocaleString()} ت</strong> (${pmLbl}) • 🕒 ${o.time_text || ''}
+          </div>
+        </div>`;
+      }).join('') : `<div class="muted">${q ? 'نتیجه‌ای یافت نشد.' : 'هنوز سفارشی ثبت نشده است.'}</div>`;
+      if (!q && filtered.length > 5) {
+        html += `<div class="muted" style="font-size:11px;text-align:center;margin-top:4px">نمایش ۵ مورد از ${filtered.length} — برای بقیه جستجو کنید</div>`;
+      }
+      box.innerHTML = html;
     }
 
     function renderAdminSalesLedger() {

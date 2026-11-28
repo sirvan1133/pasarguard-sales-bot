@@ -1356,6 +1356,7 @@ def show_reseller_panel(token: str, chat_id: int, env: dict[str, str], user_id: 
         "inline_keyboard": [
             [{"text": "📦 ساخت گروهی (Bulk)", "callback_data": "res_bulk"}, {"text": "📋 اکانت‌های من (نمایندگی)", "callback_data": "res_list"}],
             [{"text": "👛 شارژ کیف پول", "callback_data": "wallet_topup"}, {"text": "📜 گزارش تراکنش‌ها", "callback_data": "wallet_ledger"}],
+            [{"text": "🧾 تاریخچه خرید", "callback_data": "my_orders_history"}],
             [{"text": "🤖 ربات اختصاصی من (White-Label)", "callback_data": "res_subbot"}],
             [{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}],
         ]
@@ -2336,7 +2337,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             up_bal = get_upstream_balance(env) or 0
             sales_bal = get_sales_wallet_balance(user_id)
             parent_u = env.get("PARENT_BOT_USERNAME", "")
-            rows = [[{"text": "📜 گزارش تراکنش‌های فروش", "callback_data": "sales_ledger"}], [{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}]]
+            rows = [[{"text": "📜 گزارش تراکنش‌های فروش", "callback_data": "sales_ledger"}], [{"text": "🧾 تاریخچه خرید", "callback_data": "my_orders_history"}], [{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}]]
             if parent_u:
                 rows.insert(0, [{"text": f"➕ شارژ کیف پول بالادستی (@{parent_u})", "url": f"https://t.me/{parent_u}"}])
             send_message(
@@ -2355,7 +2356,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
         is_adm = user_id in get_admin_ids(env)
         rows = [
             [{"text": "➕ شارژ کیف پول", "callback_data": "wallet_topup"}, {"text": "💸 انتقال موجودی", "callback_data": "wallet_transfer"}],
-            [{"text": "📜 گزارش تراکنش‌ها", "callback_data": "wallet_ledger"}],
+            [{"text": "📜 گزارش تراکنش‌ها", "callback_data": "wallet_ledger"}, {"text": "🧾 تاریخچه خرید", "callback_data": "my_orders_history"}],
         ]
         extra_sales = ""
         if is_adm:
@@ -3760,6 +3761,27 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             return
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "✅ حذف و برگشت وجه انجام شد"})
         edit_message(token, chat_id, msg_id, f"✅ اکانت <code>{html.escape(un)}</code> حذف شد و مبلغ <b>{refund_amt:,} تومان</b> به کیف پول شما برگشت.\n👛 موجودی فعلی: <b>{new_bal:,} تومان</b>")
+        return
+
+    if data == "my_orders_history":
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        orders = load_json(ORDERS_PATH)
+        my_ords = sorted(
+            (o for o in orders.values() if str(o.get("user_id")) == str(user_id) and o.get("type") != "trial"),
+            key=lambda x: int(x.get("created_at") or 0),
+            reverse=True,
+        )[:15]
+        if not my_ords:
+            send_message(token, chat_id, "🧾 هنوز هیچ خرید یا سفارشی برای شما ثبت نشده است.", env=env, user_id=user_id)
+            return
+        st_map = {"approved": "✅ تاییدشده", "pending": "⏳ در انتظار", "processing": "⏳ در حال پردازش", "refunded": "♻️ برگشت وجه", "reverted": "🚫 لغو شده", "rejected": "❌ رد شده"}
+        lines = []
+        for o in my_ords:
+            dt = time.strftime("%Y-%m-%d %H:%M", time.localtime(int(o.get("created_at") or 0)))
+            st_lbl = st_map.get(o.get("status"), str(o.get("status") or "-"))
+            plan_s = "شارژ کیف پول" if o.get("type") == "topup" else f"{int(o.get('gb') or 0)}GB / {int(o.get('months') or 0)}M"
+            lines.append(f"• <code>#{o.get('id')}</code> | {plan_s} | <b>{int(o.get('total_toman') or 0):,} ت</b> | {st_lbl} | {dt}")
+        send_message(token, chat_id, "🧾 <b>تاریخچه خرید و سفارش‌های شما (۱۵ مورد اخیر)</b>\n\n" + "\n".join(lines), env=env, user_id=user_id)
         return
 
     if data == "wallet_ledger" or data == "sales_ledger" or data.startswith("adm_u_ledger:"):
