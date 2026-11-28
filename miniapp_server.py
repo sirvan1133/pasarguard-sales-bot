@@ -546,9 +546,26 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 res_total_tmn = sum(int(o.get("total_toman") or 0) for o in sales_ords if _is_res_order(o))
                 user_appr_cnt = sum(1 for o in appr_ords if not _is_res_order(o))
                 res_appr_cnt = sum(1 for o in appr_ords if _is_res_order(o))
+                appr_recent = [
+                    {
+                        "id": o.get("id"),
+                        "user_id": o.get("user_id"),
+                        "tg_username": o.get("tg_username") or o.get("username") or "",
+                        "type": o.get("type") or "buy",
+                        "pay_method": o.get("pay_method") or "",
+                        "total_toman": int(o.get("total_toman") or 0),
+                        "gb": int(o.get("gb") or 0),
+                        "months": int(o.get("months") or 0),
+                        "panel_username": o.get("panel_username") or "",
+                        "time_text": fmt_ts(int(o.get("created_at") or 0)),
+                    }
+                    for o in sorted(appr_list, key=lambda x: int(x.get("created_at") or 0), reverse=True)
+                    if o.get("type") != "trial"
+                ][:30]
                 adm_data = {
                     "users_count": len(bot.load_json(bot.USERS_PATH)),
                     "pending_count": len(pend_list),
+                    "approved_orders": appr_recent,
                     "approved_count": len(appr_ords),
                     "user_approved_count": user_appr_cnt,
                     "reseller_approved_count": res_appr_cnt,
@@ -823,6 +840,14 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 except Exception:
                     pass
                 return self._send_json(200, {"message": f"✅ سفارش #{oid} تایید و سرویس {uname} ساخته شد"})
+            if path == "/vpnapp/api/admin/revert_order":
+                oid = str(body.get("order_id") or "").strip()
+                if not oid:
+                    return self._send_json(400, {"error": "کد سفارش نامعتبر است"})
+                ok_rev, msg_rev = bot.revert_approved_order(env, oid)
+                if not ok_rev:
+                    return self._send_json(400, {"error": msg_rev})
+                return self._send_json(200, {"ok": True, "message": msg_rev})
             if path == "/vpnapp/api/admin/ticket_reply":
                 tid = str(body.get("ticket_id") or "").strip()
                 text = str(body.get("text") or "").strip()[:2000]

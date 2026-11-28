@@ -1224,6 +1224,48 @@ def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -
     return True, f"✅ اکانت {un} حذف شد و مبلغ {refund_amt:,} تومان به کیف پول شما برگشت", refund_amt, new_bal
 
 
+def revert_approved_order(env: dict[str, str], order_id: str) -> tuple[bool, str]:
+    """Revert an approved order and reverse all wallet, revenue, panel, and reseller accounting."""
+    with orders_lock:
+        orders = load_json(ORDERS_PATH)
+        order = orders.get(order_id)
+        if not order or order.get("status") != "approved":
+            return False, "سفارش تاییدشده با این کد پیدا نشد"
+        order["status"] = "reverted"
+        order["reverted_at"] = int(time.time())
+        save_json(ORDERS_PATH, orders)
+
+    amt = int(order.get("total_toman") or 0)
+    target_uid = int(order.get("user_id") or 0)
+    otype = str(order.get("type") or "buy")
+    pm = str(order.get("pay_method") or "")
+    gb = int(order.get("gb") or 0)
+    uname = str(order.get("panel_username") or "")
+    rev_owner = get_revenue_owner_uid(env)
+
+    if otype == "topup":
+        if amt > 0 and target_uid > 0:
+            adjust_wallet_balance_at(USERS_PATH, target_uid, -amt, note=f"بازگردانی شارژ #{order_id}", allow_grace=True)
+        if amt > 0 and rev_owner and (pm in ("admin_manual", "admin_miniapp") or str(target_uid) != str(rev_owner)):
+            add_sales_wallet_balance(rev_owner, -amt, note=f"بازگردانی شارژ #{order_id}")
+    else:
+        if pm in ("card", "usdt") and amt > 0 and rev_owner and str(target_uid) != str(rev_owner):
+            add_sales_wallet_balance(rev_owner, -amt, note=f"بازگردانی سفارش #{order_id}")
+        elif pm in ("wallet", "wallet_miniapp", "reseller_wallet", "reseller_miniapp") and amt > 0 and target_uid > 0:
+            adjust_wallet_balance(target_uid, amt, note=f"بازگردانی سفارش #{order_id}")
+        if uname and otype != "renew":
+            try:
+                panel_request(env, f"/api/user/{urllib.parse.quote(uname)}", method="PUT", body={"status": "disabled"})
+            except Exception:
+                pass
+        if gb > 0 and otype != "trial":
+            refund_upstream_chain(DATA_DIR, gb, note=f"بازگردانی سفارش #{order_id}")
+            if otype.startswith("reseller_") or get_reseller(target_uid):
+                record_reseller_sale(target_uid, -gb, count=-1 if otype != "renew" else 0)
+
+    return True, f"↩️ سفارش #{order_id} ({amt:,} ت) بازگردانی و در حسابداری کسر شد"
+
+
 def get_reseller_price_per_gb(user_id: int, env: dict[str, str]) -> int:
     cfg = get_settings(env)
     rec = get_reseller(user_id)
