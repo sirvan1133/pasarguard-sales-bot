@@ -1554,9 +1554,20 @@
           const p = res.panel_user;
           box.innerHTML = `<div class="stat-box">🆔 <strong>${p.username}</strong> (${p.status})<div class="muted">مصرف: ${p.used_gb} / ${p.limit_gb || '∞'} GB</div></div>`;
         } else {
-          box.innerHTML = `<div class="stat-box">👤 کاربر <strong>${res.user_id}</strong>${res.username ? ' (@' + res.username + ')' : ''} | موجودی: <strong>${(res.balance || 0).toLocaleString()} ت</strong> | سفارش‌ها: <strong>${res.orders_count}</strong> | نماینده: <strong>${res.is_reseller ? 'بله' : 'خیر'}</strong> | سرویس‌ها: <strong>${(res.subs || []).length}</strong></div>`;
+          const blkTxt = res.blocked ? (res.blocked_rem_hours ? `⛔ مسدود (${res.blocked_rem_hours} ساعت)` : '⛔ مسدود دائم') : '✅ فعال';
+          const blkBtn = res.blocked
+            ? `<button class="btn btn-success btn-sm" style="margin-top:8px;width:100%" onclick="admToggleBlock(${res.user_id})">🔓 رفع مسدودیت کاربر</button>`
+            : `<button class="btn btn-danger btn-sm" style="margin-top:8px;width:100%" onclick="admToggleBlock(${res.user_id})">⛔ مسدود کردن کاربر</button>`;
+          box.innerHTML = `<div class="stat-box">👤 کاربر <strong>${res.user_id}</strong>${res.username ? ' (@' + res.username + ')' : ''}<div class="muted" style="margin-top:4px">وضعیت: <strong>${blkTxt}</strong> | موجودی: <strong>${(res.balance || 0).toLocaleString()} ت</strong> | سفارش‌ها: <strong>${res.orders_count}</strong> | نماینده: <strong>${res.is_reseller ? 'بله' : 'خیر'}</strong> | سرویس‌ها: <strong>${(res.subs || []).length}</strong></div>${blkBtn}</div>`;
         }
       } catch (e) { box.innerHTML = `❌ ${e.message}`; }
+    }
+    async function admToggleBlock(uid) {
+      try {
+        const res = await api('admin/user_block_toggle', 'POST', { user_id: uid });
+        showToast(res.message);
+        await admLookupUser();
+      } catch (e) { showToast('❌ ' + e.message); }
     }
     async function admSaveReseller() {
       const user_id = parseInt(document.getElementById('admResUid').value);

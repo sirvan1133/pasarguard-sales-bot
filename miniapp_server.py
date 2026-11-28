@@ -738,6 +738,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     u_orders = [o for o in orders.values() if int(o.get("user_id") or 0) == t_uid]
                     subs = fetch_user_subs(env, t_uid)
                     urec = users.get(str(t_uid), {})
+                    blk, rem = bot.is_user_blocked(t_uid)
                     return self._send_json(200, {
                         "user_id": t_uid,
                         "username": urec.get("username", ""),
@@ -745,6 +746,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "is_reseller": bool(bot.get_reseller(t_uid)),
                         "orders_count": len(u_orders),
                         "subs": subs,
+                        "blocked": blk,
+                        "blocked_rem_hours": max(1, (rem + 3599) // 3600) if (blk and rem > 0) else 0,
                     })
                 try:
                     pu = bot.panel_request(env, f"/api/user/{urllib.parse.quote(q.lstrip('@'))}")
@@ -763,6 +766,26 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "sub_url": pu.get("subscription_url") or "",
                     }
                 })
+            if path == "/vpnapp/api/admin/user_block_toggle":
+                t_uid = int(body.get("user_id") or 0)
+                if t_uid <= 0:
+                    return self._send_json(400, {"error": "آیدی کاربر نامعتبر است"})
+                blk, _ = bot.is_user_blocked(t_uid)
+                new_blk = not blk
+                with bot.users_lock:
+                    users = bot.load_json(bot.USERS_PATH)
+                    u_rec = users.setdefault(str(t_uid), {"user_id": t_uid})
+                    u_rec["blocked"] = new_blk
+                    u_rec["blocked_until"] = 0
+                    bot.save_json(bot.USERS_PATH, users)
+                try:
+                    if new_blk:
+                        bot.send_message(token, t_uid, "⛔ دسترسی شما به ربات توسط مدیریت مسدود شد.")
+                    else:
+                        bot.send_message(token, t_uid, "🔓 <b>مسدودیت حساب شما توسط مدیریت رفع شد.</b>\nاکنون می‌توانید مجدداً از ربات و مینی‌اپ استفاده کنید.")
+                except Exception:
+                    pass
+                return self._send_json(200, {"blocked": new_blk, "message": "⛔ کاربر مسدود شد" if new_blk else "🔓 رفع مسدودیت کاربر انجام شد"})
             if path == "/vpnapp/api/admin/reseller_save":
                 t_uid = int(body.get("user_id") or 0)
                 ppg_raw = body.get("custom_price_per_gb")
