@@ -602,6 +602,11 @@ def panel_request(env: dict[str, str], path: str, method: str = "GET", body: dic
             raise
 
 
+def demo_base_url(env: dict[str, str]) -> str:
+    raw = (env.get("DEMO_PUBLIC_URL") or env.get("MINIAPP_URL") or "https://demo.example.com").strip()
+    return re.sub(r"/vpnapp/?$", "", raw.rstrip("/"))
+
+
 def create_panel_user(
     env: dict[str, str],
     order_id: str,
@@ -621,7 +626,7 @@ def create_panel_user(
             "data_limit": gb * 1024 * 1024 * 1024,
             "used_traffic": 0,
             "expire": int(time.time()) + duration_sec,
-            "subscription_url": f"https://demo.freenetwork.ir/sub/{secrets.token_hex(8)}",
+            "subscription_url": f"{demo_base_url(env)}/sub/{secrets.token_hex(8)}",
         }
     group_id = get_panel_config(env)["group_id"]
     data_limit = gb * 1024 * 1024 * 1024
@@ -656,7 +661,7 @@ def resolve_user_for_renew(env: dict[str, str], text: str) -> dict:
             "data_limit": 50 * 1024**3,
             "used_traffic": random.randint(2, 20) * 1024**3,
             "expire": int(time.time()) + 15 * 86400,
-            "subscription_url": f"https://demo.freenetwork.ir/sub/{secrets.token_hex(8)}",
+            "subscription_url": f"{demo_base_url(env)}/sub/{secrets.token_hex(8)}",
         }
     t = text.strip()
     m = re.search(r"/sub/([A-Za-z0-9._\-]+)", t)
@@ -684,7 +689,7 @@ def renew_panel_user(env: dict[str, str], target_username: str, gb: int, months:
             "data_limit": gb * 1024**3,
             "used_traffic": 0,
             "expire": int(time.time()) + months * 30 * 86400,
-            "subscription_url": f"https://demo.freenetwork.ir/sub/{secrets.token_hex(8)}",
+            "subscription_url": f"{demo_base_url(env)}/sub/{secrets.token_hex(8)}",
         }
     u = panel_request(env, f"/api/user/{urllib.parse.quote(target_username)}")
     cur_limit = int(u.get("data_limit") or 0)
