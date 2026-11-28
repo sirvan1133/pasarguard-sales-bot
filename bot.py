@@ -1264,7 +1264,7 @@ def revert_approved_order(env: dict[str, str], order_id: str) -> tuple[bool, str
             if otype.startswith("reseller_") or get_reseller(target_uid):
                 record_reseller_sale(target_uid, -gb, count=-1 if otype != "renew" else 0)
 
-    return True, f"↩️ سفارش #{order_id} ({amt:,} ت) بازگردانی و در حسابداری کسر شد"
+    return True, f"🚫 سفارش #{order_id} ({amt:,} ت) لغو و در حسابداری کسر شد"
 
 
 def get_reseller_price_per_gb(user_id: int, env: dict[str, str]) -> int:
