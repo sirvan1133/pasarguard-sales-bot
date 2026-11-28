@@ -357,7 +357,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "subs": [
                         {
                             "username": f"demo_{uid % 10000}",
-                            "sub_url": f"https://{self.headers.get('Host') or 'demo.example.com'}/sub/demo12345",
+                            "sub_url": "https://demo-sub.example.com/sub/demo12345",
                             "limit_gb": 50,
                             "used_gb": round(random.uniform(6.5, 38.0), 2),
                             "status": "active",
@@ -810,83 +810,6 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 except Exception:
                     pass
                 return self._send_json(200, {"blocked": new_blk, "message": "⛔ کاربر مسدود شد" if new_blk else "🔓 رفع مسدودیت کاربر انجام شد"})
-            if path == "/vpnapp/api/admin/setup_demo":
-                import re
-                demo_tok = str(body.get("demo_token") or "").strip()
-                demo_dom = str(body.get("demo_domain") or "").strip().lower()
-                demo_dom = re.sub(r"^https?://", "", demo_dom).split("/")[0]
-                if not demo_tok or ":" not in demo_tok:
-                    return self._send_json(400, {"error": "توکن ربات تست نامعتبر است"})
-                if not re.match(r"^[a-z0-9.-]+\.[a-z]{2,}$", demo_dom):
-                    return self._send_json(400, {"error": "دامنه نامعتبر است (مثلاً demo.example.com)"})
-                try:
-                    me = bot.tg_api(demo_tok, "getMe", timeout=8).get("result") or {}
-                    bot_un = me.get("username") or "demo_bot"
-                except Exception as e:
-                    return self._send_json(400, {"error": f"توکن ربات تست معتبر نیست: {e}"})
-                demo_dir = DEMO_ENV_PATH.parent
-                demo_dir.mkdir(parents=True, exist_ok=True)
-                env_txt = (
-                    f"BOT_TOKEN={demo_tok}\n"
-                    "DEMO_MODE=1\n"
-                    f"PANEL_URL=https://{demo_dom}\n"
-                    "PANEL_USER=demo_admin\n"
-                    "PANEL_PASS=demo_pass\n"
-                    "USDT_BEP20=0xDEMO00000000000000000000000000000000DEMO\n"
-                    f"MINIAPP_URL=https://{demo_dom}/vpnapp/\n"
-                )
-                DEMO_ENV_PATH.write_text(env_txt, encoding="utf-8")
-                os.chmod(DEMO_ENV_PATH, 0o600)
-                nginx_cfg = (
-                    "server {\n"
-                    "    listen 80;\n"
-                    "    listen [::]:80;\n"
-                    f"    server_name {demo_dom};\n"
-                    "    location = / {\n"
-                    f"        proxy_pass http://127.0.0.1:{LISTEN_PORT}/vpnapp/site/;\n"
-                    "        proxy_set_header Host $host;\n"
-                    "        proxy_set_header X-Real-IP $remote_addr;\n"
-                    "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
-                    "        proxy_set_header X-Forwarded-Proto $scheme;\n"
-                    "    }\n"
-                    "    location /vpnapp/ {\n"
-                    f"        proxy_pass http://127.0.0.1:{LISTEN_PORT}/vpnapp/;\n"
-                    "        proxy_set_header Host $host;\n"
-                    "        proxy_set_header X-Real-IP $remote_addr;\n"
-                    "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
-                    "        proxy_set_header X-Forwarded-Proto $scheme;\n"
-                    "    }\n"
-                    "}\n"
-                )
-                Path("/etc/nginx/sites-available/sales-bot-demo").write_text(nginx_cfg, encoding="utf-8")
-                Path("/etc/nginx/sites-enabled/sales-bot-demo").unlink(missing_ok=True)
-                Path("/etc/nginx/sites-enabled/sales-bot-demo").symlink_to("/etc/nginx/sites-available/sales-bot-demo")
-                subprocess.run(["nginx", "-t"], check=True, capture_output=True, text=True, timeout=15)
-                subprocess.run(["systemctl", "reload", "nginx"], check=True, capture_output=True, text=True, timeout=15)
-                cert_res = subprocess.run(
-                    ["certbot", "--nginx", "-d", demo_dom, "--non-interactive", "--agree-tos", "--register-unsafely-without-email", "--redirect"],
-                    capture_output=True, text=True, timeout=60,
-                )
-                svc_txt = (
-                    "[Unit]\n"
-                    "Description=PasarGuard Telegram Demo Bot (Advertising Showcase)\n"
-                    "After=network.target\n\n"
-                    "[Service]\n"
-                    "Type=simple\n"
-                    f"WorkingDirectory={demo_dir}\n"
-                    f"Environment=BOT_DATA_DIR={demo_dir}\n"
-                    f"ExecStart=/usr/bin/python3 {Path(__file__).resolve().parent / 'bot.py'}\n"
-                    "Restart=always\n"
-                    "RestartSec=3\n\n"
-                    "[Install]\n"
-                    "WantedBy=multi-user.target\n"
-                )
-                Path("/etc/systemd/system/sales-bot-demo.service").write_text(svc_txt, encoding="utf-8")
-                subprocess.run(["systemctl", "daemon-reload"], check=True, capture_output=True, text=True, timeout=15)
-                subprocess.run(["systemctl", "enable", "sales-bot-demo.service"], check=True, capture_output=True, text=True, timeout=15)
-                subprocess.run(["systemctl", "restart", "sales-bot-demo.service"], check=True, capture_output=True, text=True, timeout=15)
-                ssl_note = "با HTTPS" if cert_res.returncode == 0 else "(HTTP — برای SSL رکورد DNS دامنه را به IP سرور متصل کنید)"
-                return self._send_json(200, {"message": f"✅ ربات تست @{bot_un} روی {demo_dom} {ssl_note} راه‌اندازی و فعال شد!"})
             if path == "/vpnapp/api/admin/reseller_save":
                 t_uid = int(body.get("user_id") or 0)
                 ppg_raw = body.get("custom_price_per_gb")
