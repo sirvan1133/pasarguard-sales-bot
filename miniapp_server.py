@@ -635,10 +635,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(200, {"message": f"↩️ آمار قبلی {lbl} بازگردانی شد"})
             return self._send_json(404, {"error": "Not found"})
 
-        if is_demo and path in ("/vpnapp/api/buy_wallet", "/vpnapp/api/submit_receipt", "/vpnapp/api/trial", "/vpnapp/api/transfer", "/vpnapp/api/topup_ping", "/vpnapp/api/reseller_apply", "/vpnapp/api/reseller_create"):
+        if is_demo and path in ("/vpnapp/api/buy_wallet", "/vpnapp/api/submit_receipt", "/vpnapp/api/trial", "/vpnapp/api/transfer", "/vpnapp/api/topup_submit"):
             return self._send_json(200, {"ok": True, "message": "🧪 این عملیات در حالت تست و نمایشی شبیه‌سازی شد (تغییری در سرور واقعی ثبت نشد)."})
 
-        if path == "/vpnapp/api/reseller_apply":
+        if is_demo and path in ("/vpnapp/api/reseller_apply", "/vpnapp/api/reseller_create"):
+            return self._send_json(200, {"ok": True, "message": "🧪 این عملیات در حالت تست و نمایشی شبیه‌سازی شد (تغییری در سرور واقعی ثبت نشد)."})
             cfg = bot.get_settings(env)
             bal = bot.get_wallet_balance(uid)
             min_gb = int(cfg.get("reseller_min_gb", 500))
@@ -925,8 +926,37 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             return self._send_json(200, {"ok": True, "order_id": oid, "message": f"سفارش #{oid} ثبت و برای تایید ارسال شد"})
 
         if path == "/vpnapp/api/trial":
-            bot.handle_text(token, env, {"chat": {"id": uid}, "from": u, "text": "/trial"})
-            return self._send_json(200, {"message": "درخواست تست رایگان بررسی و به ربات ارسال شد"})
+            cfg = bot.get_settings(env)
+            if not cfg.get("trial_enabled", True):
+                return self._send_json(400, {"error": "تست رایگان در حال حاضر غیرفعال است"})
+            cooldown_days = int(cfg.get("trial_cooldown_days", 7))
+            now = int(time.time())
+            with bot.users_file_lock(bot.USERS_PATH):
+                users = bot.load_json(bot.USERS_PATH)
+                urec = users.setdefault(str(uid), {"first_seen": now, "last_seen": now, "username": u.get("username", "")})
+                last_t = int(urec.get("last_trial_at") or 0)
+                if last_t and (now - last_t) < cooldown_days * 86400:
+                    rem_d = max(1, (cooldown_days * 86400 - (now - last_t) + 86399) // 86400)
+                    return self._send_json(400, {"error": f"شما قبلاً تست رایگان گرفته‌اید ({rem_d} روز دیگر مجدد مجاز هستید)"})
+                urec["last_trial_at"] = now
+                bot.save_json(bot.USERS_PATH, users)
+            t_gb = max(1, int(cfg.get("trial_gb", 1)))
+            t_hrs = max(1, int(cfg.get("trial_hours", 24)))
+            oid = f"TR{secrets.token_hex(3).upper()}"
+            try:
+                pu = bot.create_panel_user(env, oid, uid, t_gb, 1, "trial_miniapp", hours=t_hrs, custom_prefix=f"trial_{uid}")
+                uname, sub_url = pu["username"], pu.get("subscription_url") or ""
+            except Exception as e:
+                return self._send_json(500, {"error": f"خطا در ساخت تست رایگان: {e}"})
+            orders = bot.load_json(bot.ORDERS_PATH)
+            orders[oid] = {
+                "id": oid, "user_id": uid, "username": u.get("username", ""),
+                "type": "trial", "gb": t_gb, "months": 0, "total_toman": 0, "usdt_amount": 0,
+                "pay_method": "trial_miniapp", "status": "approved",
+                "panel_username": uname, "sub_url": sub_url, "created_at": now,
+            }
+            bot.save_json(bot.ORDERS_PATH, orders)
+            return self._send_json(200, {"message": f"تست رایگان {uname} ({t_gb}GB / {t_hrs}h) آماده شد"})
 
         if path == "/vpnapp/api/transfer":
             target_id = int(body.get("target_id") or 0)
@@ -943,15 +973,72 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 pass
             return self._send_json(200, {"message": f"{amt:,} تومان منتقل شد", "balance": new_bal})
 
-        if path == "/vpnapp/api/topup_ping":
-            bal = bot.get_wallet_balance(uid)
-            kb = {
-                "inline_keyboard": [
-                    [{"text": "➕ شارژ کیف پول", "callback_data": "wallet_topup"}],
-                ]
+        if path == "/vpnapp/api/topup_submit":
+            import base64, re
+            amt = max(10000, int(body.get("amount") or 0))
+            method = str(body.get("method") or "card")
+            note = str(body.get("note") or "").strip()[:1000]
+            photo_b64 = str(body.get("photo_b64") or "").strip() if method == "card" else ""
+            if method == "usdt" and not note:
+                return self._send_json(400, {"error": "لطفاً هش (0x...) یا لینک تراکنش را وارد کنید"})
+            if method == "card" and not note and not photo_b64:
+                return self._send_json(400, {"error": "لطفاً عکس رسید یا کد پیگیری را وارد کنید"})
+            cfg = bot.get_settings(env)
+            rate = bot.get_usdt_toman_rate()
+            usdt_amt = round(float(body.get("exact_usdt") or round(amt / rate, 2)), 6)
+            oid = secrets.token_hex(4).upper()
+            orders = bot.load_json(bot.ORDERS_PATH)
+            if method == "usdt":
+                m_tx = re.search(r"0x[a-fA-F0-9]{64}", note)
+                if not m_tx:
+                    return self._send_json(400, {"error": "لطفاً هش معتبر تراکنش BEP20 (شروع با 0x...) را وارد کنید"})
+                tx_hash = m_tx.group(0).lower()
+                if any(str(o.get("tx_hash") or "").lower() == tx_hash for o in orders.values()):
+                    return self._send_json(400, {"error": "این تراکنش قبلاً ثبت و استفاده شده است"})
+                ok_tx, reason_tx, _ = bot.verify_bsc_usdt_tx(tx_hash, str(cfg.get("usdt_bep20") or ""), usdt_amt)
+                if ok_tx:
+                    _, new_b = bot.adjust_wallet(uid, amt, f"شارژ تتر از مینی‌اپ (#{oid})")
+                    orders[oid] = {
+                        "id": oid, "user_id": uid, "username": u.get("username", ""),
+                        "type": "topup", "gb": 0, "months": 0, "total_toman": amt,
+                        "usdt_amount": usdt_amt, "pay_method": "usdt_miniapp",
+                        "status": "approved", "tx_hash": tx_hash, "created_at": int(time.time()),
+                    }
+                    bot.save_json(bot.ORDERS_PATH, orders)
+                    return self._send_json(200, {"ok": True, "auto_approved": True, "message": f"✅ کیف پول شما {amt:,} تومان شارژ شد (موجودی: {new_b:,} ت)"})
+                if "شبکه" not in reason_tx and "خطا" not in reason_tx:
+                    return self._send_json(400, {"error": f"❌ {reason_tx}"})
+            orders[oid] = {
+                "id": oid, "user_id": uid, "username": u.get("username", ""),
+                "type": "topup", "gb": 0, "months": 0, "total_toman": amt,
+                "usdt_amount": usdt_amt, "pay_method": f"{method}_miniapp",
+                "status": "pending", "note": note, "created_at": int(time.time()),
             }
-            bot.send_message(token, uid, f"👛 <b>شارژ کیف پول</b>\n💵 موجودی فعلی: <b>{bal:,} تومان</b>\n\nبرای انتخاب مبلغ شارژ روی دکمه زیر بزنید:", reply_markup=kb)
-            return self._send_json(200, {"ok": True})
+            bot.save_json(bot.ORDERS_PATH, orders)
+            cap = f"👛 <b>درخواست شارژ کیف پول #{oid}</b>\n👤 کاربر: <code>{uid}</code>\n💵 مبلغ: <b>{amt:,} تومان</b>" + (f"\n📝 کد/توضیح: <code>{html.escape(note)}</code>" if note else "")
+            kb = {"inline_keyboard": [[{"text": "✅ تایید و شارژ", "callback_data": f"adm_ok:{oid}"}, {"text": "❌ رد", "callback_data": f"adm_no:{oid}"}]]}
+            tmp_p = None
+            if photo_b64:
+                try:
+                    img_bytes = base64.b64decode(photo_b64.split(",", 1)[-1])
+                    with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
+                        tf.write(img_bytes)
+                        tmp_p = Path(tf.name)
+                except Exception:
+                    tmp_p = None
+            try:
+                for adm_id in bot.get_admin_ids(env):
+                    try:
+                        if tmp_p is not None:
+                            bot.tg_send_photo(token, adm_id, tmp_p, caption=cap, reply_markup=kb)
+                        else:
+                            bot.send_message(token, adm_id, cap, reply_markup=kb)
+                    except Exception:
+                        pass
+            finally:
+                if tmp_p is not None:
+                    tmp_p.unlink(missing_ok=True)
+            return self._send_json(200, {"ok": True, "message": f"✅ درخواست شارژ #{oid} ثبت و برای تایید ارسال شد"})
 
         if path == "/vpnapp/api/tickets":
             subject = str(body.get("subject") or "").strip()[:120]

@@ -399,8 +399,34 @@
         <div class="muted">موجودی فعلی کیف پول</div>
         <div id="walletBalBig" style="font-size:24px;font-weight:800;margin:6px 0">0 تومان</div>
         <div class="btn-row">
-          <button class="btn btn-success" onclick="topupPrompt()">➕ شارژ کیف پول (در ربات)</button>
+          <button class="btn btn-success" onclick="toggleTopupBox()">➕ شارژ کیف پول</button>
         </div>
+      </div>
+
+      <div id="topupBox" class="card" style="display:none">
+        <div class="card-title">
+          <span>➕ شارژ مستقیم کیف پول</span>
+          <button class="btn btn-sm" onclick="document.getElementById('topupBox').style.display='none'">بستن</button>
+        </div>
+        <div class="pill-grid">
+          <div class="opt-pill" onclick="setTopupAmt(100000)">۱۰۰ هزار</div>
+          <div class="opt-pill selected" onclick="setTopupAmt(250000)">۲۵۰ هزار</div>
+          <div class="opt-pill" onclick="setTopupAmt(500000)">۵۰۰ هزار</div>
+        </div>
+        <label>یا مبلغ دلخواه (تومان):</label>
+        <input id="topupAmt" type="number" value="250000" min="10000" oninput="refreshTopupInfo()" />
+        <div class="btn-row" style="margin-top:10px">
+          <button id="btnTopCard" class="btn btn-primary" onclick="setTopupMethod('card')">💳 کارت‌به‌کارت</button>
+          <button id="btnTopUsdt" class="btn" onclick="setTopupMethod('usdt')">🪙 تتر (BEP20)</button>
+        </div>
+        <div id="topupInfo" class="stat-box" style="margin-top:10px;line-height:1.8"></div>
+        <div id="topupPhotoWrap" style="margin-top:8px">
+          <label>📸 عکس فیش واریزی:</label>
+          <input id="topupFile" type="file" accept="image/*" />
+        </div>
+        <label id="topupNoteLbl">📝 کد پیگیری یا توضیحات (اختیاری):</label>
+        <input id="topupNote" placeholder="کد پیگیری یا توضیحات..." />
+        <button id="btnSubmitTopup" class="btn btn-success" style="margin-top:10px" onclick="submitTopup()">📤 ثبت شارژ کیف پول</button>
       </div>
 
       <div class="card">
@@ -913,12 +939,68 @@
       } catch (e) { showToast('❌ ' + e.message); }
     }
 
-    async function topupPrompt() {
+    let topupMethod = 'card';
+    let topupExactUsdt = '';
+    function toggleTopupBox() {
+      const box = document.getElementById('topupBox');
+      box.style.display = box.style.display === 'none' ? 'block' : 'none';
+      if (box.style.display === 'block') refreshTopupInfo();
+    }
+    function setTopupAmt(a) {
+      document.getElementById('topupAmt').value = a;
+      refreshTopupInfo();
+    }
+    function setTopupMethod(m) {
+      topupMethod = m;
+      document.getElementById('btnTopCard').classList.toggle('btn-primary', m === 'card');
+      document.getElementById('btnTopUsdt').classList.toggle('btn-primary', m === 'usdt');
+      refreshTopupInfo();
+    }
+    function refreshTopupInfo() {
+      const amt = parseInt(document.getElementById('topupAmt').value) || 0;
+      const info = document.getElementById('topupInfo');
+      const pWrap = document.getElementById('topupPhotoWrap');
+      const nLbl = document.getElementById('topupNoteLbl');
+      const nInp = document.getElementById('topupNote');
+      if (topupMethod === 'card') {
+        pWrap.style.display = 'block';
+        nLbl.innerText = '📝 کد پیگیری یا توضیحات (اختیاری):';
+        nInp.placeholder = 'کد پیگیری...';
+        const cnum = state.payment.card_number || 'ثبت نشده';
+        const cown = state.payment.card_owner || '';
+        info.innerHTML = `<div>مبلغ: <strong>${amt.toLocaleString()} تومان</strong></div><div>کارت: <strong dir="ltr">${cnum}</strong> (${cown})</div><div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${amt}')">📋 کپی مبلغ</button><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${cnum}')">📋 کپی کارت</button></div>`;
+      } else {
+        pWrap.style.display = 'none';
+        nLbl.innerText = '🔗 هش تراکنش (0x...):';
+        nInp.placeholder = '0x...';
+        const rate = 88000;
+        const baseU = Math.round((amt / rate) * 100) / 100;
+        topupExactUsdt = (baseU + Math.floor(1001 + Math.random() * 8999) / 1000000).toFixed(6);
+        const w = state.payment.usdt_bep20 || 'ثبت نشده';
+        info.innerHTML = `<div>مبلغ دقیق: <strong dir="ltr">${topupExactUsdt} USDT</strong></div><div style="word-break:break-all">ولت BEP20: <strong dir="ltr" style="font-size:12px">${w}</strong></div><div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${topupExactUsdt}')">📋 کپی مبلغ</button><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${w}')">📋 کپی آدرس ولت</button></div>`;
+      }
+    }
+    async function submitTopup() {
+      const amt = parseInt(document.getElementById('topupAmt').value) || 0;
+      const note = document.getElementById('topupNote').value.trim();
+      const fileInp = document.getElementById('topupFile');
+      const file = fileInp?.files && fileInp.files[0];
+      if (amt < 10000) return showToast('حداقل مبلغ شارژ ۱۰,۰۰۰ تومان است');
+      if (topupMethod === 'usdt' && !note) return showToast('لطفاً هش تراکنش (0x...) را وارد کنید');
+      if (topupMethod === 'card' && !note && !file) return showToast('عکس رسید یا کد پیگیری را وارد کنید');
+      const btn = document.getElementById('btnSubmitTopup');
+      btn.disabled = true; btn.innerText = '⏳ در حال ثبت...';
       try {
-        await api('topup_ping', 'POST', {});
-        showToast('📩 منوی شارژ در ربات ارسال شد');
-        if (tg) setTimeout(() => tg.close(), 800);
+        let photo_b64 = '';
+        if (file && topupMethod === 'card') photo_b64 = await readFileAsDataUrl(file);
+        const res = await api('topup_submit', 'POST', { amount: amt, method: topupMethod, note, photo_b64, exact_usdt: topupExactUsdt });
+        document.getElementById('topupNote').value = '';
+        if (fileInp) fileInp.value = '';
+        document.getElementById('topupBox').style.display = 'none';
+        showToast(res.message);
+        await loadBootstrap();
       } catch (e) { showToast('❌ ' + e.message); }
+      finally { btn.disabled = false; btn.innerText = '📤 ثبت شارژ کیف پول'; }
     }
 
     // TICKETS
