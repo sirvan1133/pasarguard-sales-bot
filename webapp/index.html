@@ -735,29 +735,37 @@
         <div id="admLookupOut" class="muted"></div>
       </div>
 
-      <div class="stats-grid" style="margin-bottom:10px">
-        <div class="stat-box">
-          <div class="lbl">💰 فروش کل</div>
-          <div class="val" id="admTotal">0 ت</div>
-          <div class="muted" style="font-size:11px;margin-top:6px;line-height:1.6">
-            <div>👤 ادمین/کاربران: <strong id="admTotalUsers">0 ت</strong></div>
-            <div>💼 نمایندگان: <strong id="admTotalResellers">0 ت</strong></div>
+      <div style="display:grid;grid-template-columns:1fr;gap:10px;margin-bottom:10px">
+        <div class="stat-box" style="padding:12px 14px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <div class="lbl" style="margin:0;font-size:13px">💰 فروش کل</div>
+            <div class="val" id="admTotal" style="margin:0;font-size:16px">0 ت</div>
           </div>
-          <div class="btn-row" style="margin-top:8px">
-            <button class="btn btn-sm" style="flex:1;font-size:10.5px;padding:5px 6px" onclick="openResetModal('sales')">🔄 ریست</button>
-            <button id="admRestoreSalesBtn" class="btn btn-sm btn-success" style="flex:1;font-size:10.5px;padding:5px 6px;display:none" onclick="admRestoreStat('sales')">↩️ بازگردانی</button>
+          <div class="muted" style="font-size:12px;line-height:1.8;border-top:1px solid rgba(255,255,255,.07);padding-top:6px">
+            <div style="display:flex;justify-content:space-between"><span>👤 ادمین / کاربران:</span><strong id="admTotalUsers" dir="ltr">0 ت</strong></div>
+            <div style="display:flex;justify-content:space-between"><span>💼 نمایندگان:</span><strong id="admTotalResellers" dir="ltr">0 ت</strong></div>
+          </div>
+          <div class="btn-row" style="margin-top:10px">
+            <button class="btn btn-sm" style="flex:1;font-size:11px;padding:6px 8px" onclick="openResetModal('sales')">🔄 ریست</button>
+            <button id="admRestoreSalesBtn" class="btn btn-sm btn-success" style="flex:1;font-size:11px;padding:6px 8px;display:none" onclick="admRestoreStat('sales')">↩️ بازگردانی</button>
           </div>
         </div>
-        <div class="stat-box">
-          <div class="lbl">✅ تاییدشده</div>
-          <div class="val" id="admAppr">0</div>
-          <div class="muted" style="font-size:11px;margin-top:6px;line-height:1.6">
-            <div>👤 ادمین/کاربران: <strong id="admApprUsers">0</strong></div>
-            <div>💼 نمایندگان فعال و غیرفعال: <strong id="admApprResellers">0</strong></div>
+        <div class="stat-box" style="padding:12px 14px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <div class="lbl" style="margin:0;font-size:13px">✅ تاییدشده</div>
+            <div class="val" id="admAppr" style="margin:0;font-size:16px">0</div>
           </div>
-          <div class="btn-row" style="margin-top:8px">
-            <button class="btn btn-sm" style="flex:1;font-size:10.5px;padding:5px 6px" onclick="openResetModal('approved')">🔄 ریست</button>
-            <button id="admRestoreApprBtn" class="btn btn-sm btn-success" style="flex:1;font-size:10.5px;padding:5px 6px;display:none" onclick="admRestoreStat('approved')">↩️ بازگردانی</button>
+          <div class="muted" style="font-size:12px;line-height:1.8;border-top:1px solid rgba(255,255,255,.07);padding-top:6px">
+            <div style="display:flex;justify-content:space-between"><span>👤 سفارش ادمین / کاربران:</span><strong id="admApprUsers">0</strong></div>
+            <div style="display:flex;justify-content:space-between"><span>💼 سفارش نمایندگان:</span><strong id="admApprResellers">0</strong></div>
+          </div>
+          <div class="muted" style="font-size:12px;line-height:1.8;border-top:1px dashed rgba(255,255,255,.08);margin-top:6px;padding-top:6px">
+            <div style="display:flex;justify-content:space-between"><span>🟢 نمایندگان فعال:</span><strong id="admActiveResCnt" style="color:#34e3a1">0</strong></div>
+            <div style="display:flex;justify-content:space-between"><span>🔴 نمایندگان غیرفعال:</span><strong id="admInactiveResCnt" style="color:#ff5f7e">0</strong></div>
+          </div>
+          <div class="btn-row" style="margin-top:10px">
+            <button class="btn btn-sm" style="flex:1;font-size:11px;padding:6px 8px" onclick="openResetModal('approved')">🔄 ریست</button>
+            <button id="admRestoreApprBtn" class="btn btn-sm btn-success" style="flex:1;font-size:11px;padding:6px 8px;display:none" onclick="admRestoreStat('approved')">↩️ بازگردانی</button>
           </div>
         </div>
       </div>
@@ -1680,6 +1688,10 @@
       document.getElementById('admAppr').innerText = (adm.approved_count || 0).toLocaleString();
       document.getElementById('admApprUsers').innerText = (adm.user_approved_count || 0).toLocaleString();
       document.getElementById('admApprResellers').innerText = (adm.reseller_approved_count || 0).toLocaleString();
+      const arcEl = document.getElementById('admActiveResCnt');
+      const ircEl = document.getElementById('admInactiveResCnt');
+      if (arcEl) arcEl.innerText = ((adm.resellers || []).length).toLocaleString();
+      if (ircEl) ircEl.innerText = ((adm.inactive_resellers || []).length).toLocaleString();
       document.getElementById('admRestoreApprBtn').style.display = adm.approved_is_reset ? 'inline-flex' : 'none';
       const s = adm.settings || {};
       const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','reseller_max_months','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'];
