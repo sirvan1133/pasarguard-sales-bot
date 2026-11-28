@@ -548,7 +548,7 @@
         <button class="btn btn-primary" onclick="copyText(document.getElementById('refLinkBox').innerText)">📋 کپی لینک دعوت</button>
       </div>
 
-      <div class="card">
+      <div id="walletLedgerCard" class="card">
         <div class="card-title"><span>📜 تراکنش‌های اخیر کیف پول</span></div>
         <div id="walletLedgerBox" class="muted">تراکنشی ثبت نشده است.</div>
       </div>
@@ -993,6 +993,8 @@
         renderTickets();
         state.ordersHistory = d.orders_history || [];
         renderProfileOrders();
+        const wlCard = document.getElementById('walletLedgerCard');
+        if (wlCard) wlCard.style.display = d.user.is_admin ? 'none' : 'block';
         const wlBox = document.getElementById('walletLedgerBox');
         if (wlBox) {
           const led = d.ledger || [];
