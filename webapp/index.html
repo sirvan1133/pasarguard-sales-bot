@@ -401,6 +401,10 @@
           <div class="lbl">🎫 پشتیبانی تیکتی</div>
           <div class="val" style="font-size:13.5px;color:#0084ff">ارسال تیکت ❯</div>
         </div>
+        <div id="homeUsersBox" class="stat-box" onclick="goTab('admin')" style="display:none;cursor:pointer;grid-column:1 / -1">
+          <div class="lbl">👥 کل کاربران ربات</div>
+          <div class="val" id="homeUsersCnt">0</div>
+        </div>
       </div>
 
       <div class="card">
@@ -608,25 +612,8 @@
         <strong>🧪 پنل ادمین (حالت تست و نمایشی)</strong>
         <div class="muted" style="margin-top:4px">ارقام به‌صورت تصادفی نمایش داده می‌شوند و تغییر تنظیمات در حالت تست غیرفعال است.</div>
       </div>
-      <div class="stats-grid">
-        <div class="stat-box"><div class="lbl">👥 کل کاربران</div><div class="val" id="admUsers">0</div></div>
-        <div class="stat-box">
-          <div class="lbl">💰 فروش کل</div>
-          <div class="val" id="admTotal">0 ت</div>
-          <div class="btn-row" style="margin-top:8px">
-            <button class="btn btn-sm" style="flex:1;font-size:10.5px;padding:5px 6px" onclick="openResetModal('sales')">🔄 ریست</button>
-            <button id="admRestoreSalesBtn" class="btn btn-sm btn-success" style="flex:1;font-size:10.5px;padding:5px 6px;display:none" onclick="admRestoreStat('sales')">↩️ بازگردانی</button>
-          </div>
-        </div>
+      <div class="stats-grid" style="grid-template-columns:1fr">
         <div class="stat-box"><div class="lbl">⏳ سفارش در انتظار</div><div class="val" id="admPend">0</div></div>
-        <div class="stat-box">
-          <div class="lbl">✅ تاییدشده</div>
-          <div class="val" id="admAppr">0</div>
-          <div class="btn-row" style="margin-top:8px">
-            <button class="btn btn-sm" style="flex:1;font-size:10.5px;padding:5px 6px" onclick="openResetModal('approved')">🔄 ریست</button>
-            <button id="admRestoreApprBtn" class="btn btn-sm btn-success" style="flex:1;font-size:10.5px;padding:5px 6px;display:none" onclick="admRestoreStat('approved')">↩️ بازگردانی</button>
-          </div>
-        </div>
       </div>
       <div class="card">
         <div class="card-title"><span>⚙️ تنظیمات جامع پنل ادمین</span><button class="btn btn-sm" onclick="loadBootstrap()">🔄</button></div>
@@ -743,6 +730,33 @@
           <button class="btn btn-primary btn-sm" onclick="admLookupUser()">جستجو</button>
         </div>
         <div id="admLookupOut" class="muted"></div>
+      </div>
+
+      <div class="stats-grid" style="margin-bottom:10px">
+        <div class="stat-box">
+          <div class="lbl">💰 فروش کل</div>
+          <div class="val" id="admTotal">0 ت</div>
+          <div class="muted" style="font-size:11px;margin-top:6px;line-height:1.6">
+            <div>👤 ادمین/کاربران: <strong id="admTotalUsers">0 ت</strong></div>
+            <div>💼 نمایندگان: <strong id="admTotalResellers">0 ت</strong></div>
+          </div>
+          <div class="btn-row" style="margin-top:8px">
+            <button class="btn btn-sm" style="flex:1;font-size:10.5px;padding:5px 6px" onclick="openResetModal('sales')">🔄 ریست</button>
+            <button id="admRestoreSalesBtn" class="btn btn-sm btn-success" style="flex:1;font-size:10.5px;padding:5px 6px;display:none" onclick="admRestoreStat('sales')">↩️ بازگردانی</button>
+          </div>
+        </div>
+        <div class="stat-box">
+          <div class="lbl">✅ تاییدشده</div>
+          <div class="val" id="admAppr">0</div>
+          <div class="muted" style="font-size:11px;margin-top:6px;line-height:1.6">
+            <div>👤 ادمین/کاربران: <strong id="admApprUsers">0</strong></div>
+            <div>💼 نمایندگان: <strong id="admApprResellers">0</strong></div>
+          </div>
+          <div class="btn-row" style="margin-top:8px">
+            <button class="btn btn-sm" style="flex:1;font-size:10.5px;padding:5px 6px" onclick="openResetModal('approved')">🔄 ریست</button>
+            <button id="admRestoreApprBtn" class="btn btn-sm btn-success" style="flex:1;font-size:10.5px;padding:5px 6px;display:none" onclick="admRestoreStat('approved')">↩️ بازگردانی</button>
+          </div>
+        </div>
       </div>
 
       <div class="card">
@@ -1510,14 +1524,26 @@
     function renderAdmin(adm, usr) {
       state.admin = adm || null;
       const nav = document.getElementById('navAdmin');
-      if (!usr?.is_admin || !adm) { nav.style.display = 'none'; return; }
+      const huBox = document.getElementById('homeUsersBox');
+      if (!usr?.is_admin || !adm) {
+        nav.style.display = 'none';
+        if (huBox) huBox.style.display = 'none';
+        return;
+      }
       nav.style.display = 'flex';
+      if (huBox) {
+        huBox.style.display = 'block';
+        document.getElementById('homeUsersCnt').innerText = (adm.users_count || 0).toLocaleString();
+      }
       document.getElementById('admDemoBanner').style.display = usr.is_demo ? 'block' : 'none';
-      document.getElementById('admUsers').innerText = (adm.users_count || 0).toLocaleString();
       document.getElementById('admTotal').innerText = `${(adm.total_toman || 0).toLocaleString()} ت`;
+      document.getElementById('admTotalUsers').innerText = `${(adm.user_total_toman || 0).toLocaleString()} ت`;
+      document.getElementById('admTotalResellers').innerText = `${(adm.reseller_total_toman || 0).toLocaleString()} ت`;
       document.getElementById('admRestoreSalesBtn').style.display = adm.sales_is_reset ? 'inline-flex' : 'none';
       document.getElementById('admPend').innerText = adm.pending_count || 0;
       document.getElementById('admAppr').innerText = (adm.approved_count || 0).toLocaleString();
+      document.getElementById('admApprUsers').innerText = (adm.user_approved_count || 0).toLocaleString();
+      document.getElementById('admApprResellers').innerText = (adm.reseller_approved_count || 0).toLocaleString();
       document.getElementById('admRestoreApprBtn').style.display = adm.approved_is_reset ? 'inline-flex' : 'none';
       const s = adm.settings || {};
       const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'];
