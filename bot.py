@@ -4441,10 +4441,13 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             "backup_interval_hours": "فاصله زمانی بکاپ خودکار به ساعت (مثلاً 24)",
             "backup_bot_token": "توکن ربات تلگرام مخصوص دریافت بکاپ خودکار",
             "backup_chat_id": "آیدی عددی چت/کانال مقصد بکاپ (یا آیدی ادمین)",
+            "trusted_min_orders": "حداقل خرید موفق قبلی برای مشتری قدیمی (جهت فعال‌شدن تایید فوری کارت‌به‌کارت در حالت «مشتری قدیمی»، مثلاً 1 یا 2)",
+            "notice_banner": "متن بنر اطلاعیه بالای داشبورد مینی‌اپ (برای مخفی‌کردن، عبارت - یا خالی بفرستید)",
         }
+        cur_val = get_settings(env).get(key, "-")
         user_states[user_id] = {"step": "await_admin_setting", "key": key}
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
-        send_message(token, chat_id, f"✏️ مقدار جدید برای <b>{labels.get(key, key)}</b> را بفرستید:", env=env, user_id=user_id)
+        send_message(token, chat_id, f"✏️ مقدار جدید برای <b>{labels.get(key, key)}</b> را بفرستید:\n\n📌 مقدار فعلی: <code>{html.escape(str(cur_val))}</code>", env=env, user_id=user_id)
         return
 
     if data.startswith("adm_ok:") or data.startswith("adm_no:"):

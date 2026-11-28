@@ -662,6 +662,7 @@
         <div id="trustedMinWrap" style="display:none;margin-top:6px">
           <label>🏅 حداقل خرید موفق قبلی برای مشتری قدیمی:</label>
           <input id="adm_trusted_min_orders" type="number" min="1" placeholder="مثلاً 2" />
+          <div class="muted" style="font-size:11px;margin-top:3px">تعداد سفارش تاییدشده‌ای که کاربر باید قبلاً داشته باشد تا فیش کارت‌به‌کارتش فوری تایید شود.</div>
         </div>
         <label>🎛 حالت منوی ربات:</label>
         <input type="hidden" id="adm_menu_mode" value="inline" />
@@ -672,8 +673,8 @@
         </div>
 
         <div class="btn-row">
-          <div style="flex:1"><label>⏳ سقف معلق:</label><input id="adm_max_pending_orders" type="number" /></div>
-          <div style="flex:1"><label>هشدار معوق (دقیقه):</label><input id="adm_pending_alert_minutes" type="number" /></div>
+          <div style="flex:1"><label>⏳ سقف معلق:</label><input id="adm_max_pending_orders" type="number" /><div class="muted" style="font-size:10.5px;margin-top:2px">حداکثر سفارش بررسی‌نشده همزمان هر کاربر</div></div>
+          <div style="flex:1"><label>هشدار معوق (دقیقه):</label><input id="adm_pending_alert_minutes" type="number" /><div class="muted" style="font-size:10.5px;margin-top:2px">ارسال یادآور به ادمین پس از این مدت</div></div>
         </div>
 
         <div class="btn-row">
@@ -682,6 +683,7 @@
         </div>
         <label>🎯 سقف گیگ هر اکانت نماینده:</label>
         <input id="adm_reseller_max_gb_per_acc" type="number" />
+        <div class="muted" style="font-size:11px;margin-top:2px">حداکثر حجم مجاز برای ساخت هر تک‌اکانت توسط نماینده (0 = نامحدود).</div>
 
         <div class="btn-row">
           <div style="flex:1"><label>🛠 حالت تعمیر:</label><input type="hidden" id="adm_maintenance_mode" value="0" /><div class="seg-group" data-seg="adm_maintenance_mode"><div class="seg-btn active" data-val="0" onclick="setSeg('adm_maintenance_mode','0')">خاموش</div><div class="seg-btn" data-val="1" onclick="setSeg('adm_maintenance_mode','1')">روشن</div></div></div>
@@ -701,6 +703,7 @@
         </div>
         <label>👥 آیدی گروه پنل:</label>
         <input id="adm_group_id" type="number" dir="ltr" />
+        <div class="muted" style="font-size:11px;margin-top:2px">آیدی گروه پیش‌فرض در پنل PasarGuard که کاربران جدید در آن ساخته می‌شوند (معمولاً 1).</div>
         <label>📝 متن پیام تعمیر:</label>
         <input id="adm_maintenance_msg" />
         <label>📣 متن بنر اطلاعیه بالای داشبورد (خالی = مخفی):</label>
