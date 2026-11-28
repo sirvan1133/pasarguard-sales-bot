@@ -1009,13 +1009,21 @@ def get_sales_wallet_balance(user_id: int) -> int:
         return total
 
 
+def get_revenue_owner_uid(env: dict[str, str]) -> int:
+    if is_tenant_bot(env) and str(env.get("TENANT_OWNER_ID") or "").isdigit():
+        return int(env["TENANT_OWNER_ID"])
+    adms = sorted(get_admin_ids(env))
+    return int(adms[0]) if adms else 0
+
+
 def add_sales_wallet_balance(owner_uid: int, delta: int, note: str = "") -> int:
     uid = str(owner_uid)
     now = int(time.time())
+    cur_bal = get_sales_wallet_balance(owner_uid)
     with users_file_lock(USERS_PATH):
         users = load_json(USERS_PATH)
         u = users.setdefault(uid, {"first_seen": now, "last_seen": now, "username": ""})
-        new_bal = int(u.get("sales_balance_toman", 0)) + delta
+        new_bal = cur_bal + int(delta)
         u["sales_balance_toman"] = new_bal
         save_json(USERS_PATH, users)
         ledger = load_json(LEDGER_PATH)
@@ -1867,8 +1875,9 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
     if order.get("type") == "topup":
         amt = int(order["total_toman"])
         _, new_bal = adjust_wallet_balance(order["user_id"], amt, note=f"شارژ کیف پول #{order_id}")
-        if is_tenant_bot(env) and env.get("TENANT_OWNER_ID") and str(order["user_id"]) != str(env["TENANT_OWNER_ID"]):
-            add_sales_wallet_balance(int(env["TENANT_OWNER_ID"]), amt, note=f"شارژ کاربر/زیردست {order['user_id']} (#{order_id})")
+        rev_owner = get_revenue_owner_uid(env)
+        if rev_owner and str(order["user_id"]) != str(rev_owner):
+            add_sales_wallet_balance(rev_owner, amt, note=f"شارژ کاربر/زیردست {order['user_id']} (#{order_id})")
         with orders_lock:
             orders = load_json(ORDERS_PATH)
             orders[order_id]["status"] = "approved"
@@ -1927,8 +1936,9 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
     if order.get("coupon_code"):
         consume_coupon(order["coupon_code"], order["user_id"])
 
-    if is_tenant_bot(env) and env.get("TENANT_OWNER_ID") and order.get("pay_method") in ("card", "usdt") and str(order["user_id"]) != str(env["TENANT_OWNER_ID"]):
-        add_sales_wallet_balance(int(env["TENANT_OWNER_ID"]), int(order.get("total_toman") or 0), note=f"فروش مستقیم #{order_id} ({uname})")
+    rev_owner = get_revenue_owner_uid(env)
+    if rev_owner and order.get("pay_method") in ("card", "usdt") and str(order["user_id"]) != str(rev_owner):
+        add_sales_wallet_balance(rev_owner, int(order.get("total_toman") or 0), note=f"فروش مستقیم #{order_id} ({uname})")
 
     send_qr_with_sub(token, order["user_id"], full_sub, caption, env, order["user_id"])
     grant_referral_reward(token, env, order["user_id"])
@@ -2212,17 +2222,27 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             )
             return
         bal = get_wallet_balance(user_id)
-        kb = {
-            "inline_keyboard": [
-                [{"text": "➕ شارژ کیف پول", "callback_data": "wallet_topup"}, {"text": "💸 انتقال موجودی", "callback_data": "wallet_transfer"}],
-                [{"text": "📜 گزارش تراکنش‌ها", "callback_data": "wallet_ledger"}],
-                [{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}],
-            ]
-        }
+        is_adm = user_id in get_admin_ids(env)
+        rows = [
+            [{"text": "➕ شارژ کیف پول", "callback_data": "wallet_topup"}, {"text": "💸 انتقال موجودی", "callback_data": "wallet_transfer"}],
+            [{"text": "📜 گزارش تراکنش‌ها", "callback_data": "wallet_ledger"}],
+        ]
+        extra_sales = ""
+        if is_adm:
+            sales_bal = get_sales_wallet_balance(user_id)
+            extra_sales = f"\n💵 کیف پول درآمد (فروش و شارژ دستی): <b>{sales_bal:,} تومان</b>"
+            rows.append([{"text": "📜 گزارش تراکنش‌های درآمد", "callback_data": "sales_ledger"}])
+        rows.append([{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
+        kb = {"inline_keyboard": rows}
         send_message(
             token,
             chat_id,
             f"👛 <b>کیف پول شما</b>\n"
+            f"🆔 آیدی عددی شما: <code>{user_id}</code>\n"
+            f"💰 موجودی فعلی: <b>{bal:,} تومان</b>{extra_sales}",
+            reply_markup=kb,
+        )
+        return
             f"🆔 آیدی عددی شما (برای کپی لمس کنید): <code>{user_id}</code>\n\n"
             f"💵 موجودی فعلی: <b>{bal:,} تومان</b>\n\n"
             "با شارژ کیف پول می‌توانید بدون نیاز به تایید دوباره، خرید و تمدید را به‌صورت <b>آنی</b> انجام دهید.",

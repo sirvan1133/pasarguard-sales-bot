@@ -556,6 +556,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "first_name": u.get("first_name", ""),
                     "username": u.get("username", ""),
                     "balance": bot.get_wallet_balance(uid),
+                    "sales_balance": bot.get_sales_wallet_balance(uid) if is_adm else 0,
                     "is_admin": is_adm,
                     "is_demo": False,
                     "blocked": blk,
@@ -574,6 +575,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     {**e, "time_text": fmt_ts(int(e.get("ts") or 0))}
                     for e in reversed(bot.load_json(bot.LEDGER_PATH).get(str(uid), [])[-20:])
                 ],
+                "sales_ledger": [
+                    {**e, "time_text": fmt_ts(int(e.get("ts") or 0))}
+                    for e in reversed(bot.load_json(bot.LEDGER_PATH).get(f"sales_{uid}", [])[-20:])
+                ] if is_adm else [],
                 "reseller": {
                     "is_reseller": bool(bot.get_reseller(uid)),
                     "price_per_gb": int(bot.get_reseller_price_per_gb(uid, env) if bot.get_reseller(uid) else cfg.get("reseller_price_per_gb", 5000)),
