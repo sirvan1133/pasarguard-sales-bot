@@ -1833,8 +1833,7 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
     try:
         if order.get("type") == "renew" and order.get("target_username"):
             u = renew_panel_user(env, order["target_username"], order["gb"], order["months"])
-            sub_path = u["subscription_url"]
-            full_sub = f"{panel_base}{sub_path}"
+            full_sub = normalize_sub_url(env, u.get("subscription_url") or "")
             uname = u["username"]
             new_gb = round((u.get("data_limit") or 0) / (1024**3), 2)
             caption = (
@@ -1846,8 +1845,7 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
             )
         else:
             u = create_panel_user(env, order_id, order["user_id"], order["gb"], order["months"], order["pay_method"])
-            sub_path = u["subscription_url"]
-            full_sub = f"{panel_base}{sub_path}"
+            full_sub = normalize_sub_url(env, u.get("subscription_url") or "", is_trial=(order.get("type") == "trial"))
             uname = u["username"]
             caption = (
                 f"🎉 <b>اشتراک شما آماده است!</b>\n\n"
@@ -2295,7 +2293,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 hours=trial_hours,
                 custom_prefix=f"trial_{user_id}",
             )
-            full_sub = f"{get_panel_config(env)['panel_url'].rstrip('/')}{u['subscription_url']}"
+            full_sub = normalize_sub_url(env, u.get("subscription_url") or "", is_trial=True)
             uname = u["username"]
             caption = (
                 f"🎁 <b>اشتراک تست رایگان شما آماده است!</b>\n\n"
@@ -3335,7 +3333,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             return
         try:
             u = renew_panel_user(env, renew_u, gb, months)
-            full_sub = f"{get_panel_config(env)['panel_url'].rstrip('/')}{u['subscription_url']}"
+            full_sub = normalize_sub_url(env, u.get("subscription_url") or "", is_trial=False)
             order_id = secrets.token_hex(4).upper()
             with orders_lock:
                 orders = load_json(ORDERS_PATH)
@@ -3382,7 +3380,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         try:
             u = create_panel_user(env, order_id, user_id, gb, months, "reseller_wallet", custom_prefix=prefix_u)
             uname = u["username"]
-            full_sub = f"{get_panel_config(env)['panel_url'].rstrip('/')}{u['subscription_url']}"
+            full_sub = normalize_sub_url(env, u.get("subscription_url") or "", is_trial=False)
             with orders_lock:
                 orders = load_json(ORDERS_PATH)
                 orders[order_id] = {
@@ -3444,7 +3442,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             try:
                 u = create_panel_user(env, oid, user_id, gb, months, "reseller_wallet", custom_prefix=pref)
                 uname = u["username"]
-                full_sub = f"{panel_base}{u['subscription_url']}"
+                full_sub = normalize_sub_url(env, u.get("subscription_url") or "")
                 with orders_lock:
                     orders = load_json(ORDERS_PATH)
                     orders[oid] = {

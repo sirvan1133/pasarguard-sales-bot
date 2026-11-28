@@ -531,6 +531,11 @@
         <div id="refLinkBox" class="muted" style="word-break:break-all;margin-bottom:8px"></div>
         <button class="btn btn-primary" onclick="copyText(document.getElementById('refLinkBox').innerText)">📋 کپی لینک دعوت</button>
       </div>
+
+      <div class="card">
+        <div class="card-title"><span>📜 تراکنش‌های اخیر کیف پول</span></div>
+        <div id="walletLedgerBox" class="muted">تراکنشی ثبت نشده است.</div>
+      </div>
     </div>
 
     <!-- PAGE 5: TICKETS -->
@@ -912,6 +917,14 @@
         renderResellerCard(d.reseller, d.user);
         renderAdmin(d.admin_data, d.user);
         renderTickets();
+        const wlBox = document.getElementById('walletLedgerBox');
+        if (wlBox) {
+          const led = d.ledger || [];
+          wlBox.innerHTML = led.length ? led.map(e => {
+            const pos = Number(e.delta || 0) >= 0;
+            return `<div class="info-row"><div><div>${e.note || 'تراکنش'}</div><div class="muted" style="font-size:10.5px">${e.time_text || ''}</div></div><strong dir="ltr" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong></div>`;
+          }).join('') : '<div class="muted">تراکنشی ثبت نشده است.</div>';
+        }
         const bBan = document.getElementById('blockedBanner');
         if (d.user.blocked && !d.user.is_admin) {
           bBan.style.display = 'block';

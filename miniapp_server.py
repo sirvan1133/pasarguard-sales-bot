@@ -570,6 +570,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 },
                 "subs": fetch_user_subs(env, uid),
                 "tickets": get_user_tickets(uid),
+                "ledger": [
+                    {**e, "time_text": fmt_ts(int(e.get("ts") or 0))}
+                    for e in reversed(bot.load_json(bot.LEDGER_PATH).get(str(uid), [])[-20:])
+                ],
                 "reseller": {
                     "is_reseller": bool(bot.get_reseller(uid)),
                     "price_per_gb": int(bot.get_reseller_price_per_gb(uid, env) if bot.get_reseller(uid) else cfg.get("reseller_price_per_gb", 5000)),
@@ -735,10 +739,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 target_un = o.get("target_username") or ""
                 if target_un:
                     pu = bot.renew_panel_user(env, target_un, int(o["gb"]), int(o["months"]))
-                    uname, sub_url = target_un, pu.get("subscription_url") or ""
+                    uname, sub_url = target_un, bot.normalize_sub_url(env, pu.get("subscription_url") or "")
                 else:
                     pu = bot.create_panel_user(env, oid, int(o["user_id"]), int(o["gb"]), int(o["months"]), o.get("pay_method", "card"))
-                    uname, sub_url = pu["username"], pu.get("subscription_url") or ""
+                    uname, sub_url = pu["username"], bot.normalize_sub_url(env, pu.get("subscription_url") or "")
                 o["status"] = "approved"
                 o["panel_username"] = uname
                 o["sub_url"] = sub_url
@@ -970,7 +974,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             oid = secrets.token_hex(4).upper()
             try:
                 pu = bot.create_panel_user(env, oid, uid, gb, months, "reseller_miniapp")
-                uname, sub_url = pu["username"], pu.get("subscription_url") or ""
+                uname, sub_url = pu["username"], bot.normalize_sub_url(env, pu.get("subscription_url") or "")
             except Exception as e:
                 bot.adjust_wallet(uid, cost, "برگشت وجه خطای ساخت نماینده")
                 return self._send_json(500, {"error": f"خطا در پنل: {e}"})
@@ -1025,12 +1029,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             try:
                 if target_un:
                     pu = bot.renew_panel_user(env, target_un, gb, months)
-                    sub_url = pu.get("subscription_url") or ""
+                    sub_url = bot.normalize_sub_url(env, pu.get("subscription_url") or "")
                     uname = target_un
                 else:
                     pu = bot.create_panel_user(env, oid, uid, gb, months, "wallet_miniapp")
                     uname = pu["username"]
-                    sub_url = pu.get("subscription_url") or ""
+                    sub_url = bot.normalize_sub_url(env, pu.get("subscription_url") or "")
             except Exception as e:
                 bot.adjust_wallet(uid, cost, "برگشت وجه خطای ساخت از مینی‌اپ")
                 return self._send_json(500, {"error": f"خطا در پنل: {e}"})
@@ -1112,6 +1116,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     pass
             oid = secrets.token_hex(4).upper()
             orders = bot.load_json(bot.ORDERS_PATH)
+            max_pend = int(bot.get_settings(env).get("max_pending_orders", 2))
+            pend_cnt = sum(1 for o in orders.values() if int(o.get("user_id") or 0) == uid and o.get("status") == "pending")
+            if pend_cnt >= max_pend and uid not in bot.get_admin_ids(env):
+                return self._send_json(400, {"error": f"شما {pend_cnt} سفارش در انتظار تایید دارید (سقف مجاز: {max_pend}). لطفاً منتظر بررسی ادمین بمانید."})
             if method == "usdt":
                 import re
                 m_tx = re.search(r"0x[a-fA-F0-9]{64}", note)
@@ -1126,10 +1134,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     try:
                         if target_un:
                             pu = bot.renew_panel_user(env, target_un, gb, months)
-                            uname, sub_url = target_un, pu.get("subscription_url") or ""
+                            uname, sub_url = target_un, bot.normalize_sub_url(env, pu.get("subscription_url") or "")
                         else:
                             pu = bot.create_panel_user(env, oid, uid, gb, months, "usdt_miniapp")
-                            uname, sub_url = pu["username"], pu.get("subscription_url") or ""
+                            uname, sub_url = pu["username"], bot.normalize_sub_url(env, pu.get("subscription_url") or "")
                     except Exception as e:
                         return self._send_json(500, {"error": f"تراکنش تایید شد اما خطای پنل رخ داد: {e}"})
                     orders[oid] = {
@@ -1327,6 +1335,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     pass
             oid = secrets.token_hex(4).upper()
             orders = bot.load_json(bot.ORDERS_PATH)
+            max_pend = int(bot.get_settings(env).get("max_pending_orders", 2))
+            pend_cnt = sum(1 for o in orders.values() if int(o.get("user_id") or 0) == uid and o.get("status") == "pending")
+            if pend_cnt >= max_pend and uid not in bot.get_admin_ids(env):
+                return self._send_json(400, {"error": f"شما {pend_cnt} سفارش در انتظار تایید دارید (سقف مجاز: {max_pend}). لطفاً منتظر بررسی ادمین بمانید."})
             if method == "usdt":
                 m_tx = re.search(r"0x[a-fA-F0-9]{64}", note)
                 if not m_tx:
