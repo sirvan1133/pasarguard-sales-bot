@@ -263,10 +263,29 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if not target:
                 self.send_error(400)
                 return
-            self.send_response(302)
-            self.send_header("Location", target)
+            esc_t = html.escape(target, quote=True)
+            esc_u = html.escape(raw_url, quote=True)
+            page = (
+                "<!doctype html><html lang='fa' dir='rtl'><head><meta charset='utf-8'>"
+                "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                f"<meta http-equiv='refresh' content='0;url={esc_t}'>"
+                "<title>در حال انتقال به برنامه...</title>"
+                "<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#070b18;color:#eef2ff;font-family:system-ui,sans-serif;text-align:center;padding:20px}"
+                ".card{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:18px;padding:22px;max-width:360px;width:100%}"
+                ".btn{display:block;margin-top:12px;padding:12px 16px;border-radius:12px;background:linear-gradient(135deg,#7c5cff,#00d4ff);color:#fff;text-decoration:none;font-weight:700}"
+                ".btn2{background:rgba(255,255,255,.1);cursor:pointer;border:none;width:100%;font-family:inherit;font-size:14px}</style></head>"
+                "<body><div class='card'><h3>🚀 در حال باز کردن برنامه...</h3>"
+                "<p style='font-size:13px;color:#8b93b5'>اگر برنامه خودکار باز نشد روی دکمه زیر بزنید:</p>"
+                f"<a class='btn' href='{esc_t}'>📲 باز کردن در {html.escape(app)}</a>"
+                f"<button class='btn btn2' onclick=\"navigator.clipboard&&navigator.clipboard.writeText('{esc_u}');this.innerText='✅ کپی شد'\">📋 کپی لینک اشتراک</button>"
+                f"</div><script>setTimeout(function(){{window.location.href={json.dumps(target)};}},80);</script></body></html>"
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
+            self.wfile.write(page)
             return
 
         if path == "/vpnapp/api/avatar":
