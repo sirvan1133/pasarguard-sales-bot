@@ -1214,18 +1214,12 @@
         html += `<div class="muted" style="font-weight:800;margin-bottom:6px;color:#fca5a5">🛡️ تیکت‌های کاربران (${sorted.filter(x => x.status === 'waiting_admin' || x.status === 'open').length} بی‌پاسخ)</div>`;
         html += sorted.map(t => {
           const unans = (t.status === 'waiting_admin' || t.status === 'open');
-          const lastMsg = (t.messages && t.messages.length) ? t.messages[t.messages.length - 1].text : '';
           return `
-            <div class="stat-box" style="margin-bottom:8px;${unans ? 'border-color:rgba(239,68,68,0.6);background:rgba(239,68,68,0.08)' : ''}">
+            <div class="stat-box" style="margin-bottom:8px;cursor:pointer;${unans ? 'border-color:rgba(239,68,68,0.6);background:rgba(239,68,68,0.08)' : ''}" onclick="openTicket('${t.id}')">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
                 <strong>${unans ? '🔴 ' : ''}#${t.id} • ${t.subject}</strong> ${badgeForTicket(t.status)}
               </div>
-              <div class="muted" style="margin-top:4px">کاربر: ${t.user_id} ${t.username ? '(@' + t.username + ')' : ''}</div>
-              ${lastMsg ? `<div style="font-size:12px;margin-top:4px;opacity:.9">💬 ${lastMsg}</div>` : ''}
-              <div class="btn-row" style="margin-top:6px">
-                <input id="tkAdmIn_${t.id}" placeholder="پاسخ سریع..." />
-                <button class="btn btn-primary btn-sm" onclick="admReplyTicket('${t.id}', 'tkAdmIn_${t.id}')">ارسال</button>
-              </div>
+              <div class="muted" style="margin-top:4px">کاربر: ${t.user_id}${t.username ? ' (@' + t.username + ')' : ''} • ${t.category || 'پشتیبانی'}</div>
             </div>`;
         }).join('');
         html += `<div class="muted" style="font-weight:700;margin:12px 0 6px">📩 تیکت‌های شخصی شما</div>`;
@@ -1260,23 +1254,30 @@
       } catch (e) { showToast('❌ ' + e.message); }
     }
     function openTicket(tid) {
-      const t = state.tickets.find(x => x.id === tid);
+      let t = state.tickets.find(x => x.id === tid);
+      let isAdmView = false;
+      if (!t && state.user?.is_admin && state.admin?.open_tickets) {
+        t = state.admin.open_tickets.find(x => x.id === tid);
+        isAdmView = true;
+      }
       if (!t) return;
       state.activeTicketId = tid;
+      state.activeTicketIsAdmin = isAdmView && (Number(t.user_id) !== Number(state.user?.id));
       document.getElementById('ticketListView').style.display = 'none';
       document.getElementById('ticketChatView').style.display = 'block';
       document.getElementById('tkChatTitle').innerText = `#${t.id} • ${t.subject}`;
-      document.getElementById('tkChatStatus').innerHTML = `${badgeForTicket(t.status)} <span class="muted" style="margin-right:6px">${t.category}</span>`;
+      document.getElementById('tkChatStatus').innerHTML = `${badgeForTicket(t.status)} <span class="muted" style="margin-right:6px">${t.category || 'پشتیبانی'}${state.activeTicketIsAdmin ? ' • کاربر: ' + t.user_id : ''}</span>`;
       document.getElementById('tkMessages').innerHTML = (t.messages || []).map(m => `
         <div class="msg-bubble ${m.sender === 'admin' ? 'msg-admin' : 'msg-user'}">
           <div>${m.text.replace(/\n/g, '<br>')}</div>
-          <div class="msg-meta">${m.sender === 'admin' ? '👨‍💻 پشتیبانی' : '👤 شما'} • ${m.time_text || ''}</div>
+          <div class="msg-meta">${m.sender === 'admin' ? '👨‍💻 پشتیبانی' : (state.activeTicketIsAdmin ? '👤 کاربر' : '👤 شما')} • ${m.time_text || ''}</div>
         </div>`).join('');
       document.getElementById('tkReplyArea').style.display = t.status === 'closed' ? 'none' : 'block';
       const cb = document.getElementById('tkMessages'); cb.scrollTop = cb.scrollHeight;
     }
     function backToTickets() {
       state.activeTicketId = null;
+      state.activeTicketIsAdmin = false;
       document.getElementById('ticketChatView').style.display = 'none';
       document.getElementById('ticketListView').style.display = 'block';
     }
@@ -1284,7 +1285,11 @@
       const text = document.getElementById('tkReplyInput').value.trim();
       if (!text || !state.activeTicketId) return;
       try {
-        await api('tickets/reply', 'POST', { ticket_id: state.activeTicketId, text });
+        if (state.activeTicketIsAdmin) {
+          await api('admin/ticket_reply', 'POST', { ticket_id: state.activeTicketId, text });
+        } else {
+          await api('tickets/reply', 'POST', { ticket_id: state.activeTicketId, text });
+        }
         document.getElementById('tkReplyInput').value = '';
         await loadBootstrap();
         openTicket(state.activeTicketId);
@@ -1400,8 +1405,7 @@
       });
       tBox.innerHTML = tks.length ? tks.map(t => {
         const unans = (t.status === 'waiting_admin' || t.status === 'open');
-        const lastMsg = (t.messages && t.messages.length) ? t.messages[t.messages.length - 1].text : '';
-        return `<div class="stat-box" style="margin-bottom:6px;${unans ? 'border-color:rgba(239,68,68,0.6);background:rgba(239,68,68,0.08)' : ''}"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><strong>${unans ? '🔴 ' : ''}#${t.id} • ${t.subject}</strong>${badgeForTicket(t.status)}</div><div class="muted">کاربر: ${t.user_id}</div>${lastMsg ? `<div style="font-size:12px;margin-top:4px;opacity:.9">💬 ${lastMsg}</div>` : ''}<div class="btn-row" style="margin-top:6px"><input id="admTkIn_${t.id}" placeholder="پاسخ..." /><button class="btn btn-primary btn-sm" onclick="admReplyTicket('${t.id}')">ارسال</button></div></div>`;
+        return `<div class="stat-box" style="margin-bottom:6px;cursor:pointer;${unans ? 'border-color:rgba(239,68,68,0.6);background:rgba(239,68,68,0.08)' : ''}" onclick="goTab('tickets'); openTicket('${t.id}')"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><strong>${unans ? '🔴 ' : ''}#${t.id} • ${t.subject}</strong>${badgeForTicket(t.status)}</div><div class="muted" style="margin-top:4px">کاربر: ${t.user_id}${t.username ? ' (@' + t.username + ')' : ''}</div></div>`;
       }).join('') : '<div class="muted">تیکت بازی نیست.</div>';
       const cBox = document.getElementById('admCouponsList');
       const cps = adm.coupons || {};
