@@ -254,7 +254,7 @@
     }
 
     /* Badges */
-    .badge { padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .badge { padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; flex-shrink: 0; }
     .b-open { background: rgba(34,197,94,0.16); color: #86efac; }
     .b-wait { background: rgba(245,158,11,0.18); color: #fcd34d; }
     .b-ans { background: rgba(79,140,255,0.2); color: #93c5fd; }
@@ -1195,49 +1195,55 @@
 
     // TICKETS
     function toggleNewTicket(show) { document.getElementById('newTicketBox').style.display = show ? 'block' : 'none'; }
-    function badgeForTicket(st) {
+    function isTicketUnans(t) {
+      if (!t || t.status === 'closed' || t.status === 'answered') return false;
+      const msgs = t.messages || [];
+      if (msgs.length && msgs[msgs.length - 1].sender === 'admin') return false;
+      return true;
+    }
+    function badgeForTicket(st, t = null) {
+      const eff = (t && st === 'open' && !isTicketUnans(t)) ? 'answered' : st;
       const map = {
-        open: ['🔴 باز', 'b-wait'],
+        open: ['🔴 در انتظار پاسخ', 'b-unans'],
         waiting_admin: ['🔴 در انتظار پاسخ', 'b-unans'],
         answered: ['پاسخ داده‌شد', 'b-ans'],
         closed: ['بسته شده', 'b-closed']
       };
-      const [lbl, cls] = map[st] || ['🔴 باز', 'b-unans'];
+      const [lbl, cls] = map[eff] || ['🔴 در انتظار پاسخ', 'b-unans'];
       const stStyle = cls === 'b-unans' ? 'background:rgba(239,68,68,0.22);color:#fca5a5;border:1px solid rgba(239,68,68,0.45)' : '';
       return `<span class="badge ${cls}" style="${stStyle}">${lbl}</span>`;
     }
     function renderTickets() {
       const box = document.getElementById('ticketsContainer');
-      let html = '';
-      if (state.user?.is_admin && state.admin?.open_tickets?.length) {
-        const sorted = [...state.admin.open_tickets].sort((a, b) => {
-          const au = (a.status === 'waiting_admin' || a.status === 'open') ? 0 : 1;
-          const bu = (b.status === 'waiting_admin' || b.status === 'open') ? 0 : 1;
-          return au - bu;
-        });
-        html += `<div class="muted" style="font-weight:800;margin-bottom:6px;color:#fca5a5">🛡️ تیکت‌های کاربران (${sorted.filter(x => x.status === 'waiting_admin' || x.status === 'open').length} بی‌پاسخ)</div>`;
+      if (state.user?.is_admin && state.admin?.open_tickets) {
+        const tks = state.admin.open_tickets;
+        if (!tks.length) { box.innerHTML = '<div class="muted">هنوز تیکتی ثبت نشده است.</div>'; return; }
+        const sorted = [...tks].sort((a, b) => (isTicketUnans(a) ? 0 : 1) - (isTicketUnans(b) ? 0 : 1));
+        const unansCnt = sorted.filter(isTicketUnans).length;
+        let html = `<div class="muted" style="font-weight:800;margin-bottom:8px;color:${unansCnt ? '#fca5a5' : 'var(--muted)'}">🛡️ تیکت‌های پشتیبانی (${unansCnt} بی‌پاسخ)</div>`;
         html += sorted.map(t => {
-          const unans = (t.status === 'waiting_admin' || t.status === 'open');
+          const unans = isTicketUnans(t);
           return `
             <div class="stat-box" style="margin-bottom:8px;cursor:pointer;${unans ? 'border-color:rgba(239,68,68,0.6);background:rgba(239,68,68,0.08)' : ''}" onclick="openTicket('${t.id}')">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-                <strong>${unans ? '🔴 ' : ''}#${t.id} • ${t.subject}</strong> ${badgeForTicket(t.status)}
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                <strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${unans ? '🔴 ' : ''}#${t.id} • ${t.subject}</strong> ${badgeForTicket(t.status, t)}
               </div>
               <div class="muted" style="margin-top:4px">کاربر: ${t.user_id}${t.username ? ' (@' + t.username + ')' : ''} • ${t.category || 'پشتیبانی'}</div>
             </div>`;
         }).join('');
-        html += `<div class="muted" style="font-weight:700;margin:12px 0 6px">📩 تیکت‌های شخصی شما</div>`;
-      }
-      if (!state.tickets.length) {
-        box.innerHTML = html + '<div class="muted">هنوز تیکتی ثبت نکرده‌اید.</div>';
+        box.innerHTML = html;
         return;
       }
-      box.innerHTML = html + state.tickets.map(t => {
-        const unans = (t.status === 'waiting_admin' || t.status === 'open');
+      if (!state.tickets.length) {
+        box.innerHTML = '<div class="muted">هنوز تیکتی ثبت نکرده‌اید.</div>';
+        return;
+      }
+      box.innerHTML = state.tickets.map(t => {
+        const unans = isTicketUnans(t);
         return `
         <div class="stat-box" style="margin-bottom:8px;cursor:pointer;${unans ? 'border-color:rgba(239,68,68,0.55)' : ''}" onclick="openTicket('${t.id}')">
-          <div style="display:flex;justify-content:space-between;align-items:center">
-            <strong>${unans ? '🔴 ' : ''}#${t.id} • ${t.subject}</strong> ${badgeForTicket(t.status)}
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${unans ? '🔴 ' : ''}#${t.id} • ${t.subject}</strong> ${badgeForTicket(t.status, t)}
           </div>
           <div class="muted" style="margin-top:4px">${t.category} • ${t.updated_text}</div>
         </div>`;
@@ -1270,7 +1276,7 @@
       document.getElementById('ticketListView').style.display = 'none';
       document.getElementById('ticketChatView').style.display = 'block';
       document.getElementById('tkChatTitle').innerText = `#${t.id} • ${t.subject}`;
-      document.getElementById('tkChatStatus').innerHTML = `${badgeForTicket(t.status)} <span class="muted" style="margin-right:6px">${t.category || 'پشتیبانی'}${state.activeTicketIsAdmin ? ' • کاربر: ' + t.user_id : ''}</span>`;
+      document.getElementById('tkChatStatus').innerHTML = `${badgeForTicket(t.status, t)} <span class="muted" style="margin-right:6px">${t.category || 'پشتیبانی'}${state.activeTicketIsAdmin ? ' • کاربر: ' + t.user_id : ''}</span>`;
       document.getElementById('tkMessages').innerHTML = (t.messages || []).map(m => `
         <div class="msg-bubble ${m.sender === 'admin' ? 'msg-admin' : 'msg-user'}">
           <div>${m.text.replace(/\n/g, '<br>')}</div>
@@ -1412,14 +1418,10 @@
           </div>
         </div>`).join('') : '<div class="muted">سفارش معلقی نیست.</div>';
       const tBox = document.getElementById('admTicketsList');
-      const tks = [...(adm.open_tickets || [])].sort((a, b) => {
-        const au = (a.status === 'waiting_admin' || a.status === 'open') ? 0 : 1;
-        const bu = (b.status === 'waiting_admin' || b.status === 'open') ? 0 : 1;
-        return au - bu;
-      });
+      const tks = [...(adm.open_tickets || [])].sort((a, b) => (isTicketUnans(a) ? 0 : 1) - (isTicketUnans(b) ? 0 : 1));
       tBox.innerHTML = tks.length ? tks.map(t => {
-        const unans = (t.status === 'waiting_admin' || t.status === 'open');
-        return `<div class="stat-box" style="margin-bottom:6px;cursor:pointer;${unans ? 'border-color:rgba(239,68,68,0.6);background:rgba(239,68,68,0.08)' : ''}" onclick="goTab('tickets'); openTicket('${t.id}')"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><strong>${unans ? '🔴 ' : ''}#${t.id} • ${t.subject}</strong>${badgeForTicket(t.status)}</div><div class="muted" style="margin-top:4px">کاربر: ${t.user_id}${t.username ? ' (@' + t.username + ')' : ''}</div></div>`;
+        const unans = isTicketUnans(t);
+        return `<div class="stat-box" style="margin-bottom:6px;cursor:pointer;${unans ? 'border-color:rgba(239,68,68,0.6);background:rgba(239,68,68,0.08)' : ''}" onclick="goTab('tickets'); openTicket('${t.id}')"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${unans ? '🔴 ' : ''}#${t.id} • ${t.subject}</strong>${badgeForTicket(t.status, t)}</div><div class="muted" style="margin-top:4px">کاربر: ${t.user_id}${t.username ? ' (@' + t.username + ')' : ''}</div></div>`;
       }).join('') : '<div class="muted">تیکت بازی نیست.</div>';
       const cBox = document.getElementById('admCouponsList');
       const cps = adm.coupons || {};

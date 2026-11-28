@@ -1180,7 +1180,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             is_adm = uid in bot.get_admin_ids(env)
             if not tk or (int(tk.get("user_id", 0)) != uid and not is_adm):
                 return self._send_json(404, {"error": "تیکت یافت نشد"})
-            tk["status"] = "open" if is_adm else "waiting_admin"
+            last_sender = (tk.get("messages") or [{}])[-1].get("sender")
+            tk["status"] = "answered" if last_sender == "admin" else "waiting_admin"
             tk["updated_at"] = int(time.time())
             save_tickets(tickets)
             return self._send_json(200, {"ok": True})
