@@ -1449,7 +1449,18 @@ def send_qr_with_sub(token: str, chat_id: int, sub_url: str, caption: str, env: 
         tmp_path = Path(tmp.name)
     try:
         subprocess.run(["qrencode", "-o", str(tmp_path), "-s", "10", "-m", "2", "--", sub_url], check=True, timeout=10)
-        kb = {"inline_keyboard": [[{"text": "📱 آموزش اتصال", "callback_data": "conn_guide"}, {"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}]]}
+        miniapp_base = (env.get("MINIAPP_URL") or "https://drhomes.ir/vpnapp/").strip().rstrip("/")
+        rows = []
+        if sub_url.startswith(("http://", "https://")) and miniapp_base.startswith(("http://", "https://")):
+            go_base = f"{miniapp_base}/go"
+            enc_u = urllib.parse.quote(sub_url, safe="")
+            rows.append([
+                {"text": "📲 v2rayNG", "url": f"{go_base}?app=v2rayng&url={enc_u}"},
+                {"text": "🍏 Streisand", "url": f"{go_base}?app=streisand&url={enc_u}"},
+                {"text": "📦 V2Box", "url": f"{go_base}?app=v2box&url={enc_u}"},
+            ])
+        rows.append([{"text": "📱 آموزش اتصال", "callback_data": "conn_guide"}, {"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
+        kb = {"inline_keyboard": rows}
         tg_send_photo(token, chat_id, tmp_path, caption=caption, reply_markup=kb)
     finally:
         tmp_path.unlink(missing_ok=True)
