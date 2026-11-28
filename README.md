@@ -8,11 +8,17 @@
 
 ---
 
-## 📱 تصاویر واقعی مینی‌اپ اختصاصی (Telegram Mini App)
+## 📱 تصاویر واقعی ربات و مینی‌اپ (Telegram Bot & Mini App)
 
-| داشبورد و درخواست نمایندگی | خرید و پرداخت تتر یکتا | سرویس‌ها و ایمپورت یک‌کلیکی | پنل ادمین جامع در مینی‌اپ |
+### بخش کاربری و ربات
+| منوی شیشه‌ای چت | داشبورد و نمایندگی | خرید و انتخاب پلن | سرویس‌ها و ایمپورت یک‌کلیکی |
 | :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/real-home.png" width="210" alt="Mini App Home"/> | <img src="docs/screenshots/real-shop.png" width="210" alt="Mini App Shop & USDT"/> | <img src="docs/screenshots/real-subs.png" width="210" alt="Mini App Subscriptions"/> | <img src="docs/screenshots/real-admin.png" width="210" alt="Mini App Admin"/> |
+| <img src="docs/screenshots/bot-chat.jpg" width="200" alt="Bot Chat Menu"/> | <img src="docs/screenshots/miniapp-home.jpg" width="200" alt="Mini App Home"/> | <img src="docs/screenshots/miniapp-shop.jpg" width="200" alt="Mini App Shop"/> | <img src="docs/screenshots/miniapp-subs.jpg" width="200" alt="Mini App Subscriptions"/> |
+
+### کیف پول، تیکت و پنل ادمین مینی‌اپ
+| کیف پول و دعوت دوستان | سیستم تیکت پشتیبانی | آمار ادمین و ریست | کد تخفیف، سفارش و تیکت ادمین |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/miniapp-wallet.jpg" width="200" alt="Mini App Wallet"/> | <img src="docs/screenshots/miniapp-tickets.jpg" width="200" alt="Mini App Tickets"/> | <img src="docs/screenshots/miniapp-admin-stats.jpg" width="200" alt="Mini App Admin Stats"/> | <img src="docs/screenshots/miniapp-admin-manage.jpg" width="200" alt="Mini App Admin Manage"/> |
 
 ### امکانات مینی‌اپ (کاملاً مستقل از چت ربات)
 - **طراحی شیشه‌ای و انیمیشنی (`Glassmorphism + Ripple`):** رابط کاربری تیره با افکت موج نوری روی دکمه‌ها، کنترل‌های کشویی اختصاصی (بدون منوی پیش‌فرض گوشی) و احراز هویت امن تلگرام (`WebAppData` HMAC-SHA256).
