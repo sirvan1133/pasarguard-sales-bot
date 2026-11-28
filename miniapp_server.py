@@ -494,10 +494,29 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "backup_enabled": bool(cfg.get("backup_enabled", True)),
                         "backup_interval_hours": int(cfg.get("backup_interval_hours", 24)),
                         "backup_chat_id": str(cfg.get("backup_chat_id", "")),
+                        "backup_bot_token": str(cfg.get("backup_bot_token", "")),
+                        "panel_url": str(cfg.get("panel_url", "")),
+                        "panel_user": str(cfg.get("panel_user", "")),
+                        "panel_pass": str(cfg.get("panel_pass", "")),
+                        "group_id": int(cfg.get("group_id", 1) or 1),
                     },
                     "pending_orders": pend_list[:15],
                     "open_tickets": all_tks[:25],
                     "coupons": bot.load_json(bot.COUPONS_PATH),
+                    "resellers": [
+                        {
+                            "user_id": k,
+                            "custom_price_per_gb": v.get("custom_price_per_gb"),
+                            "accounts_created": int(v.get("accounts_created", 0)),
+                            "total_gb_sold": int(v.get("total_gb_sold", 0)),
+                        }
+                        for k, v in bot.load_json(bot.RESELLERS_PATH).items()
+                    ],
+                    "today_report": (lambda day_ts: {
+                        "approved_count": sum(1 for o in appr_list if int(o.get("created_at") or 0) >= day_ts),
+                        "approved_toman": sum(int(o.get("total_toman") or 0) for o in appr_list if int(o.get("created_at") or 0) >= day_ts),
+                        "pending_count": sum(1 for o in pend_list if int(o.get("created_at") or 0) >= day_ts),
+                    })(int(time.time()) - 86400),
                 }
             self._send_json(200, {
                 "user": {
@@ -569,10 +588,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(403, {"error": "دسترسی ادمین ندارید"})
             if path == "/vpnapp/api/admin/save_settings":
                 cur_cfg = bot.load_json(bot.SETTINGS_PATH)
-                int_fields = ("base_price_per_gb", "bulk_threshold_gb", "trial_gb", "trial_hours", "trial_cooldown_days", "reminder_days", "reminder_pct", "max_pending_orders", "pending_alert_minutes", "reseller_price_per_gb", "reseller_min_gb", "reseller_max_gb_per_acc", "backup_interval_hours", "trusted_min_orders")
+                int_fields = ("base_price_per_gb", "bulk_threshold_gb", "trial_gb", "trial_hours", "trial_cooldown_days", "reminder_days", "reminder_pct", "max_pending_orders", "pending_alert_minutes", "reseller_price_per_gb", "reseller_min_gb", "reseller_max_gb_per_acc", "backup_interval_hours", "trusted_min_orders", "group_id")
                 float_fields = ("pct_under_threshold", "pct_over_threshold", "renew_discount_pct", "global_discount_pct", "referral_reward_pct")
                 bool_fields = ("trial_enabled", "force_join_enabled", "maintenance_mode", "backup_enabled")
-                str_fields = ("force_join_channel", "card_number", "card_owner", "usdt_bep20", "card_instant_mode", "menu_mode", "maintenance_msg", "backup_chat_id", "notice_banner")
+                str_fields = ("force_join_channel", "card_number", "card_owner", "usdt_bep20", "card_instant_mode", "menu_mode", "maintenance_msg", "backup_chat_id", "backup_bot_token", "panel_url", "panel_user", "panel_pass", "notice_banner")
                 for k in int_fields:
                     if k in body and body[k] != "":
                         cur_cfg[k] = int(body[k])
@@ -701,6 +720,88 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 bot.save_json(bot.SETTINGS_PATH, cur_cfg)
                 lbl = "تعداد تاییدشده" if kind == "approved" else "فروش کل"
                 return self._send_json(200, {"message": f"↩️ آمار قبلی {lbl} بازگردانی شد"})
+            if path == "/vpnapp/api/admin/user_lookup":
+                q = str(body.get("query") or "").strip()
+                if not q:
+                    return self._send_json(400, {"error": "آیدی عددی یا نام کاربری اکانت را وارد کنید"})
+                orders = bot.load_json(bot.ORDERS_PATH)
+                if q.isdigit():
+                    t_uid = int(q)
+                    u_orders = [o for o in orders.values() if int(o.get("user_id") or 0) == t_uid]
+                    subs = fetch_user_subs(env, t_uid)
+                    return self._send_json(200, {
+                        "user_id": t_uid,
+                        "balance": bot.get_wallet_balance(t_uid),
+                        "is_reseller": bool(bot.get_reseller(t_uid)),
+                        "orders_count": len(u_orders),
+                        "subs": subs,
+                    })
+                pu = bot.panel_request(env, f"/api/user/{urllib.parse.quote(q)}")
+                if not pu or not pu.get("username"):
+                    return self._send_json(404, {"error": "کاربر یا اکانت یافت نشد"})
+                used_gb = round((pu.get("used_traffic") or 0) / (1024 ** 3), 2)
+                lim_gb = round((pu.get("data_limit") or 0) / (1024 ** 3), 2) if pu.get("data_limit") else 0
+                return self._send_json(200, {
+                    "panel_user": {
+                        "username": pu.get("username"),
+                        "status": pu.get("status"),
+                        "used_gb": used_gb,
+                        "limit_gb": lim_gb,
+                        "sub_url": pu.get("subscription_url") or "",
+                    }
+                })
+            if path == "/vpnapp/api/admin/reseller_save":
+                t_uid = int(body.get("user_id") or 0)
+                ppg_raw = body.get("custom_price_per_gb")
+                ppg = int(ppg_raw) if str(ppg_raw or "").strip().isdigit() and int(ppg_raw) > 0 else None
+                if t_uid <= 0:
+                    return self._send_json(400, {"error": "آیدی عددی نماینده نامعتبر است"})
+                bot.set_reseller(t_uid, ppg)
+                return self._send_json(200, {"message": f"✅ نماینده {t_uid} ثبت/بروزرسانی شد"})
+            if path == "/vpnapp/api/admin/reseller_del":
+                t_uid = int(body.get("user_id") or 0)
+                if t_uid <= 0:
+                    return self._send_json(400, {"error": "آیدی نامعتبر است"})
+                bot.remove_reseller(t_uid)
+                return self._send_json(200, {"message": f"🗑 نماینده {t_uid} حذف شد"})
+            if path == "/vpnapp/api/admin/backup_now":
+                cnt = bot.send_backup_zip(token, env, targets={uid}, use_backup_bot=False)
+                return self._send_json(200, {"message": f"🗄 فایل بکاپ فوری به چت تلگرام شما ارسال شد ({cnt} ارسال)"})
+            if path == "/vpnapp/api/admin/restore_backup":
+                import base64
+                zip_b64 = str(body.get("zip_b64") or "").strip()
+                if not zip_b64:
+                    return self._send_json(400, {"error": "فایل ZIP بکاپ انتخاب نشده است"})
+                raw = base64.b64decode(zip_b64.split(",", 1)[-1])
+                with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tf:
+                    tf.write(raw)
+                    zp = Path(tf.name)
+                try:
+                    restored, skipped = bot.restore_from_backup_zip(zp, bot.DATA_DIR, Path(bot.__file__))
+                finally:
+                    zp.unlink(missing_ok=True)
+                return self._send_json(200, {"message": f"♻️ بازیابی انجام شد: {restored} فایل بازگردانی و {skipped} فایل رد شد"})
+            if path == "/vpnapp/api/admin/servers_status":
+                sys_info = bot.panel_request(env, "/api/system")
+                nodes = bot.panel_request(env, "/api/nodes?limit=100").get("nodes", [])
+                return self._send_json(200, {
+                    "system": {
+                        "active_users": int(sys_info.get("active_users", 0)),
+                        "online_users": int(sys_info.get("online_users", 0)),
+                        "total_user": int(sys_info.get("total_user", 0)),
+                    },
+                    "nodes": [
+                        {"name": n.get("name", "-"), "address": n.get("address", ""), "status": n.get("status", "")}
+                        for n in nodes
+                    ],
+                })
+            if path == "/vpnapp/api/admin/update_bot":
+                repo_dir = Path(__file__).resolve().parent
+                res = subprocess.run(["git", "pull", "origin", "main"], cwd=str(repo_dir), capture_output=True, text=True, timeout=20)
+                if res.returncode != 0:
+                    return self._send_json(500, {"error": res.stderr or res.stdout or "خطا در git pull"})
+                subprocess.Popen(["bash", "-c", "sleep 1 && systemctl restart sales-bot.service sales-bot-demo.service sales-miniapp.service"])
+                return self._send_json(200, {"message": "🔄 آپدیت از گیت‌هاب انجام شد و سرویس‌ها در حال ری‌استارت هستند"})
             return self._send_json(404, {"error": "Not found"})
 
         if is_demo and path in ("/vpnapp/api/buy_wallet", "/vpnapp/api/submit_receipt", "/vpnapp/api/trial", "/vpnapp/api/transfer", "/vpnapp/api/topup_submit"):

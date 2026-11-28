@@ -691,12 +691,60 @@
           <div style="flex:1"><label>⏱ بازه بکاپ (ساعت):</label><input id="adm_backup_interval_hours" type="number" /></div>
           <div style="flex:1"><label>🆔 آیدی مقصد بکاپ:</label><input id="adm_backup_chat_id" /></div>
         </div>
+        <label>🤖 توکن ربات بکاپ (اختیاری):</label>
+        <input id="adm_backup_bot_token" dir="ltr" placeholder="123456:ABC..." />
+        <label>🌐 آدرس پنل (PasarGuard):</label>
+        <input id="adm_panel_url" dir="ltr" placeholder="https://..." />
+        <div class="btn-row">
+          <div style="flex:1"><label>👤 یوزر پنل:</label><input id="adm_panel_user" dir="ltr" /></div>
+          <div style="flex:1"><label>🔑 رمز پنل:</label><input id="adm_panel_pass" type="password" dir="ltr" /></div>
+        </div>
+        <label>👥 آیدی گروه پنل:</label>
+        <input id="adm_group_id" type="number" dir="ltr" />
         <label>📝 متن پیام تعمیر:</label>
         <input id="adm_maintenance_msg" />
         <label>📣 متن بنر اطلاعیه بالای داشبورد (خالی = مخفی):</label>
         <input id="adm_notice_banner" placeholder="مثلاً 🔥 ۲۰٪ تخفیف ویژه..." />
 
         <button class="btn btn-primary" style="margin-top:12px" onclick="saveAdminSettings()">💾 ذخیره تمام تنظیمات</button>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>📊 گزارش امروز و وضعیت سرورها</span><button class="btn btn-sm btn-primary" onclick="admLoadServers()">📡 بررسی سرورها</button></div>
+        <div id="admTodayReport" class="muted" style="line-height:1.8">در حال بارگذاری...</div>
+        <div id="admServersOut" style="margin-top:8px"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>🔍 مدیریت و جستجوی کاربر</span></div>
+        <div class="btn-row" style="margin-bottom:8px">
+          <input id="admLookupQ" placeholder="آیدی عددی تلگرام یا نام کاربری اکانت..." />
+          <button class="btn btn-primary btn-sm" onclick="admLookupUser()">جستجو</button>
+        </div>
+        <div id="admLookupOut" class="muted"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>💼 مدیریت نمایندگان</span></div>
+        <div class="btn-row" style="margin-bottom:8px">
+          <input id="admResUid" type="number" placeholder="آیدی نماینده" />
+          <input id="admResPpg" type="number" placeholder="تعرفه ویژه (اختیاری)" />
+          <button class="btn btn-success btn-sm" onclick="admSaveReseller()">➕</button>
+        </div>
+        <div id="admResellersList" class="muted">نماینده‌ای ثبت نشده است.</div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>🗄 بکاپ، بازیابی و آپدیت ربات</span></div>
+        <div class="btn-row" style="margin-bottom:8px">
+          <button class="btn btn-primary" onclick="admBackupNow()">🗄 بکاپ فوری</button>
+          <button class="btn btn-dark" onclick="admUpdateBot()">🔄 آپدیت از گیت‌هاب</button>
+        </div>
+        <label>♻️ بازیابی بکاپ (انتخاب فایل .zip):</label>
+        <div class="btn-row">
+          <input id="admRestoreFile" type="file" accept=".zip" />
+          <button class="btn btn-danger btn-sm" onclick="admRestoreBackup()">بازیابی</button>
+        </div>
       </div>
 
       <div class="card">
@@ -1394,7 +1442,7 @@
       document.getElementById('admAppr').innerText = (adm.approved_count || 0).toLocaleString();
       document.getElementById('admRestoreApprBtn').style.display = adm.approved_is_reset ? 'inline-flex' : 'none';
       const s = adm.settings || {};
-      const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','maintenance_msg','notice_banner'];
+      const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'];
       numIds.forEach(k => {
         const el = document.getElementById('adm_' + k);
         if (el && s[k] !== undefined) {
@@ -1427,6 +1475,12 @@
       const cps = adm.coupons || {};
       const cKeys = Object.keys(cps);
       cBox.innerHTML = cKeys.length ? cKeys.map(k => `<div class="stat-box" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center"><span><strong>${k}</strong> (${cps[k].percent}٪)</span><button class="btn btn-danger btn-sm" onclick="admDelCoupon('${k}')">🗑</button></div>`).join('') : '<div class="muted">کد تخفیفی نیست.</div>';
+      const tr = adm.today_report || {};
+      const trBox = document.getElementById('admTodayReport');
+      if (trBox) trBox.innerHTML = `✅ سفارش‌های ۲۴ ساعت اخیر: <strong>${tr.approved_count || 0}</strong> | 💰 فروش امروز: <strong>${(tr.approved_toman || 0).toLocaleString()} ت</strong> | ⏳ معلق: <strong>${tr.pending_count || 0}</strong>`;
+      const rBox = document.getElementById('admResellersList');
+      const rList = adm.resellers || [];
+      if (rBox) rBox.innerHTML = rList.length ? rList.map(r => `<div class="stat-box" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center"><span><strong>${r.user_id}</strong> • تعرفه: ${r.custom_price_per_gb ? Number(r.custom_price_per_gb).toLocaleString() + ' ت' : 'پیش‌فرض'} • ${r.accounts_created} اکانت (${r.total_gb_sold}GB)</span><button class="btn btn-danger btn-sm" onclick="admDelReseller(${r.user_id})">🗑</button></div>`).join('') : '<div class="muted">نماینده‌ای ثبت نشده است.</div>';
     }
 
     async function admAddCoupon() {
@@ -1474,7 +1528,7 @@
     async function saveAdminSettings() {
       try {
         const payload = {};
-        ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','maintenance_msg','notice_banner'].forEach(k => {
+        ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'].forEach(k => {
           const el = document.getElementById('adm_' + k);
           if (el) payload[k] = (k === 'base_price_per_gb' || k === 'reseller_price_per_gb') ? parseNumInput(el) : el.value;
         });
@@ -1496,6 +1550,68 @@
         const res = await api('admin/wallet_adjust', 'POST', { user_id, delta });
         showToast(res.message);
         document.getElementById('admWalDelta').value = '';
+      } catch (e) { showToast('❌ ' + e.message); }
+    }
+    async function admLoadServers() {
+      const box = document.getElementById('admServersOut');
+      box.innerHTML = '<div class="muted">⏳ در حال بررسی...</div>';
+      try {
+        const res = await api('admin/servers_status', 'POST', {});
+        const s = res.system || {};
+        const nodes = res.nodes || [];
+        box.innerHTML = `<div class="stat-box" style="margin-bottom:6px">🟢 فعال: <strong>${s.active_users || 0}</strong> | 🌐 آنلاین: <strong>${s.online_users || 0}</strong> | 👥 کل: <strong>${s.total_user || 0}</strong></div>` +
+          nodes.map(n => `<div class="stat-box" style="margin-bottom:4px;display:flex;justify-content:space-between"><span>${n.name} (${n.address})</span><strong>${n.status}</strong></div>`).join('');
+      } catch (e) { box.innerHTML = `<div class="muted">❌ ${e.message}</div>`; }
+    }
+    async function admLookupUser() {
+      const q = document.getElementById('admLookupQ').value.trim();
+      const box = document.getElementById('admLookupOut');
+      if (!q) return showToast('آیدی یا نام کاربری را وارد کنید');
+      box.innerHTML = '⏳ در حال جستجو...';
+      try {
+        const res = await api('admin/user_lookup', 'POST', { query: q });
+        if (res.panel_user) {
+          const p = res.panel_user;
+          box.innerHTML = `<div class="stat-box">🆔 <strong>${p.username}</strong> (${p.status})<div class="muted">مصرف: ${p.used_gb} / ${p.limit_gb || '∞'} GB</div></div>`;
+        } else {
+          box.innerHTML = `<div class="stat-box">👤 کاربر <strong>${res.user_id}</strong> | موجودی: <strong>${(res.balance || 0).toLocaleString()} ت</strong> | سفارش‌ها: <strong>${res.orders_count}</strong> | نماینده: <strong>${res.is_reseller ? 'بله' : 'خیر'}</strong> | سرویس‌ها: <strong>${(res.subs || []).length}</strong></div>`;
+        }
+      } catch (e) { box.innerHTML = `❌ ${e.message}`; }
+    }
+    async function admSaveReseller() {
+      const user_id = parseInt(document.getElementById('admResUid').value);
+      const custom_price_per_gb = document.getElementById('admResPpg').value.trim();
+      if (!user_id) return showToast('آیدی نماینده را وارد کنید');
+      try {
+        const res = await api('admin/reseller_save', 'POST', { user_id, custom_price_per_gb });
+        document.getElementById('admResUid').value = ''; document.getElementById('admResPpg').value = '';
+        showToast(res.message); await loadBootstrap();
+      } catch (e) { showToast('❌ ' + e.message); }
+    }
+    async function admDelReseller(uid) {
+      try {
+        const res = await api('admin/reseller_del', 'POST', { user_id: uid });
+        showToast(res.message); await loadBootstrap();
+      } catch (e) { showToast('❌ ' + e.message); }
+    }
+    async function admBackupNow() {
+      try { const res = await api('admin/backup_now', 'POST', {}); showToast(res.message); }
+      catch (e) { showToast('❌ ' + e.message); }
+    }
+    async function admUpdateBot() {
+      try { const res = await api('admin/update_bot', 'POST', {}); showToast(res.message); }
+      catch (e) { showToast('❌ ' + e.message); }
+    }
+    async function admRestoreBackup() {
+      const inp = document.getElementById('admRestoreFile');
+      const f = inp?.files && inp.files[0];
+      if (!f) return showToast('ابتدا فایل .zip بکاپ را انتخاب کنید');
+      try {
+        const zip_b64 = await readFileAsDataUrl(f);
+        const res = await api('admin/restore_backup', 'POST', { zip_b64 });
+        inp.value = '';
+        showToast(res.message);
+        await loadBootstrap();
       } catch (e) { showToast('❌ ' + e.message); }
     }
 
