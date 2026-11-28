@@ -601,6 +601,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "reseller_price_per_gb": int(cfg.get("reseller_price_per_gb", 5000)),
                         "reseller_min_gb": int(cfg.get("reseller_min_gb", 500)),
                         "reseller_max_gb_per_acc": int(cfg.get("reseller_max_gb_per_acc", 200)),
+                        "reseller_max_months": int(cfg.get("reseller_max_months", 3)),
                         "menu_mode": str(cfg.get("menu_mode", "inline")),
                         "maintenance_mode": bool(cfg.get("maintenance_mode", False)),
                         "maintenance_msg": str(cfg.get("maintenance_msg", "")),
@@ -655,6 +656,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "price_per_gb": int(bot.get_reseller_price_per_gb(uid, env) if bot.get_reseller(uid) else cfg.get("reseller_price_per_gb", 5000)),
                     "min_gb": int(cfg.get("reseller_min_gb", 500)),
                     "min_toman": int(cfg.get("reseller_min_gb", 500)) * int(cfg.get("reseller_price_per_gb", 5000)),
+                    "max_months": bot.get_reseller_max_months(env, uid),
                     "max_acc_gb": int(cfg.get("reseller_max_gb_per_acc", 200)),
                     "accounts_created": int((bot.get_reseller(uid) or {}).get("accounts_created", 0)),
                     "total_gb_sold": int((bot.get_reseller(uid) or {}).get("total_gb_sold", 0)),
@@ -711,7 +713,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if path == "/vpnapp/api/admin/save_settings":
                 cur_cfg = bot.load_json(bot.SETTINGS_PATH)
                 old_trial_dom = str(cur_cfg.get("trial_sub_domain") or "").strip()
-                int_fields = ("base_price_per_gb", "bulk_threshold_gb", "trial_gb", "trial_hours", "trial_cooldown_days", "reminder_days", "reminder_pct", "max_pending_orders", "pending_alert_minutes", "reseller_price_per_gb", "reseller_min_gb", "reseller_max_gb_per_acc", "backup_interval_hours", "trusted_min_orders", "group_id")
+                int_fields = ("base_price_per_gb", "bulk_threshold_gb", "trial_gb", "trial_hours", "trial_cooldown_days", "reminder_days", "reminder_pct", "max_pending_orders", "pending_alert_minutes", "reseller_price_per_gb", "reseller_min_gb", "reseller_max_gb_per_acc", "reseller_max_months", "backup_interval_hours", "trusted_min_orders", "group_id")
                 float_fields = ("pct_under_threshold", "pct_over_threshold", "renew_discount_pct", "global_discount_pct", "referral_reward_pct")
                 bool_fields = ("trial_enabled", "force_join_enabled", "maintenance_mode", "backup_enabled")
                 str_fields = ("force_join_channel", "card_number", "card_owner", "usdt_bep20", "card_instant_mode", "menu_mode", "maintenance_msg", "backup_chat_id", "backup_bot_token", "panel_url", "panel_user", "panel_pass", "notice_banner", "trial_sub_domain")
@@ -1101,6 +1103,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         if path == "/vpnapp/api/calc":
             gb = max(1, min(5000, int(body.get("gb") or 30)))
             months = max(1, min(24, int(body.get("months") or 1)))
+            max_m = bot.get_reseller_max_months(env, uid)
+            if (bot.get_reseller(uid) or bot.is_tenant_bot(env)) and months > max_m:
+                return self._send_json(400, {"error": f"حداکثر مدت مجاز برای نماینده {max_m} ماه است"})
             is_renew = bool(body.get("is_renew"))
             coupon = str(body.get("coupon") or "").strip().upper()
             cpct = 0.0
@@ -1115,6 +1120,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         if path == "/vpnapp/api/buy_wallet":
             gb = max(1, min(5000, int(body.get("gb") or 30)))
             months = max(1, min(24, int(body.get("months") or 1)))
+            max_m = bot.get_reseller_max_months(env, uid)
+            if (bot.get_reseller(uid) or bot.is_tenant_bot(env)) and months > max_m:
+                return self._send_json(400, {"error": f"حداکثر مدت مجاز برای نماینده {max_m} ماه است"})
             target_un = str(body.get("target_username") or "").strip()
             coupon = str(body.get("coupon") or "").strip().upper()
             cpct = 0.0
@@ -1160,6 +1168,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         if path == "/vpnapp/api/create_order":
             gb = max(1, min(5000, int(body.get("gb") or 30)))
             months = max(1, min(24, int(body.get("months") or 1)))
+            max_m = bot.get_reseller_max_months(env, uid)
+            if (bot.get_reseller(uid) or bot.is_tenant_bot(env)) and months > max_m:
+                return self._send_json(400, {"error": f"حداکثر مدت مجاز برای نماینده {max_m} ماه است"})
             target_un = str(body.get("target_username") or "").strip()
             coupon = str(body.get("coupon") or "").strip().upper()
             cpct = 0.0
@@ -1191,6 +1202,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             import base64
             gb = max(1, min(5000, int(body.get("gb") or 30)))
             months = max(1, min(24, int(body.get("months") or 1)))
+            max_m = bot.get_reseller_max_months(env, uid)
+            if (bot.get_reseller(uid) or bot.is_tenant_bot(env)) and months > max_m:
+                return self._send_json(400, {"error": f"حداکثر مدت مجاز برای نماینده {max_m} ماه است"})
             target_un = str(body.get("target_username") or "").strip()
             coupon = str(body.get("coupon") or "").strip().upper()
             method = str(body.get("method") or "card")

@@ -317,6 +317,7 @@ def get_settings(env: dict[str, str]) -> dict:
         "reseller_price_per_gb": 5000,
         "reseller_min_gb": 500,
         "reseller_max_gb_per_acc": 200,
+        "reseller_max_months": 3,
         "gb_options": list(DEFAULT_GB_OPTIONS),
         "menu_mode": "inline",
         "maintenance_mode": False,
@@ -1274,6 +1275,19 @@ def get_reseller_price_per_gb(user_id: int, env: dict[str, str]) -> int:
     return int(cfg.get("reseller_price_per_gb", 5000))
 
 
+def get_reseller_max_months(env: dict[str, str], user_id: int | None = None) -> int:
+    """Return max allowed validity months (1..12) for resellers or white-label tenant bots."""
+    if is_tenant_bot(env):
+        parent_cfg = load_json(DATA_DIR.parent.parent / "settings.json")
+        raw = int(parent_cfg.get("reseller_max_months", 3) if "reseller_max_months" in parent_cfg else 3)
+        return 12 if raw <= 0 else max(1, min(12, raw))
+    if user_id and get_reseller(user_id):
+        cfg = get_settings(env)
+        raw = int(cfg.get("reseller_max_months", 3) if "reseller_max_months" in cfg else 3)
+        return 12 if raw <= 0 else max(1, min(12, raw))
+    return 12
+
+
 def show_reseller_panel(token: str, chat_id: int, env: dict[str, str], user_id: int, message_id: int | None = None) -> None:
     cfg = get_settings(env)
     if is_tenant_bot(env) and user_id in get_admin_ids(env):
@@ -1645,21 +1659,29 @@ def build_gb_keyboard(prefix: str = "buy", env: dict[str, str] | None = None) ->
     return {"inline_keyboard": rows}
 
 
-def build_month_keyboard(gb: int, env: dict[str, str] | None = None, prefix: str = "buy") -> dict:
-    cfg = get_settings(env or load_env())
+def build_month_keyboard(gb: int, env: dict[str, str] | None = None, prefix: str = "buy", user_id: int | None = None) -> dict:
+    eff_env = env or load_env()
+    cfg = get_settings(eff_env)
+    max_m = get_reseller_max_months(eff_env, user_id)
     threshold = int(cfg["bulk_threshold_gb"])
     pct = float(cfg["pct_over_threshold"]) if gb >= threshold else float(cfg["pct_under_threshold"])
     pct_s = int(pct) if pct == int(pct) else pct
     def fmt(m: int) -> str:
         val = max(0, m - 1) * pct
         return str(int(val) if val == int(val) else val)
-    rows = [
-        [{"text": "۱ ماهه (۰٪)", "callback_data": f"{prefix}_m:{gb}:1"}, {"text": f"۲ ماهه (+{fmt(2)}٪)", "callback_data": f"{prefix}_m:{gb}:2"}],
-        [{"text": f"۳ ماهه (+{fmt(3)}٪)", "callback_data": f"{prefix}_m:{gb}:3"}, {"text": f"۶ ماهه (+{fmt(6)}٪)", "callback_data": f"{prefix}_m:{gb}:6"}],
-        [{"text": f"۱۲ ماهه / ۱ سال (+{fmt(12)}٪)", "callback_data": f"{prefix}_m:{gb}:12"}],
+    opts = [
+        (1, "۱ ماهه (۰٪)"),
+        (2, f"۲ ماهه (+{fmt(2)}٪)"),
+        (3, f"۳ ماهه (+{fmt(3)}٪)"),
+        (6, f"۶ ماهه (+{fmt(6)}٪)"),
+        (12, f"۱۲ ماهه / ۱ سال (+{fmt(12)}٪)"),
+    ]
+    allowed = [{"text": lbl, "callback_data": f"{prefix}_m:{gb}:{m}"} for m, lbl in opts if m <= max_m]
+    rows = [allowed[i:i+2] for i in range(0, len(allowed), 2)]
+    rows.extend([
         [{"text": f"✏️ مدت دلخواه ({pct_s}٪ هر ماه)", "callback_data": f"{prefix}_m:{gb}:custom"}, {"text": "🔙 تغییر حجم", "callback_data": f"{prefix}_restart"}],
         [{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}],
-    ]
+    ])
     return {"inline_keyboard": rows}
 
 
@@ -1782,7 +1804,7 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
             f"• تست رایگان: <code>{trial_s}</code>\n"
             f"• قفل کانال: <code>{html.escape(fj_s)}</code> | سقف سفارش در انتظار: <code>{cfg['max_pending_orders']}</code>\n"
             f"• حالت کارت‌به‌کارت: <code>{cm_s}</code> | حالت تعمیر: <code>{maint_s}</code> | هشدار معوق: <code>{cfg['pending_alert_minutes']}m</code>\n"
-            f"• نمایندگی: هر گیگ <code>{int(cfg['reseller_price_per_gb']):,}</code> ت | کف <code>{cfg['reseller_min_gb']}</code> GB | سقف تک‌اکانت <code>{cfg['reseller_max_gb_per_acc']}</code> GB\n"
+            f"• نمایندگی: هر گیگ <code>{int(cfg['reseller_price_per_gb']):,}</code> ت | کف <code>{cfg['reseller_min_gb']}</code> GB | سقف تک‌اکانت <code>{cfg['reseller_max_gb_per_acc']}</code> GB | سقف اعتبار <code>{cfg.get('reseller_max_months', 3) or 'نامحدود'}</code> ماه\n"
             f"• بسته‌های حجم: <code>{', '.join(str(x) for x in cfg.get('gb_options', DEFAULT_GB_OPTIONS))}</code>\n"
             f"• یادآور تمدید: <code>{cfg['reminder_days']} روز</code> مانده یا زیر <code>{cfg['reminder_pct']}٪</code> حجم\n"
             f"• کارت: <code>{html.escape(str(cfg['card_number']))}</code> ({html.escape(str(cfg['card_owner']))})\n"
@@ -1811,6 +1833,7 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
         [{"text": "🔍 مدیریت کاربر", "callback_data": "adm_find_user"}, {"text": "👛 شارژ دستی کیف‌پول", "callback_data": "adm_wallet"}],
         [{"text": "💼 مدیریت نمایندگان", "callback_data": "adm_resellers"}, {"text": "💵 قیمت گیگ نماینده", "callback_data": "adm_set:reseller_price_per_gb"}],
         [{"text": "📦 حداقل گیگ نمایندگی", "callback_data": "adm_set:reseller_min_gb"}, {"text": "🎯 سقف گیگ اکانت نماینده", "callback_data": "adm_set:reseller_max_gb_per_acc"}],
+        [{"text": "🗓 سقف ماه اعتبار نماینده", "callback_data": "adm_set:reseller_max_months"}],
         [{"text": "📢 پیام همگانی", "callback_data": "adm_broadcast"}],
     ])
     if not tenant:
@@ -2618,7 +2641,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             user_states[user_id] = {"step": "renew_selected", "target_username": target_username} if target_username else {}
             if not target_username:
                 user_states.pop(user_id, None)
-            send_message(token, chat_id, f"⏳ حجم انتخابی: <b>{gb} گیگ</b>\nمدت زمان را انتخاب کنید:", reply_markup=build_month_keyboard(gb, env=env, prefix=prefix))
+            send_message(token, chat_id, f"⏳ حجم انتخابی: <b>{gb} گیگ</b>\nمدت زمان را انتخاب کنید:", reply_markup=build_month_keyboard(gb, env=env, prefix=prefix, user_id=user_id))
             return
 
         if step == "await_custom_month":
@@ -2626,6 +2649,10 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 send_message(token, chat_id, "❌ لطفاً تعداد ماه معتبر بین ۱ تا ۳۶ بفرستید:", env=env, user_id=user_id)
                 return
             months = int(t)
+            max_m = get_reseller_max_months(env, user_id)
+            if months > max_m:
+                send_message(token, chat_id, f"❌ حداکثر مدت مجاز برای نماینده <b>{max_m} ماه</b> است. دوباره بفرستید:", env=env, user_id=user_id)
+                return
             gb = st["gb"]
             target_username = st.get("target_username", "")
             user_states.pop(user_id, None)
@@ -3101,6 +3128,10 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                     val = int(t.replace(",", "").strip())
                     if val < 0:
                         raise ValueError("نباید منفی باشد (0 برای نامحدود)")
+                elif key == "reseller_max_months":
+                    val = int(t.replace(",", "").strip())
+                    if val < 0 or val > 12:
+                        raise ValueError("باید بین 0 تا 12 باشد (0 برای نامحدود)")
                 elif key == "reminder_pct":
                     val = int(t.replace("%", "").strip())
                     if val < 1 or val > 90:
@@ -3295,7 +3326,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             send_message(token, chat_id, "✏️ حجم دلخواه خود را به عدد (گیگابایت) بفرستید:", env=env, user_id=user_id)
             return
         gb = int(val)
-        edit_message(token, chat_id, msg_id, f"⏳ حجم انتخابی: <b>{gb} گیگابایت</b>\nمدت زمان را انتخاب کنید:", reply_markup=build_month_keyboard(gb, env=env, prefix=prefix))
+        edit_message(token, chat_id, msg_id, f"⏳ حجم انتخابی: <b>{gb} گیگابایت</b>\nمدت زمان را انتخاب کنید:", reply_markup=build_month_keyboard(gb, env=env, prefix=prefix, user_id=user_id))
         return
 
     if data.startswith("buy_m:") or data.startswith("ren_m:"):
@@ -3307,6 +3338,10 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         if m_s == "custom":
             user_states[user_id] = {"step": "await_custom_month", "gb": gb, "target_username": target_username}
             send_message(token, chat_id, f"✏️ مدت دلخواه برای <b>{gb} گیگ</b> را به عدد (تعداد ماه) بفرستید:", env=env, user_id=user_id)
+            return
+        max_m = get_reseller_max_months(env, user_id)
+        if int(m_s) > max_m:
+            send_message(token, chat_id, f"❌ حداکثر مدت مجاز برای نماینده <b>{max_m} ماه</b> است.", env=env, user_id=user_id)
             return
         show_invoice(token, chat_id, gb, int(m_s), message_id=msg_id, env=env, target_username=target_username)
         return
@@ -3473,8 +3508,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             return
         _, gb_s, m_s, renew_u = data.split(":", 3)
         gb, months = int(gb_s), int(m_s)
-        if months < 1 or months > 3:
-            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "حداکثر مدت مجاز برای نماینده ۳ ماه است", "show_alert": True})
+        max_m = get_reseller_max_months(env, user_id)
+        if months < 1 or months > max_m:
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"حداکثر مدت مجاز برای نماینده {max_m} ماه است", "show_alert": True})
             return
         if not renew_u:
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
@@ -4609,6 +4645,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             "reseller_price_per_gb": "قیمت هر گیگ برای نماینده به تومان (مثلاً 5000)",
             "reseller_min_gb": "حداقل گیگ شرط دریافت نمایندگی (مثلاً 500)",
             "reseller_max_gb_per_acc": "حداکثر حجم هر تک‌اکانت نماینده به گیگ (0 = نامحدود)",
+            "reseller_max_months": "حداکثر مدت اعتبار هر اکانت نماینده به ماه (1 تا 12، 0 = نامحدود)",
             "gb_options": "لیست حجم‌های پیش‌فرض را با کاما یا فاصله بفرستید (مثلاً: 20,30,50,100,200,400,1000)",
             "maintenance_msg": "متن پیام نمایش‌داده‌شده در حالت تعمیر و نگهداری",
             "pending_alert_minutes": "یادآوری سفارش معوق بعد از چند دقیقه به ادمین ارسال شود (مثلاً 30)",

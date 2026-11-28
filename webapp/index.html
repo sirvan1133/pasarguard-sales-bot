@@ -692,9 +692,11 @@
           <div style="flex:1"><label>💼 قیمت گیگ نماینده:</label><input id="adm_reseller_price_per_gb" type="text" inputmode="numeric" dir="ltr" oninput="formatPriceInput(this)" /></div>
           <div style="flex:1"><label>کف گیگ نماینده:</label><input id="adm_reseller_min_gb" type="number" /></div>
         </div>
-        <label>🎯 سقف گیگ هر اکانت نماینده:</label>
-        <input id="adm_reseller_max_gb_per_acc" type="number" />
-        <div class="muted" style="font-size:11px;margin-top:2px">حداکثر حجم مجاز برای ساخت هر تک‌اکانت توسط نماینده (0 = نامحدود).</div>
+        <div class="btn-row">
+          <div style="flex:1"><label>🎯 سقف گیگ هر اکانت نماینده:</label><input id="adm_reseller_max_gb_per_acc" type="number" /></div>
+          <div style="flex:1"><label>🗓 سقف ماه اعتبار نماینده:</label><input id="adm_reseller_max_months" type="number" min="0" max="12" /></div>
+        </div>
+        <div class="muted" style="font-size:11px;margin-top:2px">حداکثر حجم (0 = نامحدود) و حداکثر مدت اعتبار به ماه برای نماینده (0 = ۱۲ ماه).</div>
 
         <div class="btn-row">
           <div style="flex:1"><label>🛠 حالت تعمیر:</label><input type="hidden" id="adm_maintenance_mode" value="0" /><div class="seg-group" data-seg="adm_maintenance_mode"><div class="seg-btn active" data-val="0" onclick="setSeg('adm_maintenance_mode','0')">خاموش</div><div class="seg-btn" data-val="1" onclick="setSeg('adm_maintenance_mode','1')">روشن</div></div></div>
@@ -971,6 +973,17 @@
         if (nbTxt) { nb.innerText = nbTxt; nb.style.display = 'block'; } else { nb.style.display = 'none'; }
         renderResellerCard(d.reseller, d.user);
         state.isReseller = Boolean(d.reseller?.is_reseller);
+        const maxM = Number(d.reseller?.max_months || 12);
+        document.querySelectorAll('#monthPills .opt-pill').forEach(el => {
+          const m = Number(el.dataset.m || 1);
+          el.style.display = m <= maxM ? '' : 'none';
+        });
+        const cmInp = document.getElementById('customMonths');
+        if (cmInp) cmInp.max = String(maxM);
+        if (state.selectedMonths > maxM) {
+          state.selectedMonths = 1;
+          selectMonth(1);
+        }
         renderSubs();
         renderAdmin(d.admin_data, d.user);
         renderTickets();
@@ -1562,7 +1575,7 @@
       document.getElementById('admApprResellers').innerText = (adm.reseller_approved_count || 0).toLocaleString();
       document.getElementById('admRestoreApprBtn').style.display = adm.approved_is_reset ? 'inline-flex' : 'none';
       const s = adm.settings || {};
-      const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'];
+      const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','reseller_max_months','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'];
       numIds.forEach(k => {
         const el = document.getElementById('adm_' + k);
         if (el && s[k] !== undefined) {
@@ -1773,7 +1786,7 @@
     async function saveAdminSettings() {
       try {
         const payload = {};
-        ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'].forEach(k => {
+        ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','reseller_max_months','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'].forEach(k => {
           const el = document.getElementById('adm_' + k);
           if (el) payload[k] = (k === 'base_price_per_gb' || k === 'reseller_price_per_gb') ? parseNumInput(el) : el.value;
         });
