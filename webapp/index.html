@@ -753,6 +753,10 @@
           <button class="btn btn-success btn-sm" onclick="admSaveReseller()">➕</button>
         </div>
         <div id="admResellersList" class="muted">نماینده‌ای ثبت نشده است.</div>
+        <div id="admInactiveResellersWrap" style="display:none;margin-top:12px;border-top:1px solid rgba(255,255,255,.08);padding-top:10px">
+          <div class="muted" style="font-size:12px;margin-bottom:6px">♻️ نمایندگان حذف‌شده (بازگردانی):</div>
+          <div id="admInactiveResellersList"></div>
+        </div>
       </div>
 
       <div class="card">
@@ -1565,6 +1569,26 @@
           ${subBotLine}
         </div>`;
       }).join('') : '<div class="muted">نماینده‌ای ثبت نشده است.</div>';
+      const irWrap = document.getElementById('admInactiveResellersWrap');
+      const irBox = document.getElementById('admInactiveResellersList');
+      const irList = adm.inactive_resellers || [];
+      if (irWrap && irBox) {
+        if (irList.length) {
+          irWrap.style.display = 'block';
+          irBox.innerHTML = irList.map(r => {
+            const safeU = String(r.username || '').replace(/[<>&"]/g, '');
+            const uname = safeU ? ` (@${safeU})` : '';
+            const ppgArg = r.custom_price_per_gb ? Number(r.custom_price_per_gb) : '';
+            return `<div class="stat-box" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center">
+              <div><strong dir="ltr">${r.user_id}</strong><span class="muted">${uname}</span><div class="muted" style="font-size:11px">${r.accounts_created || 0} اکانت (${r.total_gb_sold || 0} GB)</div></div>
+              <button class="btn btn-success btn-sm" onclick="admRestoreReseller(${r.user_id}, '${ppgArg}')">♻️ بازگردانی</button>
+            </div>`;
+          }).join('');
+        } else {
+          irWrap.style.display = 'none';
+          irBox.innerHTML = '';
+        }
+      }
     }
 
     async function admAddCoupon() {
@@ -1678,6 +1702,12 @@
     async function admDelReseller(uid) {
       try {
         const res = await api('admin/reseller_del', 'POST', { user_id: uid });
+        showToast(res.message); await loadBootstrap();
+      } catch (e) { showToast('❌ ' + e.message); }
+    }
+    async function admRestoreReseller(uid, custom_price_per_gb) {
+      try {
+        const res = await api('admin/reseller_save', 'POST', { user_id: uid, custom_price_per_gb: custom_price_per_gb || '' });
         showToast(res.message); await loadBootstrap();
       } catch (e) { showToast('❌ ' + e.message); }
     }

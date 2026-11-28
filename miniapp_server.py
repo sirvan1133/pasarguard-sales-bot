@@ -61,14 +61,14 @@ def verify_tg_init_data(init_data: str, bot_token: str) -> dict | None:
         return None
 
 
-def _build_resellers_summary(env: dict[str, str]) -> list[dict]:
-    """Return active resellers with accurate account counts, GB, sales totals, and sub-bot stats."""
+def _build_resellers_summary(env: dict[str, str], active_only: bool = True) -> list[dict]:
+    """Return active or inactive resellers with accurate account counts, GB, sales totals, and sub-bot stats."""
     res_map = bot.load_json(bot.RESELLERS_PATH)
     users_map = bot.load_json(bot.USERS_PATH)
     orders_map = bot.load_json(bot.ORDERS_PATH)
     out = []
     for k, v in res_map.items():
-        if not v.get("active"):
+        if bool(v.get("active")) != active_only:
             continue
         uid_int = int(k) if str(k).isdigit() else 0
         u_rec = users_map.get(str(k), {})
@@ -587,7 +587,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "pending_orders": pend_list[:15],
                     "open_tickets": all_tks[:25],
                     "coupons": bot.load_json(bot.COUPONS_PATH),
-                    "resellers": _build_resellers_summary(env),
+                    "resellers": _build_resellers_summary(env, active_only=True),
+                    "inactive_resellers": _build_resellers_summary(env, active_only=False),
                 }
             self._send_json(200, {
                 "user": {
