@@ -1026,6 +1026,55 @@ def add_sales_wallet_balance(owner_uid: int, delta: int, note: str = "") -> int:
     return new_bal
 
 
+def record_admin_wallet_revenue(
+    env: dict[str, str],
+    target_uid: int,
+    delta: int,
+    admin_uid: int = 0,
+    source: str = "admin_manual",
+) -> None:
+    """Record a positive manual admin wallet top-up as approved revenue and sales-wallet income."""
+    if delta <= 0:
+        return
+    oid = secrets.token_hex(4).upper()
+    now = int(time.time())
+    users = load_json(USERS_PATH)
+    tg_uname = (users.get(str(target_uid)) or {}).get("username") or "-"
+    with orders_lock:
+        orders = load_json(ORDERS_PATH)
+        orders[oid] = {
+            "id": oid,
+            "type": "topup",
+            "user_id": int(target_uid),
+            "tg_username": tg_uname,
+            "gb": 0,
+            "months": 0,
+            "pay_method": source,
+            "tx_key": f"adm:{oid}",
+            "total_toman": int(delta),
+            "usdt_amount": 0,
+            "usdt_rate": 0,
+            "status": "approved",
+            "created_at": now,
+            "panel_username": "",
+            "sub_url": "",
+            "admin_id": int(admin_uid or 0),
+        }
+        save_json(ORDERS_PATH, orders)
+    if is_tenant_bot(env) and env.get("TENANT_OWNER_ID"):
+        add_sales_wallet_balance(
+            int(env["TENANT_OWNER_ID"]),
+            int(delta),
+            note=f"شارژ دستی کاربر/نماینده {target_uid} (#{oid})",
+        )
+    elif admin_uid:
+        add_sales_wallet_balance(
+            int(admin_uid),
+            int(delta),
+            note=f"شارژ دستی کاربر/نماینده {target_uid} (#{oid})",
+        )
+
+
 def _resolve_wholesale_ppg(parent_dir: Path, owner_s: str, cur_env: dict[str, str]) -> int:
     res_rec = load_json(parent_dir / "resellers.json").get(str(owner_s), {})
     if res_rec.get("price_per_gb"):
@@ -2643,6 +2692,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 send_message(token, chat_id, "❌ موجودی کاربر کافی نیست تا این مقدار کسر شود. عدد دیگری بفرستید:", env=env, user_id=user_id)
                 return
             user_states.pop(user_id, None)
+            record_admin_wallet_revenue(env, t_uid, delta, admin_uid=user_id, source="admin_manual")
             send_message(token, chat_id, f"✅ موجودی کاربر <code>{t_uid}</code> به <b>{new_bal:,} تومان</b> تغییر یافت.", env=env, user_id=user_id)
             if delta > 0:
                 try:
@@ -2668,6 +2718,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                     send_message(token, chat_id, "❌ موجودی کاربر کافی نیست تا این مقدار کسر شود. دوباره بفرستید:", env=env, user_id=user_id)
                     return
                 user_states.pop(user_id, None)
+                record_admin_wallet_revenue(env, t_uid, delta, admin_uid=user_id, source="admin_manual")
                 send_message(token, chat_id, f"✅ موجودی کاربر <code>{t_uid}</code> به <b>{new_bal:,} تومان</b> تغییر یافت.", env=env, user_id=user_id)
                 if delta > 0:
                     try:
@@ -4254,6 +4305,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "موجودی کافی برای کسر نیست", "show_alert": True})
                 return
             if delta > 0:
+                record_admin_wallet_revenue(env, t_uid, delta, admin_uid=user_id, source="admin_manual")
                 try:
                     send_message(token, t_uid, f"🎁 کیف پول شما به مبلغ <b>{delta:,} تومان</b> توسط مدیریت شارژ شد.\n👛 موجودی فعلی: <b>{new_bal:,} تومان</b>", env=env, user_id=t_uid)
                 except Exception:

@@ -705,6 +705,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 if not ok:
                     return self._send_json(400, {"error": "خطا در تغییر موجودی"})
                 if delta > 0:
+                    bot.record_admin_wallet_revenue(env, t_uid, delta, admin_uid=uid, source="admin_miniapp")
                     try:
                         bot.send_message(
                             token,
