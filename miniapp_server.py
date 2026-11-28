@@ -796,9 +796,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(200, {"message": f"♻️ بازیابی انجام شد: {restored} فایل بازگردانی و {skipped} فایل رد شد"})
             if path == "/vpnapp/api/admin/update_bot":
                 repo_dir = Path(__file__).resolve().parent
-                res = subprocess.run(["git", "pull", "origin", "main"], cwd=str(repo_dir), capture_output=True, text=True, timeout=20)
+                if not (repo_dir / ".git").exists():
+                    subprocess.run(["git", "init"], cwd=str(repo_dir), capture_output=True, text=True, timeout=15)
+                    subprocess.run(["git", "remote", "add", "origin", "https://github.com/sirvan1133/pasarguard-sales-bot.git"], cwd=str(repo_dir), capture_output=True, text=True, timeout=15)
+                res = subprocess.run(["bash", "-c", "git fetch origin main && git reset --hard origin/main"], cwd=str(repo_dir), capture_output=True, text=True, timeout=25)
                 if res.returncode != 0:
-                    return self._send_json(500, {"error": res.stderr or res.stdout or "خطا در git pull"})
+                    return self._send_json(500, {"error": res.stderr or res.stdout or "خطا در آپدیت از گیت‌هاب"})
                 subprocess.Popen(["bash", "-c", "sleep 1 && systemctl restart sales-bot.service sales-bot-demo.service sales-miniapp.service"])
                 return self._send_json(200, {"message": "🔄 آپدیت از گیت‌هاب انجام شد و سرویس‌ها در حال ری‌استارت هستند"})
             return self._send_json(404, {"error": "Not found"})
