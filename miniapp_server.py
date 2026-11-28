@@ -124,9 +124,16 @@ def fetch_user_subs(env: dict[str, str], user_id: int) -> list[dict]:
         if un in seen:
             continue
         seen.add(un)
+        sub_u = str(o.get("sub_url") or "").strip()
+        if sub_u.startswith("/"):
+            base_u = str(bot.get_settings(env).get("trial_sub_domain") or "").strip().rstrip("/") if o.get("type") == "trial" else ""
+            if not base_u:
+                base_u = str(bot.get_panel_config(env).get("panel_url") or "").strip().rstrip("/")
+            if base_u:
+                sub_u = base_u + sub_u
         item = {
             "username": un,
-            "sub_url": o.get("sub_url", ""),
+            "sub_url": sub_u,
             "limit_gb": int(o.get("gb", 0)),
             "used_gb": 0.0,
             "status": "active",
@@ -249,6 +256,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(parsed.query)
             app = (qs.get("app") or [""])[0].strip().lower()
             raw_url = (qs.get("url") or [""])[0].strip()
+            if raw_url.startswith("/"):
+                raw_url = str(bot.get_panel_config(env).get("panel_url") or "").strip().rstrip("/") + raw_url
             if not raw_url.startswith(("http://", "https://")):
                 self.send_error(400)
                 return

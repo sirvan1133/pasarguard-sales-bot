@@ -640,10 +640,15 @@ def create_panel_user(
         }
         try:
             res = panel_request(env, "/api/user", method="POST", body=payload)
-            if pay_method in ("trial", "trial_miniapp") or str(base_uname).startswith("trial"):
+            sub_u = str(res.get("subscription_url") or "").strip()
+            if sub_u.startswith("/"):
+                sub_u = get_panel_config(env)["panel_url"].rstrip("/") + sub_u
+            if (pay_method in ("trial", "trial_miniapp") or str(base_uname).startswith("trial")) and sub_u:
                 trial_dom = str(get_settings(env).get("trial_sub_domain") or "").strip().rstrip("/")
-                if trial_dom and res.get("subscription_url"):
-                    res["subscription_url"] = re.sub(r"^https?://[^/]+", trial_dom, str(res["subscription_url"]))
+                if trial_dom:
+                    sub_u = re.sub(r"^https?://[^/]+", trial_dom, sub_u)
+            if sub_u:
+                res["subscription_url"] = sub_u
             return res
         except urllib.error.HTTPError as e:
             err_body = e.read().decode("utf-8", errors="replace")
