@@ -440,10 +440,10 @@
           <span>➕ شارژ مستقیم کیف پول</span>
           <button class="btn btn-sm" onclick="document.getElementById('topupBox').style.display='none'">بستن</button>
         </div>
-        <div class="pill-grid">
-          <div class="opt-pill" onclick="setTopupAmt(100000)">۱۰۰ هزار</div>
-          <div class="opt-pill selected" onclick="setTopupAmt(250000)">۲۵۰ هزار</div>
-          <div class="opt-pill" onclick="setTopupAmt(500000)">۵۰۰ هزار</div>
+        <div class="pill-grid" id="topupPills">
+          <div class="opt-pill" data-amt="100000" onclick="setTopupAmt(100000)">۱۰۰ هزار</div>
+          <div class="opt-pill selected" data-amt="250000" onclick="setTopupAmt(250000)">۲۵۰ هزار</div>
+          <div class="opt-pill" data-amt="500000" onclick="setTopupAmt(500000)">۵۰۰ هزار</div>
         </div>
         <label>یا مبلغ دلخواه (تومان):</label>
         <input id="topupAmt" type="number" value="250000" min="10000" oninput="refreshTopupInfo()" />
@@ -1049,6 +1049,9 @@
     }
     function refreshTopupInfo() {
       const amt = parseInt(document.getElementById('topupAmt').value) || 0;
+      document.querySelectorAll('#topupPills .opt-pill').forEach(el => {
+        el.classList.toggle('selected', parseInt(el.dataset.amt) === amt);
+      });
       const info = document.getElementById('topupInfo');
       const pWrap = document.getElementById('topupPhotoWrap');
       const nLbl = document.getElementById('topupNoteLbl');
