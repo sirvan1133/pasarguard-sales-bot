@@ -322,6 +322,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "card_number": "6037-99**-****-1234",
                         "card_owner": "حساب نمایشی تست",
                         "usdt_bep20": "0xDEMO00000000000000000000000000000000DEMO",
+                        "usdt_rate": bot.get_usdt_toman_rate(),
                     },
                     "subs": [
                         {
@@ -482,6 +483,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "card_number": str(cfg.get("card_number") or ""),
                     "card_owner": str(cfg.get("card_owner") or ""),
                     "usdt_bep20": str(cfg.get("usdt_bep20") or ""),
+                    "usdt_rate": bot.get_usdt_toman_rate(),
                 },
                 "subs": fetch_user_subs(env, uid),
                 "tickets": get_user_tickets(uid),
