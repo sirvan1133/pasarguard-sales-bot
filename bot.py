@@ -1517,7 +1517,9 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
     approved = [o for o in orders.values() if o.get("status") == "approved"]
     bot_subs = len({o.get("panel_username") for o in approved if o.get("panel_username")})
     reset_at = int(cfg.get("sales_reset_at") or 0)
+    appr_reset_at = int(cfg.get("approved_reset_at") or 0)
     total_tmn = sum(int(o.get("total_toman", 0)) for o in approved if int(o.get("created_at") or 0) >= reset_at)
+    approved_cnt = sum(1 for o in approved if int(o.get("created_at") or 0) >= appr_reset_at)
     cfg = get_settings(env)
     tenant = is_tenant_bot(env)
     if tenant:
@@ -1579,7 +1581,7 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
             "👑 <b>پنل مدیریت ربات فروش</b>\n\n"
             f"👥 کل کاربران: <b>{len(users)}</b> | 🎟 کدهای تخفیف: <b>{len(coupons)}</b>\n"
             f"{panel_stats_s}\n"
-            f"⏳ سفارش‌های در انتظار: <b>{pending}</b> | ✅ تاییدشده: <b>{len(approved)}</b>\n"
+            f"⏳ سفارش‌های در انتظار: <b>{pending}</b> | ✅ تاییدشده: <b>{approved_cnt}</b>\n"
             f"💰 فروش کل: <b>{total_tmn:,} تومان</b>\n"
             f"💵 نرخ لحظه‌ای تتر: <code>{rate_s}</code>\n\n"
             "⚙️ <b>تنظیمات فعلی:</b>\n"

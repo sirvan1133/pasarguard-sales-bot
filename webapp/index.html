@@ -476,9 +476,23 @@
       </div>
       <div class="stats-grid">
         <div class="stat-box"><div class="lbl">👥 کل کاربران</div><div class="val" id="admUsers">0</div></div>
-        <div class="stat-box"><div class="lbl">💰 فروش کل <span style="color:#93c5fd;cursor:pointer;font-size:10.5px" onclick="openResetModal()">(🔄 ریست)</span> <span id="admRestoreSalesBtn" style="color:#86efac;cursor:pointer;font-size:10.5px;display:none" onclick="admRestoreSales()">(↩️ بازگردانی)</span></div><div class="val" id="admTotal">0 ت</div></div>
+        <div class="stat-box">
+          <div class="lbl">💰 فروش کل</div>
+          <div class="val" id="admTotal">0 ت</div>
+          <div class="btn-row" style="margin-top:8px">
+            <button class="btn btn-sm" style="flex:1;font-size:10.5px;padding:5px 6px" onclick="openResetModal('sales')">🔄 ریست</button>
+            <button id="admRestoreSalesBtn" class="btn btn-sm btn-success" style="flex:1;font-size:10.5px;padding:5px 6px;display:none" onclick="admRestoreStat('sales')">↩️ بازگردانی</button>
+          </div>
+        </div>
         <div class="stat-box"><div class="lbl">⏳ سفارش در انتظار</div><div class="val" id="admPend">0</div></div>
-        <div class="stat-box"><div class="lbl">✅ تاییدشده</div><div class="val" id="admAppr">0</div></div>
+        <div class="stat-box">
+          <div class="lbl">✅ تاییدشده</div>
+          <div class="val" id="admAppr">0</div>
+          <div class="btn-row" style="margin-top:8px">
+            <button class="btn btn-sm" style="flex:1;font-size:10.5px;padding:5px 6px" onclick="openResetModal('approved')">🔄 ریست</button>
+            <button id="admRestoreApprBtn" class="btn btn-sm btn-success" style="flex:1;font-size:10.5px;padding:5px 6px;display:none" onclick="admRestoreStat('approved')">↩️ بازگردانی</button>
+          </div>
+        </div>
       </div>
       <div class="card">
         <div class="card-title"><span>⚙️ تنظیمات جامع پنل ادمین</span><button class="btn btn-sm" onclick="loadBootstrap()">🔄</button></div>
@@ -1039,9 +1053,10 @@
       document.getElementById('admDemoBanner').style.display = usr.is_demo ? 'block' : 'none';
       document.getElementById('admUsers').innerText = (adm.users_count || 0).toLocaleString();
       document.getElementById('admTotal').innerText = `${(adm.total_toman || 0).toLocaleString()} ت`;
-      document.getElementById('admRestoreSalesBtn').style.display = adm.sales_is_reset ? 'inline' : 'none';
+      document.getElementById('admRestoreSalesBtn').style.display = adm.sales_is_reset ? 'inline-flex' : 'none';
       document.getElementById('admPend').innerText = adm.pending_count || 0;
       document.getElementById('admAppr').innerText = (adm.approved_count || 0).toLocaleString();
+      document.getElementById('admRestoreApprBtn').style.display = adm.approved_is_reset ? 'inline-flex' : 'none';
       const s = adm.settings || {};
       const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','maintenance_msg'];
       numIds.forEach(k => {
@@ -1095,21 +1110,22 @@
       } catch (e) { showToast('❌ ' + e.message); }
     }
 
-    function openResetModal() { document.getElementById('resetModal').classList.add('show'); }
+    let resetKind = 'sales';
+    function openResetModal(kind = 'sales') { resetKind = kind; document.getElementById('resetModal').classList.add('show'); }
     function closeResetModal() { document.getElementById('resetModal').classList.remove('show'); }
 
     async function confirmResetSales() {
       closeResetModal();
       try {
-        const res = await api('admin/reset_sales', 'POST', {});
+        const res = await api('admin/reset_sales', 'POST', { kind: resetKind });
         showToast(res.message);
         await loadBootstrap();
       } catch (e) { showToast('❌ ' + e.message); }
     }
 
-    async function admRestoreSales() {
+    async function admRestoreStat(kind = 'sales') {
       try {
-        const res = await api('admin/restore_sales', 'POST', {});
+        const res = await api('admin/restore_sales', 'POST', { kind });
         showToast(res.message);
         await loadBootstrap();
       } catch (e) { showToast('❌ ' + e.message); }

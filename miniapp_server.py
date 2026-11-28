@@ -388,12 +388,14 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     for m in t.get("messages", []):
                         m["time_text"] = fmt_ts(int(m.get("ts", 0)))
                 reset_at = int(cfg.get("sales_reset_at") or 0)
+                appr_reset_at = int(cfg.get("approved_reset_at") or 0)
                 adm_data = {
                     "users_count": len(bot.load_json(bot.USERS_PATH)),
                     "pending_count": len(pend_list),
-                    "approved_count": len(appr_list),
+                    "approved_count": sum(1 for o in appr_list if int(o.get("created_at") or 0) >= appr_reset_at),
                     "total_toman": sum(int(o.get("total_toman") or 0) for o in appr_list if int(o.get("created_at") or 0) >= reset_at),
                     "sales_is_reset": reset_at > 0,
+                    "approved_is_reset": appr_reset_at > 0,
                     "settings": {
                         "base_price_per_gb": int(cfg.get("base_price_per_gb", 15000)),
                         "pct_under_threshold": float(cfg.get("pct_under_threshold", 2.0)),
@@ -612,17 +614,25 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     bot.save_json(bot.COUPONS_PATH, cps)
                 return self._send_json(200, {"message": f"🗑 کد تخفیف {code} حذف شد"})
             if path == "/vpnapp/api/admin/reset_sales":
+                kind = str(body.get("kind") or "sales")
                 cur_cfg = bot.load_json(bot.SETTINGS_PATH)
-                cur_cfg["prev_sales_reset_at"] = int(cur_cfg.get("sales_reset_at") or 0)
-                cur_cfg["sales_reset_at"] = int(time.time())
+                key = "approved_reset_at" if kind == "approved" else "sales_reset_at"
+                prev_key = f"prev_{key}"
+                cur_cfg[prev_key] = int(cur_cfg.get(key) or 0)
+                cur_cfg[key] = int(time.time())
                 bot.save_json(bot.SETTINGS_PATH, cur_cfg)
-                return self._send_json(200, {"message": "✅ آمار فروش کل به ۰ ریست شد"})
+                lbl = "تعداد تاییدشده" if kind == "approved" else "فروش کل"
+                return self._send_json(200, {"message": f"✅ آمار {lbl} به ۰ ریست شد"})
             if path == "/vpnapp/api/admin/restore_sales":
+                kind = str(body.get("kind") or "sales")
                 cur_cfg = bot.load_json(bot.SETTINGS_PATH)
-                cur_cfg["sales_reset_at"] = int(cur_cfg.get("prev_sales_reset_at") or 0)
-                cur_cfg["prev_sales_reset_at"] = 0
+                key = "approved_reset_at" if kind == "approved" else "sales_reset_at"
+                prev_key = f"prev_{key}"
+                cur_cfg[key] = int(cur_cfg.get(prev_key) or 0)
+                cur_cfg[prev_key] = 0
                 bot.save_json(bot.SETTINGS_PATH, cur_cfg)
-                return self._send_json(200, {"message": "↩️ آمار فروش قبلی بازگردانی شد"})
+                lbl = "تعداد تاییدشده" if kind == "approved" else "فروش کل"
+                return self._send_json(200, {"message": f"↩️ آمار قبلی {lbl} بازگردانی شد"})
             return self._send_json(404, {"error": "Not found"})
 
         if is_demo and path in ("/vpnapp/api/buy_wallet", "/vpnapp/api/submit_receipt", "/vpnapp/api/trial", "/vpnapp/api/transfer", "/vpnapp/api/topup_ping", "/vpnapp/api/reseller_apply", "/vpnapp/api/reseller_create"):
