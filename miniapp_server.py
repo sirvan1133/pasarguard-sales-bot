@@ -338,6 +338,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             "card_owner": "حساب نمایشی تست",
                             "usdt_bep20": "0xDEMO00000000000000000000000000000000DEMO",
                             "card_instant_mode": "all",
+                            "trusted_min_orders": 2,
                             "max_pending_orders": 2,
                             "pending_alert_minutes": 30,
                             "reseller_price_per_gb": 5000,
@@ -417,6 +418,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "card_owner": str(cfg.get("card_owner", "")),
                         "usdt_bep20": str(cfg.get("usdt_bep20", "")),
                         "card_instant_mode": str(cfg.get("card_instant_mode", "all")),
+                        "trusted_min_orders": int(cfg.get("trusted_min_orders", 1)),
                         "max_pending_orders": int(cfg.get("max_pending_orders", 2)),
                         "pending_alert_minutes": int(cfg.get("pending_alert_minutes", 30)),
                         "reseller_price_per_gb": int(cfg.get("reseller_price_per_gb", 5000)),
@@ -502,7 +504,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(403, {"error": "دسترسی ادمین ندارید"})
             if path == "/vpnapp/api/admin/save_settings":
                 cur_cfg = bot.load_json(bot.SETTINGS_PATH)
-                int_fields = ("base_price_per_gb", "bulk_threshold_gb", "trial_gb", "trial_hours", "trial_cooldown_days", "reminder_days", "reminder_pct", "max_pending_orders", "pending_alert_minutes", "reseller_price_per_gb", "reseller_min_gb", "reseller_max_gb_per_acc", "backup_interval_hours")
+                int_fields = ("base_price_per_gb", "bulk_threshold_gb", "trial_gb", "trial_hours", "trial_cooldown_days", "reminder_days", "reminder_pct", "max_pending_orders", "pending_alert_minutes", "reseller_price_per_gb", "reseller_min_gb", "reseller_max_gb_per_acc", "backup_interval_hours", "trusted_min_orders")
                 float_fields = ("pct_under_threshold", "pct_over_threshold", "renew_discount_pct", "global_discount_pct", "referral_reward_pct")
                 bool_fields = ("trial_enabled", "force_join_enabled", "maintenance_mode", "backup_enabled")
                 str_fields = ("force_join_channel", "card_number", "card_owner", "usdt_bep20", "card_instant_mode", "menu_mode", "maintenance_msg", "backup_chat_id")

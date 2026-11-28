@@ -313,6 +313,7 @@ def get_settings(env: dict[str, str]) -> dict:
         "force_join_channel": "",
         "max_pending_orders": 2,
         "card_instant_mode": "all",
+        "trusted_min_orders": 1,
         "reseller_price_per_gb": 5000,
         "reseller_min_gb": 500,
         "reseller_max_gb_per_acc": 200,
@@ -1631,6 +1632,7 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
         ])
     kb_rows.extend([
         [{"text": "📦 بسته‌های حجم پیش‌فرض", "callback_data": "adm_set:gb_options"}, {"text": "⚡ حالت کارت‌به‌کارت", "callback_data": "adm_cycle_card_mode"}],
+        [{"text": "🏅 حداقل خرید مشتری قدیمی", "callback_data": "adm_set:trusted_min_orders"}],
         [{"text": "🛠 روشن/خاموش تعمیر", "callback_data": "adm_toggle_maint"}, {"text": "📝 متن پیام تعمیر", "callback_data": "adm_set:maintenance_msg"}],
         [{"text": "⏰ هشدار سفارش معوق", "callback_data": "adm_set:pending_alert_minutes"}, {"text": "📡 وضعیت سرورها", "callback_data": "adm_nodes"}],
         [{"text": f"🎛 حالت منو: { {'both': 'کیبورد + شیشه‌ای', 'inline': 'فقط شیشه‌ای', 'keyboard': 'فقط کیبوردی'}.get(get_user_menu_mode(0, env), 'فقط شیشه‌ای') }", "callback_data": "menu_mode"}],
@@ -1919,11 +1921,13 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
     if pay_method == "card" and card_mode in ("all", "trusted"):
         is_trusted = True
         if card_mode == "trusted":
+            min_ok = max(1, int(cfg.get("trusted_min_orders", 1)))
             with orders_lock:
-                is_trusted = any(
-                    o.get("user_id") == user_id and o.get("status") == "approved" and o.get("id") != order_id
-                    for o in load_json(ORDERS_PATH).values()
+                ok_cnt = sum(
+                    1 for o in load_json(ORDERS_PATH).values()
+                    if o.get("user_id") == user_id and o.get("status") == "approved" and o.get("id") != order_id and o.get("type") != "trial"
                 )
+                is_trusted = ok_cnt >= min_ok
         if is_trusted:
             with orders_lock:
                 orders = load_json(ORDERS_PATH)

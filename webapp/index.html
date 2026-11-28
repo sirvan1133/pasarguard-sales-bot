@@ -573,6 +573,10 @@
           <div class="seg-btn" data-val="trusted" onclick="setSeg('adm_card_instant_mode','trusted')">مشتری قدیمی</div>
           <div class="seg-btn" data-val="off" onclick="setSeg('adm_card_instant_mode','off')">تایید دستی</div>
         </div>
+        <div id="trustedMinWrap" style="display:none;margin-top:6px">
+          <label>🏅 حداقل خرید موفق قبلی برای مشتری قدیمی:</label>
+          <input id="adm_trusted_min_orders" type="number" min="1" placeholder="مثلاً 2" />
+        </div>
         <label>🎛 حالت منوی ربات:</label>
         <input type="hidden" id="adm_menu_mode" value="inline" />
         <div class="seg-group" data-seg="adm_menu_mode">
@@ -1125,6 +1129,10 @@
       document.querySelectorAll(`.seg-group[data-seg="${id}"] .seg-btn`).forEach(el => {
         el.classList.toggle('active', el.dataset.val === String(val));
       });
+      if (id === 'adm_card_instant_mode') {
+        const w = document.getElementById('trustedMinWrap');
+        if (w) w.style.display = (String(val) === 'trusted') ? 'block' : 'none';
+      }
       if (tg?.HapticFeedback) tg.HapticFeedback.selectionChanged();
     }
 
@@ -1140,7 +1148,7 @@
       document.getElementById('admAppr').innerText = (adm.approved_count || 0).toLocaleString();
       document.getElementById('admRestoreApprBtn').style.display = adm.approved_is_reset ? 'inline-flex' : 'none';
       const s = adm.settings || {};
-      const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','maintenance_msg'];
+      const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','maintenance_msg'];
       numIds.forEach(k => {
         const el = document.getElementById('adm_' + k);
         if (el && s[k] !== undefined) {
@@ -1216,7 +1224,7 @@
     async function saveAdminSettings() {
       try {
         const payload = {};
-        ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','maintenance_msg'].forEach(k => {
+        ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','maintenance_msg'].forEach(k => {
           const el = document.getElementById('adm_' + k);
           if (el) payload[k] = el.value;
         });
