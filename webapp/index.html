@@ -793,6 +793,7 @@
 
     const tabOrder = ['home', 'shop', 'subs', 'wallet', 'tickets', 'profile', 'admin'];
     let curTab = 'home';
+    let lastBootTs = 0;
     function goTab(tab) {
       if (tab === curTab && document.getElementById('page-' + tab)?.classList.contains('active')) return;
       const oldIdx = tabOrder.indexOf(curTab);
@@ -805,7 +806,17 @@
       nextP.classList.add('active', 'in-' + dir);
       document.querySelector(`.nav-item[data-tab="${tab}"]`).classList.add('active');
       if (tg?.HapticFeedback) tg.HapticFeedback.selectionChanged();
+      if (['home', 'subs', 'wallet', 'tickets', 'admin'].includes(tab) && Date.now() - lastBootTs > 2500) {
+        lastBootTs = Date.now();
+        loadBootstrap();
+      }
     }
+    setInterval(() => {
+      if ((curTab === 'tickets' || curTab === 'admin') && !document.hidden) {
+        lastBootTs = Date.now();
+        loadBootstrap();
+      }
+    }, 15000);
 
     function copyText(txt) {
       navigator.clipboard?.writeText(txt);
