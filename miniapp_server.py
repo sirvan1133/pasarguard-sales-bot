@@ -503,6 +503,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "panel_user": str(cfg.get("panel_user", "")),
                         "panel_pass": str(cfg.get("panel_pass", "")),
                         "group_id": int(cfg.get("group_id", 1) or 1),
+                        "trial_sub_domain": str(cfg.get("trial_sub_domain", "")),
                     },
                     "pending_orders": pend_list[:15],
                     "open_tickets": all_tks[:25],
@@ -601,7 +602,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 int_fields = ("base_price_per_gb", "bulk_threshold_gb", "trial_gb", "trial_hours", "trial_cooldown_days", "reminder_days", "reminder_pct", "max_pending_orders", "pending_alert_minutes", "reseller_price_per_gb", "reseller_min_gb", "reseller_max_gb_per_acc", "backup_interval_hours", "trusted_min_orders", "group_id")
                 float_fields = ("pct_under_threshold", "pct_over_threshold", "renew_discount_pct", "global_discount_pct", "referral_reward_pct")
                 bool_fields = ("trial_enabled", "force_join_enabled", "maintenance_mode", "backup_enabled")
-                str_fields = ("force_join_channel", "card_number", "card_owner", "usdt_bep20", "card_instant_mode", "menu_mode", "maintenance_msg", "backup_chat_id", "backup_bot_token", "panel_url", "panel_user", "panel_pass", "notice_banner")
+                str_fields = ("force_join_channel", "card_number", "card_owner", "usdt_bep20", "card_instant_mode", "menu_mode", "maintenance_msg", "backup_chat_id", "backup_bot_token", "panel_url", "panel_user", "panel_pass", "notice_banner", "trial_sub_domain")
                 for k in int_fields:
                     if k in body and body[k] != "":
                         cur_cfg[k] = int(body[k])

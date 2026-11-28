@@ -640,6 +640,8 @@
           <div style="flex:1"><label>مدت تست (ساعت):</label><input id="adm_trial_hours" type="number" /></div>
           <div style="flex:1"><label>فاصله تست (روز):</label><input id="adm_trial_cooldown_days" type="number" /></div>
         </div>
+        <label>🌐 دامنه ساب تست رایگان (اختیاری):</label>
+        <input id="adm_trial_sub_domain" dir="ltr" placeholder="https://demo.freenetwork.ir" />
 
         <div class="btn-row">
           <div style="flex:1"><label>📢 قفل کانال:</label><input type="hidden" id="adm_force_join_enabled" value="0" /><div class="seg-group" data-seg="adm_force_join_enabled"><div class="seg-btn active" data-val="0" onclick="setSeg('adm_force_join_enabled','0')">غیرفعال</div><div class="seg-btn" data-val="1" onclick="setSeg('adm_force_join_enabled','1')">فعال</div></div></div>
@@ -1461,7 +1463,7 @@
       document.getElementById('admAppr').innerText = (adm.approved_count || 0).toLocaleString();
       document.getElementById('admRestoreApprBtn').style.display = adm.approved_is_reset ? 'inline-flex' : 'none';
       const s = adm.settings || {};
-      const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'];
+      const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'];
       numIds.forEach(k => {
         const el = document.getElementById('adm_' + k);
         if (el && s[k] !== undefined) {
@@ -1544,7 +1546,7 @@
     async function saveAdminSettings() {
       try {
         const payload = {};
-        ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'].forEach(k => {
+        ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'].forEach(k => {
           const el = document.getElementById('adm_' + k);
           if (el) payload[k] = (k === 'base_price_per_gb' || k === 'reseller_price_per_gb') ? parseNumInput(el) : el.value;
         });

@@ -639,7 +639,12 @@ def create_panel_user(
             "note": f"tg:{buyer_id} order:{order_id} pay:{pay_method}",
         }
         try:
-            return panel_request(env, "/api/user", method="POST", body=payload)
+            res = panel_request(env, "/api/user", method="POST", body=payload)
+            if pay_method in ("trial", "trial_miniapp") or str(base_uname).startswith("trial"):
+                trial_dom = str(get_settings(env).get("trial_sub_domain") or "").strip().rstrip("/")
+                if trial_dom and res.get("subscription_url"):
+                    res["subscription_url"] = re.sub(r"^https?://[^/]+", trial_dom, str(res["subscription_url"]))
+            return res
         except urllib.error.HTTPError as e:
             err_body = e.read().decode("utf-8", errors="replace")
             if e.code in (400, 409) and "exist" in err_body.lower():
