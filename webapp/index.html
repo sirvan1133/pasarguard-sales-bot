@@ -1096,6 +1096,7 @@
             <div class="btn-row" style="margin-top:8px">
               <button class="btn btn-sm btn-primary" onclick="openQr('${s.sub_url}')">📱 QR و لینک</button>
               <button class="btn btn-sm" onclick="startRenew('${s.username}')">🔄 تمدید</button>
+              <button class="btn btn-sm" onclick="revokeSub('${s.username}')">🔑 تغییر ساب</button>
             </div>
             ${s.sub_url ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
               <button class="btn btn-sm" style="width:100%;font-size:11.5px;gap:6px" onclick="importSub('hiddify','${s.sub_url}')">
@@ -1113,6 +1114,14 @@
             </div>` : ''}
           </div>`;
       }).join('');
+    }
+
+    async function revokeSub(uname) {
+      try {
+        const res = await api('sub_revoke', 'POST', { username: uname });
+        showToast(res.message);
+        await loadBootstrap();
+      } catch (e) { showToast('❌ ' + e.message); }
     }
 
     function startRenew(uname) {

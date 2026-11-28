@@ -1455,11 +1455,16 @@ def send_qr_with_sub(token: str, chat_id: int, sub_url: str, caption: str, env: 
             go_base = f"{miniapp_base}/go"
             enc_u = urllib.parse.quote(sub_url, safe="")
             rows.append([
-                {"text": "📲 v2rayNG", "url": f"{go_base}?app=v2rayng&url={enc_u}"},
-                {"text": "🍏 Streisand", "url": f"{go_base}?app=streisand&url={enc_u}"},
-                {"text": "📦 V2Box", "url": f"{go_base}?app=v2box&url={enc_u}"},
+                {"text": "📲 افزودن به v2rayNG", "url": f"{go_base}?app=v2rayng&url={enc_u}"},
+                {"text": "🍏 افزودن به Streisand", "url": f"{go_base}?app=streisand&url={enc_u}"},
             ])
-        rows.append([{"text": "📱 آموزش اتصال", "callback_data": "conn_guide"}, {"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
+            rows.append([
+                {"text": "📦 افزودن به V2Box", "url": f"{go_base}?app=v2box&url={enc_u}"},
+                {"text": "📱 آموزش اتصال", "callback_data": "conn_guide"},
+            ])
+            rows.append([{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
+        else:
+            rows.append([{"text": "📱 آموزش اتصال", "callback_data": "conn_guide"}, {"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
         kb = {"inline_keyboard": rows}
         tg_send_photo(token, chat_id, tmp_path, caption=caption, reply_markup=kb)
     finally:

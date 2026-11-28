@@ -124,13 +124,16 @@ def fetch_user_subs(env: dict[str, str], user_id: int) -> list[dict]:
         if un in seen:
             continue
         seen.add(un)
+        import re
         sub_u = str(o.get("sub_url") or "").strip()
+        trial_dom = str(bot.get_settings(env).get("trial_sub_domain") or "").strip().rstrip("/")
+        panel_dom = str(bot.get_panel_config(env).get("panel_url") or "").strip().rstrip("/")
         if sub_u.startswith("/"):
-            base_u = str(bot.get_settings(env).get("trial_sub_domain") or "").strip().rstrip("/") if o.get("type") == "trial" else ""
-            if not base_u:
-                base_u = str(bot.get_panel_config(env).get("panel_url") or "").strip().rstrip("/")
+            base_u = trial_dom if (o.get("type") == "trial" and trial_dom) else panel_dom
             if base_u:
                 sub_u = base_u + sub_u
+        elif o.get("type") == "trial" and trial_dom and sub_u:
+            sub_u = re.sub(r"^https?://[^/]+", trial_dom, sub_u)
         item = {
             "username": un,
             "sub_url": sub_u,
@@ -1253,6 +1256,38 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             }
             bot.save_json(bot.ORDERS_PATH, orders)
             return self._send_json(200, {"message": f"تست رایگان {uname} ({t_gb}GB / {t_hrs}h) آماده شد"})
+
+        if path == "/vpnapp/api/sub_revoke":
+            import re
+            uname = str(body.get("username") or "").strip()
+            if not uname:
+                return self._send_json(400, {"error": "نام کاربری سرویس نامعتبر است"})
+            orders = bot.load_json(bot.ORDERS_PATH)
+            matched = [o for o in orders.values() if o.get("panel_username") == uname]
+            owns = any(int(o.get("user_id") or 0) == uid for o in matched)
+            if not owns and uid not in bot.get_admin_ids(env):
+                return self._send_json(403, {"error": "دسترسی به این سرویس ندارید"})
+            try:
+                pu = bot.panel_request(env, f"/api/user/{urllib.parse.quote(uname)}/revoke_sub", method="POST")
+            except Exception as e:
+                return self._send_json(500, {"error": f"خطا در تغییر لینک ساب: {e}"})
+            sub_u = str(pu.get("subscription_url") or "").strip()
+            panel_dom = str(bot.get_panel_config(env).get("panel_url") or "").strip().rstrip("/")
+            trial_dom = str(bot.get_settings(env).get("trial_sub_domain") or "").strip().rstrip("/")
+            is_trial = any(o.get("type") == "trial" for o in matched) or uname.startswith("trial")
+            if sub_u.startswith("/"):
+                base_u = trial_dom if (is_trial and trial_dom) else panel_dom
+                if base_u:
+                    sub_u = base_u + sub_u
+            elif is_trial and trial_dom and sub_u:
+                sub_u = re.sub(r"^https?://[^/]+", trial_dom, sub_u)
+            with bot.orders_lock:
+                orders = bot.load_json(bot.ORDERS_PATH)
+                for o in orders.values():
+                    if o.get("panel_username") == uname:
+                        o["sub_url"] = sub_u
+                bot.save_json(bot.ORDERS_PATH, orders)
+            return self._send_json(200, {"message": "✅ لینک اشتراک جدید ساخته و جایگزین شد", "sub_url": sub_u})
 
         if path == "/vpnapp/api/transfer":
             target_id = int(body.get("target_id") or 0)
