@@ -21,6 +21,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(me
 log = logging.getLogger("miniapp")
 
 WEBAPP_HTML = Path(__file__).resolve().parent / "webapp" / "index.html"
+SITE_HTML = Path(__file__).resolve().parent / "webapp" / "site.html"
 TICKETS_PATH = bot.DATA_DIR / "tickets.json"
 DEMO_ENV_PATH = Path("/opt/sales-bot-demo/.env")
 LISTEN_HOST = os.environ.get("MINIAPP_HOST", "127.0.0.1")
@@ -188,6 +189,35 @@ class MiniAppHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        if path in ("/vpnapp/site", "/vpnapp/site/", "/vpnapp/site/index.html", "/"):
+            if not SITE_HTML.exists():
+                self.send_error(404)
+                return
+            data = SITE_HTML.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if path == "/vpnapp/api/public_calc":
+            qs = urllib.parse.parse_qs(parsed.query)
+            gb = max(1, min(5000, int((qs.get("gb") or ["50"])[0])))
+            months = max(1, min(24, int((qs.get("months") or ["1"])[0])))
+            env = bot.load_env()
+            p = bot.calc_price(gb, months, env=env, is_renew=False, coupon_pct=0.0)
+            cfg = bot.get_settings(env)
+            return self._send_json(200, {
+                "total_toman": int(p["total_toman"]),
+                "usdt_amount": p["usdt_amount"],
+                "usdt_rate": bot.get_usdt_toman_rate(),
+                "notice_banner": str(cfg.get("notice_banner") or ""),
+                "trial_enabled": bool(cfg.get("trial_enabled", True)),
+                "trial_gb": int(cfg.get("trial_gb", 1)),
+                "trial_hours": int(cfg.get("trial_hours", 24)),
+            })
+
         if path in ("/vpnapp", "/vpnapp/", "/vpnapp/index.html"):
             if not WEBAPP_HTML.exists():
                 self.send_error(404)
