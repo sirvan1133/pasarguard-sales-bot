@@ -752,10 +752,16 @@
           <input id="admResPpg" type="number" placeholder="تعرفه ویژه (اختیاری)" />
           <button class="btn btn-success btn-sm" onclick="admSaveReseller()">➕</button>
         </div>
-        <div id="admResellersList" class="muted">نماینده‌ای ثبت نشده است.</div>
-        <div id="admInactiveResellersWrap" style="display:none;margin-top:12px;border-top:1px solid rgba(255,255,255,.08);padding-top:10px">
-          <div class="muted" style="font-size:12px;margin-bottom:6px">♻️ نمایندگان حذف‌شده (بازگردانی):</div>
-          <div id="admInactiveResellersList"></div>
+        <div class="seg-group" id="admResTabGroup" style="margin-bottom:8px">
+          <div class="seg-btn active" id="admResTabBtnActive" onclick="setResTab('active')">💼 مدیریت نمایندگان</div>
+          <div class="seg-btn" id="admResTabBtnDeleted" onclick="setResTab('deleted')">♻️ نمایندگان حذف‌شده (بازگردانی)</div>
+        </div>
+        <input id="admResSearch" type="text" placeholder="🔍 جستجوی نماینده با آیدی یا @یوزرنیم..." oninput="renderResellersTabs()" style="margin-bottom:8px" />
+        <div id="admResTabActive">
+          <div id="admResellersList" class="muted">نماینده‌ای ثبت نشده است.</div>
+        </div>
+        <div id="admResTabDeleted" style="display:none">
+          <div id="admInactiveResellersList" class="muted">نماینده حذف‌شده‌ای وجود ندارد.</div>
         </div>
       </div>
 
@@ -1547,48 +1553,89 @@
       const cps = adm.coupons || {};
       const cKeys = Object.keys(cps);
       cBox.innerHTML = cKeys.length ? cKeys.map(k => `<div class="stat-box" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center"><span><strong>${k}</strong> (${cps[k].percent}٪)</span><button class="btn btn-danger btn-sm" onclick="admDelCoupon('${k}')">🗑</button></div>`).join('') : '<div class="muted">کد تخفیفی نیست.</div>';
+      state.admActiveResellers = adm.resellers || [];
+      state.admInactiveResellers = adm.inactive_resellers || [];
+      if (!state.admResTab) state.admResTab = 'active';
+      renderResellersTabs();
+    }
+
+    function setResTab(tab) {
+      state.admResTab = tab === 'deleted' ? 'deleted' : 'active';
+      const bAct = document.getElementById('admResTabBtnActive');
+      const bDel = document.getElementById('admResTabBtnDeleted');
+      const pAct = document.getElementById('admResTabActive');
+      const pDel = document.getElementById('admResTabDeleted');
+      if (bAct) bAct.classList.toggle('active', state.admResTab === 'active');
+      if (bDel) bDel.classList.toggle('active', state.admResTab === 'deleted');
+      if (pAct) pAct.style.display = state.admResTab === 'active' ? 'block' : 'none';
+      if (pDel) pDel.style.display = state.admResTab === 'deleted' ? 'block' : 'none';
+    }
+
+    function renderResellersTabs() {
+      const q = (document.getElementById('admResSearch')?.value || '').trim().toLowerCase().replace(/^@/, '');
+      const actAll = state.admActiveResellers || [];
+      const delAll = state.admInactiveResellers || [];
+      const bAct = document.getElementById('admResTabBtnActive');
+      const bDel = document.getElementById('admResTabBtnDeleted');
+      if (bAct) bAct.innerText = `💼 مدیریت نمایندگان (${actAll.length})`;
+      if (bDel) bDel.innerText = `♻️ نمایندگان حذف‌شده (${delAll.length})`;
+
+      const matchFn = r => {
+        if (!q) return true;
+        return String(r.user_id || '').toLowerCase().includes(q)
+          || String(r.username || '').toLowerCase().includes(q)
+          || String(r.sub_bot_username || '').toLowerCase().includes(q);
+      };
+
+      const actFiltered = actAll.filter(matchFn);
+      const actShown = q ? actFiltered : actFiltered.slice(0, 5);
       const rBox = document.getElementById('admResellersList');
-      const rList = adm.resellers || [];
-      if (rBox) rBox.innerHTML = rList.length ? rList.map(r => {
-        const safeU = String(r.username || '').replace(/[<>&"]/g, '');
-        const safeSubU = String(r.sub_bot_username || '').replace(/[<>&"]/g, '');
-        const uname = safeU ? ` (@${safeU})` : '';
-        const rateTxt = r.custom_price_per_gb ? `${Number(r.custom_price_per_gb).toLocaleString()} ت (ویژه)` : `${Number(r.effective_price_per_gb || 0).toLocaleString()} ت (پیش‌فرض)`;
-        const subBotLine = safeSubU
-          ? `<div class="muted" style="font-size:11.5px;margin-top:3px">🤖 ربات @${safeSubU} • 👥 ${Number(r.sub_bot_users_count || 0).toLocaleString()} کاربر • 💰 فروش ربات: ${Number(r.sub_bot_sales_toman || 0).toLocaleString()} ت</div>`
-          : '';
-        return `<div class="stat-box" style="margin-bottom:8px;padding:10px 12px">
-          <div style="display:flex;justify-content:space-between;align-items:center">
-            <div><strong dir="ltr">${r.user_id}</strong><span class="muted">${uname}</span></div>
-            <button class="btn btn-danger btn-sm" onclick="admDelReseller(${r.user_id})">🗑</button>
-          </div>
-          <div class="muted" style="font-size:12px;margin-top:5px;line-height:1.7">
-            💵 تعرفه: <strong>${rateTxt}</strong> | 👛 کیف پول: <strong>${Number(r.balance || 0).toLocaleString()} ت</strong><br/>
-            📦 اکانت‌ها: <strong>${Number(r.accounts_created || 0).toLocaleString()}</strong> (${Number(r.total_gb_sold || 0).toLocaleString()} GB) | 💳 مبلغ خرید: <strong>${Number(r.total_spent_toman || 0).toLocaleString()} ت</strong>
-          </div>
-          ${subBotLine}
-        </div>`;
-      }).join('') : '<div class="muted">نماینده‌ای ثبت نشده است.</div>';
-      const irWrap = document.getElementById('admInactiveResellersWrap');
-      const irBox = document.getElementById('admInactiveResellersList');
-      const irList = adm.inactive_resellers || [];
-      if (irWrap && irBox) {
-        if (irList.length) {
-          irWrap.style.display = 'block';
-          irBox.innerHTML = irList.map(r => {
-            const safeU = String(r.username || '').replace(/[<>&"]/g, '');
-            const uname = safeU ? ` (@${safeU})` : '';
-            const ppgArg = r.custom_price_per_gb ? Number(r.custom_price_per_gb) : '';
-            return `<div class="stat-box" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center">
-              <div><strong dir="ltr">${r.user_id}</strong><span class="muted">${uname}</span><div class="muted" style="font-size:11px">${r.accounts_created || 0} اکانت (${r.total_gb_sold || 0} GB)</div></div>
-              <button class="btn btn-success btn-sm" onclick="admRestoreReseller(${r.user_id}, '${ppgArg}')">♻️ بازگردانی</button>
-            </div>`;
-          }).join('');
-        } else {
-          irWrap.style.display = 'none';
-          irBox.innerHTML = '';
+      if (rBox) {
+        let html = actShown.length ? actShown.map(r => {
+          const safeU = String(r.username || '').replace(/[<>&"]/g, '');
+          const safeSubU = String(r.sub_bot_username || '').replace(/[<>&"]/g, '');
+          const uname = safeU ? ` (@${safeU})` : '';
+          const rateTxt = r.custom_price_per_gb ? `${Number(r.custom_price_per_gb).toLocaleString()} ت (ویژه)` : `${Number(r.effective_price_per_gb || 0).toLocaleString()} ت (پیش‌فرض)`;
+          const subBotLine = safeSubU
+            ? `<div class="muted" style="font-size:11.5px;margin-top:3px">🤖 ربات @${safeSubU} • 👥 ${Number(r.sub_bot_users_count || 0).toLocaleString()} کاربر • 💰 فروش ربات: ${Number(r.sub_bot_sales_toman || 0).toLocaleString()} ت</div>`
+            : '';
+          return `<div class="stat-box" style="margin-bottom:8px;padding:10px 12px">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <div><strong dir="ltr">${r.user_id}</strong><span class="muted">${uname}</span></div>
+              <button class="btn btn-danger btn-sm" onclick="admDelReseller(${r.user_id})">🗑</button>
+            </div>
+            <div class="muted" style="font-size:12px;margin-top:5px;line-height:1.7">
+              💵 تعرفه: <strong>${rateTxt}</strong> | 👛 کیف پول: <strong>${Number(r.balance || 0).toLocaleString()} ت</strong><br/>
+              📦 اکانت‌ها: <strong>${Number(r.accounts_created || 0).toLocaleString()}</strong> (${Number(r.total_gb_sold || 0).toLocaleString()} GB) | 💳 مبلغ خرید: <strong>${Number(r.total_spent_toman || 0).toLocaleString()} ت</strong>
+            </div>
+            ${subBotLine}
+          </div>`;
+        }).join('') : `<div class="muted">${q ? 'نتیجه‌ای یافت نشد.' : 'نماینده‌ای ثبت نشده است.'}</div>`;
+        if (!q && actFiltered.length > 5) {
+          html += `<div class="muted" style="font-size:11.5px;text-align:center;margin-top:4px">نمایش ۵ نماینده از ${actFiltered.length} — برای مشاهده بقیه جستجو کنید</div>`;
         }
+        rBox.innerHTML = html;
       }
+
+      const delFiltered = delAll.filter(matchFn);
+      const delShown = q ? delFiltered : delFiltered.slice(0, 5);
+      const irBox = document.getElementById('admInactiveResellersList');
+      if (irBox) {
+        let html = delShown.length ? delShown.map(r => {
+          const safeU = String(r.username || '').replace(/[<>&"]/g, '');
+          const uname = safeU ? ` (@${safeU})` : '';
+          const ppgArg = r.custom_price_per_gb ? Number(r.custom_price_per_gb) : '';
+          return `<div class="stat-box" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center">
+            <div><strong dir="ltr">${r.user_id}</strong><span class="muted">${uname}</span><div class="muted" style="font-size:11px">${r.accounts_created || 0} اکانت (${r.total_gb_sold || 0} GB)</div></div>
+            <button class="btn btn-success btn-sm" onclick="admRestoreReseller(${r.user_id}, '${ppgArg}')">♻️ بازگردانی</button>
+          </div>`;
+        }).join('') : `<div class="muted">${q ? 'نتیجه‌ای یافت نشد.' : 'نماینده حذف‌شده‌ای وجود ندارد.'}</div>`;
+        if (!q && delFiltered.length > 5) {
+          html += `<div class="muted" style="font-size:11.5px;text-align:center;margin-top:4px">نمایش ۵ مورد از ${delFiltered.length} — برای مشاهده بقیه جستجو کنید</div>`;
+        }
+        irBox.innerHTML = html;
+      }
+      setResTab(state.admResTab || 'active');
     }
 
     async function admAddCoupon() {
