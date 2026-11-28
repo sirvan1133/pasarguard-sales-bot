@@ -572,6 +572,10 @@
               <button class="btn btn-danger btn-sm" onclick="closeCurrentTicket()">🔒 بستن</button>
             </div>
           </div>
+          <div id="tkReopenArea" style="display:none;margin-top:10px;border-top:1px solid var(--card-border);padding-top:10px">
+            <div class="muted" style="margin-bottom:8px">🔒 این تیکت بسته شده است.</div>
+            <button class="btn btn-success" onclick="reopenCurrentTicket()">🔓 باز کردن مجدد تیکت</button>
+          </div>
         </div>
       </div>
     </div>
@@ -1273,6 +1277,7 @@
           <div class="msg-meta">${m.sender === 'admin' ? '👨‍💻 پشتیبانی' : (state.activeTicketIsAdmin ? '👤 کاربر' : '👤 شما')} • ${m.time_text || ''}</div>
         </div>`).join('');
       document.getElementById('tkReplyArea').style.display = t.status === 'closed' ? 'none' : 'block';
+      document.getElementById('tkReopenArea').style.display = t.status === 'closed' ? 'block' : 'none';
       const cb = document.getElementById('tkMessages'); cb.scrollTop = cb.scrollHeight;
     }
     function backToTickets() {
@@ -1300,6 +1305,15 @@
       try {
         await api('tickets/close', 'POST', { ticket_id: state.activeTicketId });
         showToast('🔒 تیکت بسته شد');
+        await loadBootstrap();
+        openTicket(state.activeTicketId);
+      } catch (e) { showToast('❌ ' + e.message); }
+    }
+    async function reopenCurrentTicket() {
+      if (!state.activeTicketId) return;
+      try {
+        await api('tickets/reopen', 'POST', { ticket_id: state.activeTicketId });
+        showToast('🔓 تیکت مجدداً باز شد');
         await loadBootstrap();
         openTicket(state.activeTicketId);
       } catch (e) { showToast('❌ ' + e.message); }

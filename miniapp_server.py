@@ -446,8 +446,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 pend_list = [o for o in all_orders.values() if o.get("status") == "pending"]
                 pend_list.sort(key=lambda x: int(x.get("created_at") or 0), reverse=True)
                 appr_list = [o for o in all_orders.values() if o.get("status") == "approved"]
-                all_tks = [t for t in load_tickets().values() if t.get("status") != "closed"]
-                all_tks.sort(key=lambda x: int(x.get("updated_at") or 0), reverse=True)
+                all_tks = list(load_tickets().values())
+                all_tks.sort(key=lambda x: (1 if x.get("status") == "closed" else 0, -int(x.get("updated_at") or 0)))
                 for t in all_tks:
                     for m in t.get("messages", []):
                         m["time_text"] = fmt_ts(int(m.get("ts", 0)))
@@ -496,7 +496,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "backup_chat_id": str(cfg.get("backup_chat_id", "")),
                     },
                     "pending_orders": pend_list[:15],
-                    "open_tickets": all_tks[:15],
+                    "open_tickets": all_tks[:25],
                     "coupons": bot.load_json(bot.COUPONS_PATH),
                 }
             self._send_json(200, {
@@ -1165,9 +1165,22 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             tid = str(body.get("ticket_id") or "").strip()
             tickets = load_tickets()
             tk = tickets.get(tid)
-            if not tk or int(tk.get("user_id", 0)) != uid:
+            is_adm = uid in bot.get_admin_ids(env)
+            if not tk or (int(tk.get("user_id", 0)) != uid and not is_adm):
                 return self._send_json(404, {"error": "تیکت یافت نشد"})
             tk["status"] = "closed"
+            tk["updated_at"] = int(time.time())
+            save_tickets(tickets)
+            return self._send_json(200, {"ok": True})
+
+        if path == "/vpnapp/api/tickets/reopen":
+            tid = str(body.get("ticket_id") or "").strip()
+            tickets = load_tickets()
+            tk = tickets.get(tid)
+            is_adm = uid in bot.get_admin_ids(env)
+            if not tk or (int(tk.get("user_id", 0)) != uid and not is_adm):
+                return self._send_json(404, {"error": "تیکت یافت نشد"})
+            tk["status"] = "open" if is_adm else "waiting_admin"
             tk["updated_at"] = int(time.time())
             save_tickets(tickets)
             return self._send_json(200, {"ok": True})
