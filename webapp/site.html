@@ -177,7 +177,7 @@
     .lbl span.val { color: var(--a2); }
     input[type=range] {
       -webkit-appearance: none; width: 100%; height: 8px; border-radius: 99px; outline: none;
-      background: linear-gradient(90deg, var(--a2) 0%, var(--a1) var(--p, 20%), rgba(255,255,255,.1) var(--p, 20%));
+      background: linear-gradient(270deg, var(--a2) 0%, var(--a1) var(--p, 20%), rgba(255,255,255,.1) var(--p, 20%));
     }
     input[type=range]::-webkit-slider-thumb {
       -webkit-appearance: none; width: 22px; height: 22px; border-radius: 50%;
@@ -473,6 +473,9 @@
     function onCalcChange() {
       curGb = parseInt(document.getElementById('cGb').value) || 50;
       document.getElementById('cGbLbl').innerText = curGb + ' گیگابایت';
+      document.querySelectorAll('#calculator .pills:first-of-type .pill-opt').forEach(p => {
+        p.classList.toggle('on', parseInt(p.innerText) === curGb);
+      });
       updateRangeBg();
       clearTimeout(timer);
       timer = setTimeout(fetchCalc, 120);
