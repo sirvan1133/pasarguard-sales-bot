@@ -701,7 +701,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 delta = int(body.get("delta") or 0)
                 if t_uid <= 0 or delta == 0:
                     return self._send_json(400, {"error": "آیدی یا مبلغ نامعتبر است"})
-                ok, new_b = bot.adjust_wallet(t_uid, delta, f"تنظیم دستی ادمین از مینی‌اپ")
+                ok, new_b = bot.adjust_wallet_balance(t_uid, delta, f"تنظیم دستی ادمین از مینی‌اپ")
                 if not ok:
                     return self._send_json(400, {"error": "خطا در تغییر موجودی"})
                 return self._send_json(200, {"message": f"✅ موجودی کاربر {t_uid} به {new_b:,} تومان تغییر یافت"})
@@ -968,7 +968,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(400, {"error": f"حداکثر حجم هر اکانت نماینده {max_acc} گیگ است"})
             ppg = bot.get_reseller_price_per_gb(uid, env)
             cost = gb * ppg
-            ok_d, new_b = bot.adjust_wallet(uid, -cost, f"ساخت اکانت نماینده از مینی‌اپ ({gb}GB/{months}M)")
+            ok_d, new_b = bot.adjust_wallet_balance(uid, -cost, f"ساخت اکانت نماینده از مینی‌اپ ({gb}GB/{months}M)")
             if not ok_d:
                 return self._send_json(400, {"error": "موجودی کیف پول کافی نیست"})
             oid = secrets.token_hex(4).upper()
@@ -976,7 +976,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 pu = bot.create_panel_user(env, oid, uid, gb, months, "reseller_miniapp")
                 uname, sub_url = pu["username"], bot.normalize_sub_url(env, pu.get("subscription_url") or "")
             except Exception as e:
-                bot.adjust_wallet(uid, cost, "برگشت وجه خطای ساخت نماینده")
+                bot.adjust_wallet_balance(uid, cost, "برگشت وجه خطای ساخت نماینده")
                 return self._send_json(500, {"error": f"خطا در پنل: {e}"})
             bot.record_reseller_sale(uid, gb, count=1)
             orders = bot.load_json(bot.ORDERS_PATH)
@@ -1022,7 +1022,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             cost = int(p["total_toman"])
             if bot.get_wallet_balance(uid) < cost:
                 return self._send_json(400, {"error": "موجودی کیف پول کافی نیست"})
-            ok_ded, new_bal = bot.adjust_wallet(uid, -cost, f"خرید/تمدید از مینی‌اپ ({gb}GB/{months}M)")
+            ok_ded, new_bal = bot.adjust_wallet_balance(uid, -cost, f"خرید/تمدید از مینی‌اپ ({gb}GB/{months}M)")
             if not ok_ded:
                 return self._send_json(400, {"error": "خطا در کسر موجودی"})
             oid = secrets.token_hex(4).upper()
@@ -1036,7 +1036,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     uname = pu["username"]
                     sub_url = bot.normalize_sub_url(env, pu.get("subscription_url") or "")
             except Exception as e:
-                bot.adjust_wallet(uid, cost, "برگشت وجه خطای ساخت از مینی‌اپ")
+                bot.adjust_wallet_balance(uid, cost, "برگشت وجه خطای ساخت از مینی‌اپ")
                 return self._send_json(500, {"error": f"خطا در پنل: {e}"})
             orders = bot.load_json(bot.ORDERS_PATH)
             orders[oid] = {
@@ -1302,10 +1302,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             amt = int(body.get("amount") or 0)
             if target_id <= 0 or target_id == uid or amt < 10000:
                 return self._send_json(400, {"error": "آیدی یا مبلغ نامعتبر است (حداقل ۱۰,۰۰۰ تومان)"})
-            ok, new_bal = bot.adjust_wallet(uid, -amt, f"انتقال به {target_id} از مینی‌اپ")
+            ok, new_bal = bot.adjust_wallet_balance(uid, -amt, f"انتقال به {target_id} از مینی‌اپ")
             if not ok:
                 return self._send_json(400, {"error": "موجودی کافی نیست"})
-            bot.adjust_wallet(target_id, amt, f"دریافت انتقال از {uid}")
+            bot.adjust_wallet_balance(target_id, amt, f"دریافت انتقال از {uid}")
             try:
                 bot.send_message(token, target_id, f"💸 مبلغ <b>{amt:,} تومان</b> از کاربر <code>{uid}</code> به کیف پول شما واریز شد.")
             except Exception:
@@ -1348,7 +1348,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     return self._send_json(400, {"error": "این تراکنش قبلاً ثبت و استفاده شده است"})
                 ok_tx, reason_tx, _ = bot.verify_bsc_usdt_tx(tx_hash, str(cfg.get("usdt_bep20") or ""), usdt_amt)
                 if ok_tx:
-                    _, new_b = bot.adjust_wallet(uid, amt, f"شارژ تتر از مینی‌اپ (#{oid})")
+                    _, new_b = bot.adjust_wallet_balance(uid, amt, f"شارژ تتر از مینی‌اپ (#{oid})")
                     orders[oid] = {
                         "id": oid, "user_id": uid, "username": u.get("username", ""),
                         "type": "topup", "gb": 0, "months": 0, "total_toman": amt,
