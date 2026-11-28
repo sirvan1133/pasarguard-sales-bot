@@ -9,18 +9,18 @@
   <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg: #0b1020;
-      --bg2: #121a30;
-      --card: rgba(255, 255, 255, 0.06);
-      --card-border: rgba(255, 255, 255, 0.11);
-      --text: #f3f6ff;
-      --muted: #9aa7c7;
-      --accent: #4f8cff;
-      --accent2: #22d3ee;
+      --bg: #000000;
+      --bg2: #121317;
+      --card: #16171b;
+      --card-border: #23252c;
+      --text: #ffffff;
+      --muted: #8b909a;
+      --accent: #0084ff;
+      --accent2: #006be6;
       --success: #22c55e;
       --warning: #f59e0b;
       --danger: #ef4444;
-      --radius: 18px;
+      --radius: 20px;
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body {
@@ -32,45 +32,32 @@
       min-height: 100vh;
       overflow-x: hidden;
     }
-    /* Animated ambient background */
-    .ambient {
-      position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
-    }
-    .blob {
-      position: absolute; border-radius: 50%; filter: blur(70px); opacity: 0.28;
-      animation: floatBlob 14s ease-in-out infinite alternate;
-    }
-    .blob.b1 { width: 280px; height: 280px; background: #4f8cff; top: -60px; right: -60px; }
-    .blob.b2 { width: 240px; height: 240px; background: #22d3ee; bottom: 80px; left: -70px; animation-delay: -5s; }
-    .blob.b3 { width: 200px; height: 200px; background: #8b5cf6; top: 45%; right: 20%; animation-delay: -9s; opacity: 0.18; }
-    @keyframes floatBlob {
-      0% { transform: translate(0, 0) scale(1); }
-      100% { transform: translate(24px, -28px) scale(1.12); }
-    }
+    .ambient { display: none; }
 
     .container { max-width: 520px; margin: 0 auto; padding: 14px 14px 24px; }
 
-    /* Top Header */
+    /* Top Header (clean borderless like sample) */
     .topbar {
       display: flex; align-items: center; justify-content: space-between;
-      padding: 10px 14px; margin-bottom: 14px;
-      background: var(--card); border: 1px solid var(--card-border);
-      border-radius: var(--radius); backdrop-filter: blur(16px);
-      animation: slideDown .45s cubic-bezier(.2,.8,.2,1);
+      padding: 6px 4px 14px; margin-bottom: 6px;
+      animation: slideDown .4s cubic-bezier(.2,.8,.2,1);
     }
     .brand { display: flex; align-items: center; gap: 10px; }
     .avatar {
-      width: 42px; height: 42px; border-radius: 14px;
-      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      width: 44px; height: 44px; border-radius: 50%;
+      background: linear-gradient(135deg, #0084ff, #38bdf8);
       display: grid; place-items: center; font-weight: 800; font-size: 18px;
-      box-shadow: 0 6px 18px rgba(79, 140, 255, 0.35);
+      box-shadow: 0 4px 14px rgba(0, 132, 255, 0.28);
     }
-    .user-meta h1 { margin: 0; font-size: 14.5px; font-weight: 700; }
-    .user-meta span { font-size: 11.5px; color: var(--muted); cursor: pointer; }
+    .user-meta h1 { margin: 0; font-size: 15px; font-weight: 800; }
+    .user-meta span { font-size: 11.5px; color: var(--muted); cursor: pointer; display: block; margin-top: 1px; }
     .pill-bal {
-      background: rgba(34, 197, 94, 0.14); border: 1px solid rgba(34, 197, 94, 0.35);
-      color: #86efac; padding: 6px 11px; border-radius: 999px;
-      font-size: 12px; font-weight: 700; white-space: nowrap;
+      text-align: left;
+      color: #ffffff;
+      font-size: 13px; font-weight: 800; white-space: nowrap;
+    }
+    .pill-bal::before {
+      content: 'موجودی'; display: block; font-size: 10.5px; font-weight: 500; color: var(--muted);
     }
 
     /* Sections / Tabs */
@@ -88,20 +75,33 @@
     /* Cards */
     .card {
       background: var(--card); border: 1px solid var(--card-border);
-      border-radius: var(--radius); padding: 15px; margin-bottom: 12px;
-      backdrop-filter: blur(16px);
+      border-radius: var(--radius); padding: 16px; margin-bottom: 12px;
       transition: transform .18s ease, border-color .2s ease;
     }
-    .card-title { font-size: 14px; font-weight: 700; margin: 0 0 10px; display: flex; align-items: center; justify-content: space-between; }
+    .card-title { font-size: 14px; font-weight: 800; margin: 0 0 12px; display: flex; align-items: center; justify-content: space-between; }
     .hero-card {
-      background: linear-gradient(135deg, rgba(79,140,255,0.22), rgba(34,211,238,0.12));
-      border: 1px solid rgba(79,140,255,0.35);
+      background: linear-gradient(180deg, #008cff, #0073e6);
+      border: none; color: #fff;
+      position: relative; overflow: hidden;
+      box-shadow: 0 10px 26px rgba(0, 132, 255, 0.25);
+    }
+    .hero-card .muted { color: rgba(255,255,255,0.82); }
+    .hero-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
+    .hero-tile {
+      border-radius: 22px; padding: 22px 12px; text-align: center; cursor: pointer;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+      font-size: 14px; font-weight: 800; transition: transform .16s ease;
       position: relative; overflow: hidden;
     }
+    .hero-tile:active { transform: scale(0.95); }
+    .hero-tile.blue { background: #0084ff; color: #fff; box-shadow: 0 8px 24px rgba(0,132,255,0.28); }
+    .hero-tile.dark { background: var(--card); border: 1px solid var(--card-border); color: #fff; }
+    .hero-tile .tile-ico { font-size: 28px; }
+    .sec-hdr { font-size: 13.5px; font-weight: 800; margin: 14px 4px 10px; display: flex; align-items: center; gap: 6px; }
     .hero-card::after {
       content: ''; position: absolute; top: -40%; left: -40%; width: 60%; height: 180%;
-      background: linear-gradient(90deg, transparent, rgba(255,255,255,0.08), transparent);
-      transform: rotate(25deg); animation: shimmer 5s infinite;
+      background: linear-gradient(90deg, transparent, rgba(255,255,255,0.12), transparent);
+      transform: rotate(25deg); animation: shimmer 5s infinite; pointer-events: none;
     }
     @keyframes shimmer { 0% { left: -60%; } 100% { left: 140%; } }
     .notice-banner {
@@ -122,17 +122,17 @@
 
     .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
     .stat-box {
-      background: rgba(255,255,255,0.04); border: 1px solid var(--card-border);
-      border-radius: 14px; padding: 12px;
+      background: var(--card); border: 1px solid var(--card-border);
+      border-radius: 18px; padding: 14px;
     }
     .stat-box .lbl { font-size: 11.5px; color: var(--muted); }
-    .stat-box .val { font-size: 17px; font-weight: 800; margin-top: 4px; }
+    .stat-box .val { font-size: 16px; font-weight: 800; margin-top: 6px; }
 
     /* Buttons */
     .btn {
-      width: 100%; border: none; border-radius: 14px; padding: 12px 14px;
+      width: 100%; border: none; border-radius: 999px; padding: 12px 16px;
       font-family: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer;
-      color: #fff; background: rgba(255,255,255,0.1);
+      color: #fff; background: #23252c;
       position: relative; overflow: hidden;
       transition: transform .18s cubic-bezier(.34,1.56,.64,1), opacity .2s ease, box-shadow .2s ease;
       display: inline-flex; align-items: center; justify-content: center; gap: 7px;
@@ -147,10 +147,11 @@
     @keyframes rippleAnim {
       to { transform: scale(3); opacity: 0; }
     }
-    .btn-primary { background: linear-gradient(135deg, #4f8cff, #3b82f6); box-shadow: 0 6px 18px rgba(59,130,246,0.3); }
-    .btn-success { background: linear-gradient(135deg, #22c55e, #16a34a); box-shadow: 0 6px 18px rgba(34,197,94,0.28); }
-    .btn-danger { background: linear-gradient(135deg, #ef4444, #dc2626); }
-    .btn-sm { padding: 8px 11px; font-size: 12px; border-radius: 11px; width: auto; }
+    .btn-primary { background: #0084ff; box-shadow: 0 6px 18px rgba(0, 132, 255, 0.28); }
+    .btn-success { background: #16a34a; box-shadow: 0 6px 18px rgba(22, 163, 74, 0.25); }
+    .btn-danger { background: #dc2626; }
+    .btn-dark { background: #1c1d22; color: #fff; }
+    .btn-sm { padding: 8px 12px; font-size: 12px; border-radius: 999px; width: auto; }
     .btn-row { display: flex; gap: 8px; }
 
     /* Option pills */
@@ -215,24 +216,24 @@
     .msg-admin { align-self: flex-end; background: rgba(34,197,94,0.16); border: 1px solid rgba(34,197,94,0.3); border-bottom-left-radius: 4px; }
     .msg-meta { font-size: 10px; color: var(--muted); margin-top: 4px; }
 
-    /* Bottom Navigation */
+    /* Bottom Navigation (Floating Pill like sample) */
     .bottom-nav {
-      position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%);
-      width: calc(100% - 20px); max-width: 500px;
-      background: rgba(16, 23, 42, 0.88); backdrop-filter: blur(18px);
-      border: 1px solid var(--card-border); border-radius: 20px;
-      display: flex; padding: 6px;
-      box-shadow: 0 10px 30px rgba(0,0,0,0.45); z-index: 50;
+      position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
+      width: calc(100% - 24px); max-width: 496px;
+      background: #16171b;
+      border: 1px solid #262830; border-radius: 999px;
+      display: flex; padding: 6px 8px;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.75); z-index: 50;
     }
     .nav-item {
       flex: 1;
       display: flex; flex-direction: column; align-items: center; justify-content: center;
-      padding: 6px 2px; border-radius: 14px; cursor: pointer; color: var(--muted);
+      padding: 6px 2px; border-radius: 999px; cursor: pointer; color: var(--muted);
       font-size: 10.5px; font-weight: 600; transition: all .2s ease;
     }
     .nav-item .ico { font-size: 18px; margin-bottom: 2px; transition: transform .2s ease; }
-    .nav-item.active { background: rgba(79,140,255,0.2); color: #fff; }
-    .nav-item.active .ico { transform: translateY(-2px) scale(1.1); }
+    .nav-item.active { background: rgba(0, 132, 255, 0.16); color: #0084ff; }
+    .nav-item.active .ico { transform: translateY(-1px) scale(1.08); }
 
     /* Toast & Modal */
     .toast {
@@ -301,36 +302,41 @@
     <!-- PAGE 1: HOME -->
     <div id="page-home" class="page active">
       <div id="noticeBanner" class="card notice-banner" style="display:none"></div>
-      <div class="card hero-card">
-        <div style="font-size:16px;font-weight:800;margin-bottom:6px">⚡ سرویس پرسرعت و پایدار VPN VIP</div>
-        <div class="muted" style="line-height:1.7">خرید آنی، تمدید خودکار، مشاهده مصرف لحظه‌ای و پشتیبانی تیکتی ۲۴ ساعته در یک پنل سریع.</div>
-        <div class="btn-row" style="margin-top:12px">
-          <button class="btn btn-primary" onclick="goTab('shop')">🛒 خرید اشتراک جدید</button>
-          <button class="btn" onclick="goTab('tickets')">🎫 تیکت پشتیبانی</button>
+
+      <div class="hero-tiles">
+        <div class="hero-tile blue" onclick="goTab('shop')">
+          <div class="tile-ico">🛒</div>
+          <div>خرید سرویس</div>
+        </div>
+        <div class="hero-tile dark" onclick="goTab('subs')">
+          <div class="tile-ico">🗄️</div>
+          <div>سرویس‌های من</div>
         </div>
       </div>
 
+      <div class="sec-hdr">📊 آمار و عملکرد شما</div>
       <div class="stats-grid">
-        <div class="stat-box">
+        <div class="stat-box" onclick="goTab('wallet')" style="cursor:pointer">
           <div class="lbl">💰 موجودی کیف پول</div>
           <div class="val" id="homeBal">0 ت</div>
         </div>
-        <div class="stat-box">
-          <div class="lbl">📲 سرویس‌های فعال</div>
+        <div class="stat-box" onclick="goTab('subs')" style="cursor:pointer">
+          <div class="lbl">🔵 سرویس‌های فعال</div>
           <div class="val" id="homeSubsCnt">0 عدد</div>
+        </div>
+        <div class="stat-box" onclick="claimTrial()" style="cursor:pointer">
+          <div class="lbl">🎁 تست رایگان</div>
+          <div class="val" style="font-size:13.5px;color:#22c55e">دریافت فوری ❯</div>
+        </div>
+        <div class="stat-box" onclick="goTab('tickets')" style="cursor:pointer">
+          <div class="lbl">🎫 پشتیبانی تیکتی</div>
+          <div class="val" style="font-size:13.5px;color:#0084ff">ارسال تیکت ❯</div>
         </div>
       </div>
 
       <div class="card">
-        <div class="card-title"><span>✨ دسترسی سریع</span></div>
-        <div class="btn-row" style="margin-bottom:8px">
-          <button class="btn" onclick="goTab('subs')">📊 وضعیت سرویس‌ها</button>
-          <button class="btn" onclick="goTab('wallet')">👛 شارژ و انتقال</button>
-        </div>
-        <div class="btn-row">
-          <button class="btn btn-success" onclick="claimTrial()">🎁 دریافت تست رایگان</button>
-          <button class="btn btn-primary" onclick="sendBotMenu()">💬 منوی ربات در چت</button>
-        </div>
+        <div class="card-title"><span>💬 ربات تلگرام</span></div>
+        <button class="btn btn-primary" onclick="sendBotMenu()">💬 ارسال منوی ربات در چت</button>
       </div>
 
       <div id="resellerCard" class="card">
@@ -414,12 +420,10 @@
 
     <!-- PAGE 4: WALLET & REFERRAL -->
     <div id="page-wallet" class="page">
-      <div class="card hero-card">
-        <div class="muted">موجودی فعلی کیف پول</div>
-        <div id="walletBalBig" style="font-size:24px;font-weight:800;margin:6px 0">0 تومان</div>
-        <div class="btn-row">
-          <button class="btn btn-success" onclick="toggleTopupBox()">➕ شارژ کیف پول</button>
-        </div>
+      <div class="card hero-card" style="text-align:center;padding:22px 16px">
+        <div class="muted">موجودی فعلی شما</div>
+        <div id="walletBalBig" style="font-size:28px;font-weight:800;margin:8px 0 14px">0 تومان</div>
+        <button class="btn btn-dark" onclick="toggleTopupBox()">+ شارژ کیف پول</button>
       </div>
 
       <div id="topupBox" class="card" style="display:none">
@@ -679,7 +683,7 @@
 
   <script>
     const tg = window.Telegram?.WebApp;
-    if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor('#0b1020'); tg.setBackgroundColor('#0b1020'); } catch(e){} }
+    if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor('#000000'); tg.setBackgroundColor('#000000'); } catch(e){} }
 
     const initData = tg?.initData || '';
     let state = { user: {}, settings: {}, payment: {}, subs: [], tickets: [], gb: 30, months: 1, renewTarget: '', activeTicketId: null, payMethod: 'card', lastPrice: { total_toman: 0, usdt_amount: 0 } };
@@ -1114,7 +1118,7 @@
           <div>• تعرفه ثابت نماینده: <strong>${(res.price_per_gb || 0).toLocaleString()} تومان / گیگ</strong></div>
           <div>• حداقل شارژ اولیه: <strong>${res.min_gb || 0} گیگ</strong> (${(res.min_toman || 0).toLocaleString()} تومان)</div>
           <div>• موجودی فعلی شما: <strong>${(usr?.balance || 0).toLocaleString()} تومان</strong></div>
-          <button class="btn btn-danger" style="margin-top:10px" onclick="applyReseller()">📩 ارسال درخواست نمایندگی به ادمین</button>`;
+          <button class="btn btn-primary" style="margin-top:10px" onclick="applyReseller()">📩 ارسال درخواست نمایندگی به ادمین</button>`;
       } else {
         title.innerText = '💼 پنل نمایندگی شما';
         const estGb = res.price_per_gb > 0 ? Math.floor((usr?.balance || 0) / res.price_per_gb) : 0;
