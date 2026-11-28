@@ -855,13 +855,16 @@
         photoWrap.style.display = 'block';
         const cnum = state.payment.card_number || 'ثبت نشده';
         const cown = state.payment.card_owner || '';
-        const tmn = state.lastPrice.total_toman || 0;
+        const baseTmn = state.lastPrice.total_toman || 0;
+        const randTmn = baseTmn > 0 ? Math.floor(101 + Math.random() * 899) : 0;
+        state.exactToman = baseTmn + randTmn;
         info.innerHTML = `
-          <div>مبلغ قابل پرداخت: <strong>${tmn.toLocaleString()} تومان</strong></div>
+          <div>مبلغ دقیق و یکتا: <strong dir="ltr">${state.exactToman.toLocaleString()} تومان</strong></div>
+          <div class="muted" style="font-size:11px;margin:2px 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را کارت‌به‌کارت کنید (ارقام انتهایی رندوم برای شناسایی دقیق فاکتور شما توسط مدیریت اضافه شده است).</div>
           <div>شماره کارت: <strong dir="ltr">${cnum}</strong></div>
           <div>به نام: <strong>${cown}</strong></div>
           <div class="btn-row" style="margin-top:10px">
-            <button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${tmn}')">📋 کپی مبلغ</button>
+            <button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${state.exactToman}')">📋 کپی مبلغ دقیق</button>
             <button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${cnum}')">📋 کپی شماره کارت</button>
           </div>`;
       } else {
@@ -914,7 +917,8 @@
         const coupon = document.getElementById('couponInput').value.trim();
         const res = await api('submit_receipt', 'POST', {
           gb: state.gb, months: state.months, target_username: state.renewTarget,
-          coupon, method: state.payMethod, note, photo_b64, exact_usdt: state.exactUsdt || null
+          coupon, method: state.payMethod, note, photo_b64,
+          exact_usdt: state.exactUsdt || null, exact_toman: state.exactToman || null
         });
         document.getElementById('receiptNote').value = '';
         if (fileInput) fileInput.value = '';
@@ -1027,6 +1031,7 @@
 
     let topupMethod = 'card';
     let topupExactUsdt = '';
+    let topupExactToman = 0;
     function toggleTopupBox() {
       const box = document.getElementById('topupBox');
       box.style.display = box.style.display === 'none' ? 'block' : 'none';
@@ -1054,7 +1059,8 @@
         nInp.placeholder = 'کد پیگیری...';
         const cnum = state.payment.card_number || 'ثبت نشده';
         const cown = state.payment.card_owner || '';
-        info.innerHTML = `<div>مبلغ: <strong>${amt.toLocaleString()} تومان</strong></div><div>کارت: <strong dir="ltr">${cnum}</strong> (${cown})</div><div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${amt}')">📋 کپی مبلغ</button><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${cnum}')">📋 کپی کارت</button></div>`;
+        topupExactToman = amt > 0 ? amt + Math.floor(101 + Math.random() * 899) : 0;
+        info.innerHTML = `<div>مبلغ دقیق و یکتا: <strong dir="ltr">${topupExactToman.toLocaleString()} تومان</strong></div><div class="muted" style="font-size:11px;margin:2px 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را کارت‌به‌کارت کنید (ارقام انتهایی رندوم برای شناسایی دقیق فاکتور اضافه شده است).</div><div>کارت: <strong dir="ltr">${cnum}</strong> (${cown})</div><div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${topupExactToman}')">📋 کپی مبلغ دقیق</button><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${cnum}')">📋 کپی کارت</button></div>`;
       } else {
         pWrap.style.display = 'none';
         nLbl.innerText = '🔗 هش تراکنش (0x...):';
@@ -1079,7 +1085,7 @@
       try {
         let photo_b64 = '';
         if (file && topupMethod === 'card') photo_b64 = await readFileAsDataUrl(file);
-        const res = await api('topup_submit', 'POST', { amount: amt, method: topupMethod, note, photo_b64, exact_usdt: topupExactUsdt });
+        const res = await api('topup_submit', 'POST', { amount: amt, method: topupMethod, note, photo_b64, exact_usdt: topupExactUsdt, exact_toman: topupExactToman || null });
         document.getElementById('topupNote').value = '';
         if (fileInp) fileInp.value = '';
         document.getElementById('topupBox').style.display = 'none';

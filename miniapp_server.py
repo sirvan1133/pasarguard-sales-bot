@@ -850,6 +850,13 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     p["usdt_amount"] = round(float(body["exact_usdt"]), 6)
                 except Exception:
                     pass
+            elif method == "card" and body.get("exact_toman"):
+                try:
+                    cand_tmn = int(body["exact_toman"])
+                    if int(p["total_toman"]) <= cand_tmn <= int(p["total_toman"]) + 9999:
+                        p["total_toman"] = cand_tmn
+                except Exception:
+                    pass
             oid = secrets.token_hex(4).upper()
             orders = bot.load_json(bot.ORDERS_PATH)
             if method == "usdt":
@@ -1025,6 +1032,14 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             cfg = bot.get_settings(env)
             rate = bot.get_usdt_toman_rate()
             usdt_amt = round(float(body.get("exact_usdt") or round(amt / rate, 2)), 6)
+            pay_tmn = amt
+            if method == "card" and body.get("exact_toman"):
+                try:
+                    cand_tmn = int(body["exact_toman"])
+                    if amt <= cand_tmn <= amt + 9999:
+                        pay_tmn = cand_tmn
+                except Exception:
+                    pass
             oid = secrets.token_hex(4).upper()
             orders = bot.load_json(bot.ORDERS_PATH)
             if method == "usdt":
@@ -1049,12 +1064,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     return self._send_json(400, {"error": f"❌ {reason_tx}"})
             orders[oid] = {
                 "id": oid, "user_id": uid, "username": u.get("username", ""),
-                "type": "topup", "gb": 0, "months": 0, "total_toman": amt,
+                "type": "topup", "gb": 0, "months": 0, "total_toman": pay_tmn,
                 "usdt_amount": usdt_amt, "pay_method": f"{method}_miniapp",
                 "status": "pending", "note": note, "created_at": int(time.time()),
             }
             bot.save_json(bot.ORDERS_PATH, orders)
-            cap = f"👛 <b>درخواست شارژ کیف پول #{oid}</b>\n👤 کاربر: <code>{uid}</code>\n💵 مبلغ: <b>{amt:,} تومان</b>" + (f"\n📝 کد/توضیح: <code>{html.escape(note)}</code>" if note else "")
+            cap = f"👛 <b>درخواست شارژ کیف پول #{oid}</b>\n👤 کاربر: <code>{uid}</code>\n💵 مبلغ: <b>{pay_tmn:,} تومان</b>" + (f"\n📝 کد/توضیح: <code>{html.escape(note)}</code>" if note else "")
             kb = {"inline_keyboard": [[{"text": "✅ تایید و شارژ", "callback_data": f"adm_ok:{oid}"}, {"text": "❌ رد", "callback_data": f"adm_no:{oid}"}]]}
             tmp_p = None
             if photo_b64:
