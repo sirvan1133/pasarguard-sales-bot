@@ -644,6 +644,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
 
         if is_demo and path in ("/vpnapp/api/reseller_apply", "/vpnapp/api/reseller_create"):
             return self._send_json(200, {"ok": True, "message": "🧪 این عملیات در حالت تست و نمایشی شبیه‌سازی شد (تغییری در سرور واقعی ثبت نشد)."})
+
+        if path == "/vpnapp/api/reseller_apply":
             cfg = bot.get_settings(env)
             bal = bot.get_wallet_balance(uid)
             min_gb = int(cfg.get("reseller_min_gb", 500))
