@@ -1133,8 +1133,37 @@
     function readFileAsDataUrl(file) {
       return new Promise((resolve, reject) => {
         const fr = new FileReader();
-        fr.onload = () => resolve(fr.result);
         fr.onerror = reject;
+        fr.onload = () => {
+          const rawUrl = fr.result;
+          if (!file.type || !file.type.startsWith('image/')) {
+            return resolve(rawUrl);
+          }
+          const img = new Image();
+          img.onerror = () => resolve(rawUrl);
+          img.onload = () => {
+            try {
+              const maxDim = 1280;
+              let w = img.naturalWidth || img.width;
+              let h = img.naturalHeight || img.height;
+              if (w > maxDim || h > maxDim) {
+                if (w >= h) { h = Math.round(h * maxDim / w); w = maxDim; }
+                else { w = Math.round(w * maxDim / h); h = maxDim; }
+              }
+              const canvas = document.createElement('canvas');
+              canvas.width = w;
+              canvas.height = h;
+              const ctx = canvas.getContext('2d');
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, w, h);
+              ctx.drawImage(img, 0, 0, w, h);
+              resolve(canvas.toDataURL('image/jpeg', 0.78));
+            } catch (_) {
+              resolve(rawUrl);
+            }
+          };
+          img.src = rawUrl;
+        };
         fr.readAsDataURL(file);
       });
     }
