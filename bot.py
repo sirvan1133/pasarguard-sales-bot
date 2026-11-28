@@ -602,6 +602,20 @@ def panel_request(env: dict[str, str], path: str, method: str = "GET", body: dic
             raise
 
 
+def normalize_sub_url(env: dict[str, str], sub_url: str, is_trial: bool = False) -> str:
+    sub_u = str(sub_url or "").strip()
+    if not sub_u:
+        return ""
+    panel_dom = get_panel_config(env)["panel_url"].rstrip("/")
+    trial_dom = str(get_settings(env).get("trial_sub_domain") or "").strip().rstrip("/")
+    if sub_u.startswith("/"):
+        base_u = trial_dom if (is_trial and trial_dom) else panel_dom
+        return (base_u + sub_u) if base_u else sub_u
+    if is_trial and trial_dom:
+        return re.sub(r"^https?://[^/]+", trial_dom, sub_u)
+    return sub_u
+
+
 def create_panel_user(
     env: dict[str, str],
     order_id: str,
@@ -640,13 +654,8 @@ def create_panel_user(
         }
         try:
             res = panel_request(env, "/api/user", method="POST", body=payload)
-            sub_u = str(res.get("subscription_url") or "").strip()
-            if sub_u.startswith("/"):
-                sub_u = get_panel_config(env)["panel_url"].rstrip("/") + sub_u
-            if (pay_method in ("trial", "trial_miniapp") or str(base_uname).startswith("trial")) and sub_u:
-                trial_dom = str(get_settings(env).get("trial_sub_domain") or "").strip().rstrip("/")
-                if trial_dom:
-                    sub_u = re.sub(r"^https?://[^/]+", trial_dom, sub_u)
+            is_tr = pay_method in ("trial", "trial_miniapp") or str(base_uname).startswith("trial")
+            sub_u = normalize_sub_url(env, res.get("subscription_url") or "", is_trial=is_tr)
             if sub_u:
                 res["subscription_url"] = sub_u
             return res
@@ -2389,7 +2398,8 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
         send_message(token, chat_id, "📦 <b>اشتراک‌های شما:</b>\nبرای مشاهدهٔ وضعیت لحظه‌ای، دریافت QR یا تمدید هر اشتراک روی دکمه‌های زیرش بزنید:", env=env, user_id=user_id)
         for o in unique_subs[:8]:
             uname = o["panel_username"]
-            sub = o.get("sub_url", "")
+            is_tr = o.get("type") == "trial" or str(uname).startswith("trial")
+            sub = normalize_sub_url(env, o.get("sub_url", ""), is_trial=is_tr)
             kb = {
                 "inline_keyboard": [
                     [
@@ -3665,7 +3675,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         try:
             if action == "sub_revoke":
                 u = panel_request(env, f"/api/user/{urllib.parse.quote(uname)}/revoke_sub", method="POST")
-                full_sub = f"{get_panel_config(env)['panel_url'].rstrip('/')}{u['subscription_url']}"
+                is_tr = any(o.get("panel_username") == uname and o.get("type") == "trial" for o in orders.values()) or str(uname).startswith("trial")
+                full_sub = normalize_sub_url(env, u.get("subscription_url") or "", is_trial=is_tr)
                 with orders_lock:
                     orders = load_json(ORDERS_PATH)
                     for o in orders.values():
@@ -3699,7 +3710,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     user_id=user_id,
                 )
             else:
-                full_sub = f"{get_panel_config(env)['panel_url'].rstrip('/')}{u['subscription_url']}"
+                is_tr = any(o.get("panel_username") == uname and o.get("type") == "trial" for o in orders.values()) or str(uname).startswith("trial")
+                full_sub = normalize_sub_url(env, u.get("subscription_url") or "", is_trial=is_tr)
                 send_qr_with_sub(
                     token,
                     chat_id,
