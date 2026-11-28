@@ -357,7 +357,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "subs": [
                         {
                             "username": f"demo_{uid % 10000}",
-                            "sub_url": "https://demo-sub.example.com/sub/demo12345",
+                            "sub_url": "https://demo.freenetwork.ir/sub/demo12345",
                             "limit_gb": 50,
                             "used_gb": round(random.uniform(6.5, 38.0), 2),
                             "status": "active",
