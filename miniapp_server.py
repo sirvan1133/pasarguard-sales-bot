@@ -704,6 +704,17 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 ok, new_b = bot.adjust_wallet_balance(t_uid, delta, f"تنظیم دستی ادمین از مینی‌اپ")
                 if not ok:
                     return self._send_json(400, {"error": "خطا در تغییر موجودی"})
+                if delta > 0:
+                    try:
+                        bot.send_message(
+                            token,
+                            t_uid,
+                            f"🎁 کیف پول شما به مبلغ <b>{delta:,} تومان</b> توسط مدیریت شارژ شد.\n👛 موجودی فعلی: <b>{new_b:,} تومان</b>",
+                            env=env,
+                            user_id=t_uid,
+                        )
+                    except Exception:
+                        pass
                 return self._send_json(200, {"message": f"✅ موجودی کاربر {t_uid} به {new_b:,} تومان تغییر یافت"})
             if path == "/vpnapp/api/admin/broadcast":
                 msg_txt = str(body.get("text") or "").strip()[:3500]
@@ -893,6 +904,17 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 if t_uid <= 0:
                     return self._send_json(400, {"error": "آیدی عددی نماینده نامعتبر است"})
                 bot.set_reseller(t_uid, active=True, price_per_gb=ppg)
+                try:
+                    eff_ppg = bot.get_reseller_price_per_gb(t_uid, env)
+                    bot.send_message(
+                        token,
+                        t_uid,
+                        f"🎉 <b>پنل نمایندگی برای شما فعال شد!</b>\n💵 تعرفهٔ هر گیگ شما: <b>{eff_ppg:,} تومان</b>\nاز دکمهٔ <b>💼 پنل نمایندگی</b> در منو استفاده کنید.",
+                        env=env,
+                        user_id=t_uid,
+                    )
+                except Exception:
+                    pass
                 return self._send_json(200, {"message": f"✅ نماینده {t_uid} ثبت/بروزرسانی شد"})
             if path == "/vpnapp/api/admin/reseller_del":
                 t_uid = int(body.get("user_id") or 0)
