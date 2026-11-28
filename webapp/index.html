@@ -1600,9 +1600,12 @@
             ? `<div class="muted" style="font-size:11.5px;margin-top:3px">🤖 ربات @${safeSubU} • 👥 ${Number(r.sub_bot_users_count || 0).toLocaleString()} کاربر • 💰 فروش ربات: ${Number(r.sub_bot_sales_toman || 0).toLocaleString()} ت</div>`
             : '';
           return `<div class="stat-box" style="margin-bottom:8px;padding:10px 12px">
-            <div style="display:flex;justify-content:space-between;align-items:center">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
               <div><strong dir="ltr">${r.user_id}</strong><span class="muted">${uname}</span></div>
-              <button class="btn btn-danger btn-sm" onclick="admDelReseller(${r.user_id})">🗑</button>
+              <div style="display:flex;gap:4px">
+                <button class="btn btn-dark btn-sm" title="غیرفعال‌سازی همه یوزرها" onclick="admResellerUsersStatus(${r.user_id}, 'disabled')">⛔ غیرفعال‌سازی یوزرها</button>
+                <button class="btn btn-danger btn-sm" onclick="admDelReseller(${r.user_id})">🗑</button>
+              </div>
             </div>
             <div class="muted" style="font-size:12px;margin-top:5px;line-height:1.7">
               💵 تعرفه: <strong>${rateTxt}</strong> | 👛 کیف پول: <strong>${Number(r.balance || 0).toLocaleString()} ت</strong><br/>
@@ -1625,9 +1628,12 @@
           const safeU = String(r.username || '').replace(/[<>&"]/g, '');
           const uname = safeU ? ` (@${safeU})` : '';
           const ppgArg = r.custom_price_per_gb ? Number(r.custom_price_per_gb) : '';
-          return `<div class="stat-box" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center">
+          return `<div class="stat-box" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:6px">
             <div><strong dir="ltr">${r.user_id}</strong><span class="muted">${uname}</span><div class="muted" style="font-size:11px">${r.accounts_created || 0} اکانت (${r.total_gb_sold || 0} GB)</div></div>
-            <button class="btn btn-success btn-sm" onclick="admRestoreReseller(${r.user_id}, '${ppgArg}')">♻️ بازگردانی</button>
+            <div style="display:flex;gap:4px">
+              <button class="btn btn-dark btn-sm" onclick="admResellerUsersStatus(${r.user_id}, 'disabled')">⛔ یوزرها</button>
+              <button class="btn btn-success btn-sm" onclick="admRestoreReseller(${r.user_id}, '${ppgArg}')">♻️ بازگردانی</button>
+            </div>
           </div>`;
         }).join('') : `<div class="muted">${q ? 'نتیجه‌ای یافت نشد.' : 'نماینده حذف‌شده‌ای وجود ندارد.'}</div>`;
         if (!q && delFiltered.length > 5) {
@@ -1756,6 +1762,16 @@
       try {
         const res = await api('admin/reseller_save', 'POST', { user_id: uid, custom_price_per_gb: custom_price_per_gb || '' });
         showToast(res.message); await loadBootstrap();
+      } catch (e) { showToast('❌ ' + e.message); }
+    }
+    async function admResellerUsersStatus(uid, status) {
+      const msg = status === 'active'
+        ? `آیا مطمئن هستید تمام اکانت‌های نماینده ${uid} در پنل فعال شوند؟`
+        : `آیا مطمئن هستید تمام اکانت‌های نماینده ${uid} در پنل غیرفعال شوند؟`;
+      if (!confirm(msg)) return;
+      try {
+        const res = await api('admin/reseller_users_status', 'POST', { user_id: uid, status });
+        showToast(res.message);
       } catch (e) { showToast('❌ ' + e.message); }
     }
     async function admBackupNow() {
