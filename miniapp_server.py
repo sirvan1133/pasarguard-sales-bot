@@ -286,7 +286,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "is_admin": True,
                         "is_demo": True,
                     },
-                    "settings": {"gb_options": cfg.get("gb_options", bot.DEFAULT_GB_OPTIONS)},
+                    "settings": {"gb_options": cfg.get("gb_options", bot.DEFAULT_GB_OPTIONS), "notice_banner": "🔥 نسخه نمایشی VPN VIP | تخفیف ویژه خریدهای بالای ۵۰ گیگ فعال است!"},
                     "payment": {
                         "card_number": "6037-99**-****-1234",
                         "card_owner": "حساب نمایشی تست",
@@ -347,6 +347,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             "menu_mode": "inline",
                             "maintenance_mode": False,
                             "maintenance_msg": "🛠 ربات در حال بروزرسانی است.",
+                            "notice_banner": "🔥 نسخه نمایشی VPN VIP | تخفیف ویژه خریدهای بالای ۵۰ گیگ فعال است!",
                             "backup_enabled": False,
                             "backup_interval_hours": 24,
                             "backup_chat_id": "",
@@ -427,6 +428,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "menu_mode": str(cfg.get("menu_mode", "inline")),
                         "maintenance_mode": bool(cfg.get("maintenance_mode", False)),
                         "maintenance_msg": str(cfg.get("maintenance_msg", "")),
+                        "notice_banner": str(cfg.get("notice_banner", "")),
                         "backup_enabled": bool(cfg.get("backup_enabled", True)),
                         "backup_interval_hours": int(cfg.get("backup_interval_hours", 24)),
                         "backup_chat_id": str(cfg.get("backup_chat_id", "")),
@@ -444,7 +446,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "is_admin": is_adm,
                     "is_demo": False,
                 },
-                "settings": {"gb_options": cfg.get("gb_options", bot.DEFAULT_GB_OPTIONS)},
+                "settings": {"gb_options": cfg.get("gb_options", bot.DEFAULT_GB_OPTIONS), "notice_banner": str(cfg.get("notice_banner") or "")},
                 "payment": {
                     "card_number": str(cfg.get("card_number") or ""),
                     "card_owner": str(cfg.get("card_owner") or ""),
@@ -507,7 +509,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 int_fields = ("base_price_per_gb", "bulk_threshold_gb", "trial_gb", "trial_hours", "trial_cooldown_days", "reminder_days", "reminder_pct", "max_pending_orders", "pending_alert_minutes", "reseller_price_per_gb", "reseller_min_gb", "reseller_max_gb_per_acc", "backup_interval_hours", "trusted_min_orders")
                 float_fields = ("pct_under_threshold", "pct_over_threshold", "renew_discount_pct", "global_discount_pct", "referral_reward_pct")
                 bool_fields = ("trial_enabled", "force_join_enabled", "maintenance_mode", "backup_enabled")
-                str_fields = ("force_join_channel", "card_number", "card_owner", "usdt_bep20", "card_instant_mode", "menu_mode", "maintenance_msg", "backup_chat_id")
+                str_fields = ("force_join_channel", "card_number", "card_owner", "usdt_bep20", "card_instant_mode", "menu_mode", "maintenance_msg", "backup_chat_id", "notice_banner")
                 for k in int_fields:
                     if k in body and body[k] != "":
                         cur_cfg[k] = int(body[k])

@@ -321,6 +321,7 @@ def get_settings(env: dict[str, str]) -> dict:
         "menu_mode": "inline",
         "maintenance_mode": False,
         "maintenance_msg": "🛠 ربات در حال بروزرسانی و نگهداری سرورهاست. لطفاً دقایقی دیگر دوباره تلاش کنید.",
+        "notice_banner": "",
         "pending_alert_minutes": 30,
         "backup_enabled": True,
         "backup_interval_hours": 24,

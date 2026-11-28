@@ -282,6 +282,7 @@
 
     <!-- PAGE 1: HOME -->
     <div id="page-home" class="page active">
+      <div id="noticeBanner" class="card" style="display:none;background:linear-gradient(135deg,rgba(245,158,11,0.18),rgba(239,68,68,0.14));border-color:rgba(245,158,11,0.4);padding:11px 14px;font-size:12.5px;font-weight:700;line-height:1.6"></div>
       <div class="card hero-card">
         <div style="font-size:16px;font-weight:800;margin-bottom:6px">⚡ سرویس پرسرعت و پایدار VPN VIP</div>
         <div class="muted" style="line-height:1.7">خرید آنی، تمدید خودکار، مشاهده مصرف لحظه‌ای و پشتیبانی تیکتی ۲۴ ساعته در یک پنل سریع.</div>
@@ -607,6 +608,8 @@
         </div>
         <label>📝 متن پیام تعمیر:</label>
         <input id="adm_maintenance_msg" />
+        <label>📣 متن بنر اطلاعیه بالای داشبورد (خالی = مخفی):</label>
+        <input id="adm_notice_banner" placeholder="مثلاً 🔥 ۲۰٪ تخفیف ویژه..." />
 
         <button class="btn btn-primary" style="margin-top:12px" onclick="saveAdminSettings()">💾 ذخیره تمام تنظیمات</button>
       </div>
@@ -705,6 +708,9 @@
         document.getElementById('walletBalBig').innerText = balStr;
         document.getElementById('homeSubsCnt').innerText = `${state.subs.length} عدد`;
         document.getElementById('refLinkBox').innerText = d.referral_link || '';
+        const nb = document.getElementById('noticeBanner');
+        const nbTxt = (d.settings?.notice_banner || '').trim();
+        if (nbTxt) { nb.innerText = nbTxt; nb.style.display = 'block'; } else { nb.style.display = 'none'; }
         renderResellerCard(d.reseller, d.user);
         renderAdmin(d.admin_data, d.user);
         renderGbGrid();
@@ -1148,7 +1154,7 @@
       document.getElementById('admAppr').innerText = (adm.approved_count || 0).toLocaleString();
       document.getElementById('admRestoreApprBtn').style.display = adm.approved_is_reset ? 'inline-flex' : 'none';
       const s = adm.settings || {};
-      const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','maintenance_msg'];
+      const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','maintenance_msg','notice_banner'];
       numIds.forEach(k => {
         const el = document.getElementById('adm_' + k);
         if (el && s[k] !== undefined) {
@@ -1224,7 +1230,7 @@
     async function saveAdminSettings() {
       try {
         const payload = {};
-        ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','maintenance_msg'].forEach(k => {
+        ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','backup_interval_hours','backup_chat_id','maintenance_msg','notice_banner'].forEach(k => {
           const el = document.getElementById('adm_' + k);
           if (el) payload[k] = el.value;
         });
