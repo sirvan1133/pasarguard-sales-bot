@@ -2082,6 +2082,8 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
     t = m["text"].strip()
 
     if user_id not in get_admin_ids(env):
+        if load_json(USERS_PATH).get(str(user_id), {}).get("silent_block"):
+            return
         blk, rem = is_user_blocked(user_id)
         if blk:
             if rem > 0:
@@ -2970,6 +2972,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
     msg_id = msg["message_id"]
 
     if user_id not in get_admin_ids(env):
+        if load_json(USERS_PATH).get(str(user_id), {}).get("silent_block"):
+            return
         blk, rem = is_user_blocked(user_id)
         if blk:
             txt_b = f"حساب شما تا {max(1, (rem + 3599)//3600)} ساعت دیگر مسدود است" if rem > 0 else "حساب شما توسط مدیریت مسدود است"

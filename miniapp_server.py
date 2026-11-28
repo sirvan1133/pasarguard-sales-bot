@@ -747,6 +747,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "orders_count": len(u_orders),
                         "subs": subs,
                         "blocked": blk,
+                        "silent_block": bool(urec.get("silent_block", False)),
                         "blocked_rem_hours": max(1, (rem + 3599) // 3600) if (blk and rem > 0) else 0,
                     })
                 try:
@@ -768,8 +769,17 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 })
             if path == "/vpnapp/api/admin/user_block_toggle":
                 t_uid = int(body.get("user_id") or 0)
+                mode = str(body.get("mode") or "normal")
                 if t_uid <= 0:
                     return self._send_json(400, {"error": "آیدی کاربر نامعتبر است"})
+                if mode == "silent":
+                    with bot.users_lock:
+                        users = bot.load_json(bot.USERS_PATH)
+                        u_rec = users.setdefault(str(t_uid), {"user_id": t_uid})
+                        new_sb = not bool(u_rec.get("silent_block", False))
+                        u_rec["silent_block"] = new_sb
+                        bot.save_json(bot.USERS_PATH, users)
+                    return self._send_json(200, {"silent_block": new_sb, "message": "👻 مسدودیت بی‌صدا (شبح) فعال شد — هیچ پیامی به کاربر نرفت" if new_sb else "🔓 مسدودیت بی‌صدا برداشته شد"})
                 blk, _ = bot.is_user_blocked(t_uid)
                 new_blk = not blk
                 with bot.users_lock:
