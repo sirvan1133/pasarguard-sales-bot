@@ -1187,6 +1187,16 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             tk["status"] = "closed"
             tk["updated_at"] = int(time.time())
             save_tickets(tickets)
+            if is_adm and int(tk.get("user_id", 0)) != uid:
+                try:
+                    bot.send_message(
+                        env["BOT_TOKEN"],
+                        int(tk["user_id"]),
+                        f"🔒 <b>تیکت پشتیبانی <code>#{tid}</code> بسته شد.</b>\n"
+                        "از همراهی شما سپاسگزاریم؛ در صورت بروز هرگونه مشکل یا پرسش دیگر، می‌توانید تیکت جدیدی ثبت فرمایید.",
+                    )
+                except Exception:
+                    pass
             return self._send_json(200, {"ok": True})
 
         if path == "/vpnapp/api/tickets/reopen":

@@ -3879,7 +3879,12 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             tk["updated_at"] = int(time.time())
             save_json(TICKETS_PATH, tickets)
             try:
-                send_message(token, int(tk["user_id"]), f"🔒 تیکت <code>#{tid}</code> توسط پشتیبانی بسته شد.")
+                send_message(
+                    token,
+                    int(tk["user_id"]),
+                    f"🔒 <b>تیکت پشتیبانی <code>#{tid}</code> بسته شد.</b>\n"
+                    "از همراهی شما سپاسگزاریم؛ در صورت بروز هرگونه مشکل یا پرسش دیگر، می‌توانید تیکت جدیدی ثبت فرمایید.",
+                )
             except Exception:
                 pass
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"تیکت #{tid} بسته شد"})
