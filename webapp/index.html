@@ -1628,11 +1628,13 @@
           const safeU = String(r.username || '').replace(/[<>&"]/g, '');
           const uname = safeU ? ` (@${safeU})` : '';
           const ppgArg = r.custom_price_per_gb ? Number(r.custom_price_per_gb) : '';
-          return `<div class="stat-box" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:6px">
-            <div><strong dir="ltr">${r.user_id}</strong><span class="muted">${uname}</span><div class="muted" style="font-size:11px">${r.accounts_created || 0} اکانت (${r.total_gb_sold || 0} GB)</div></div>
-            <div style="display:flex;gap:4px">
-              <button class="btn btn-dark btn-sm" onclick="admResellerUsersStatus(${r.user_id}, 'disabled')">⛔ یوزرها</button>
-              <button class="btn btn-success btn-sm" onclick="admRestoreReseller(${r.user_id}, '${ppgArg}')">♻️ بازگردانی</button>
+          return `<div class="stat-box" style="margin-bottom:6px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+              <div><strong dir="ltr">${r.user_id}</strong><span class="muted">${uname}</span><div class="muted" style="font-size:11px">${r.accounts_created || 0} اکانت (${r.total_gb_sold || 0} GB)</div></div>
+              <div style="display:flex;gap:4px;flex-wrap:wrap">
+                <button class="btn btn-dark btn-sm" onclick="admResellerUsersStatus(${r.user_id}, 'disabled')">⛔ غیرفعال‌سازی یوزرها</button>
+                <button class="btn btn-success btn-sm" onclick="admRestoreReseller(${r.user_id}, '${ppgArg}')">♻️ بازگردانی</button>
+              </div>
             </div>
           </div>`;
         }).join('') : `<div class="muted">${q ? 'نتیجه‌ای یافت نشد.' : 'نماینده حذف‌شده‌ای وجود ندارد.'}</div>`;
