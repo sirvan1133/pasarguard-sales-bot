@@ -115,8 +115,8 @@ def get_panel_config(env: dict[str, str]) -> dict:
         root_saved = load_json(root_dir / "settings.json")
         return {
             "panel_url": str(root_saved.get("panel_url") or root_env.get("PANEL_URL", "")),
-            "panel_user": str(root_saved.get("panel_user") or root_env.get("PANEL_USER", "")),
-            "panel_pass": str(root_saved.get("panel_pass") or root_env.get("PANEL_PASS", "")),
+            "panel_user": str(env.get("PANEL_USER") or root_saved.get("panel_user") or root_env.get("PANEL_USER", "")),
+            "panel_pass": str(env.get("PANEL_PASS") or root_saved.get("panel_pass") or root_env.get("PANEL_PASS", "")),
             "group_id": int(root_saved.get("group_id") or root_env.get("GROUP_ID", "1") or 1),
         }
     cfg = get_settings(env)
@@ -1381,6 +1381,34 @@ def show_reseller_panel(token: str, chat_id: int, env: dict[str, str], user_id: 
         send_message(token, chat_id, txt, reply_markup=kb)
 
 
+def _ensure_tenant_panel_admin(env: dict[str, str], owner_uid: int, sub_uname: str) -> tuple[str, str]:
+    """Create or update a dedicated PasarGuard operator admin named after owner_uid."""
+    uname = str(owner_uid)
+    pwd = secrets.token_urlsafe(12)
+    try:
+        admins_res = panel_request(env, "/api/admins")
+        exists = any(str(a.get("username")) == uname for a in (admins_res.get("admins") or []))
+    except Exception:
+        exists = False
+    if exists:
+        panel_request(env, f"/api/admin/{urllib.parse.quote(uname)}", method="PUT", body={"password": pwd, "is_disabled": False})
+    else:
+        panel_request(
+            env,
+            "/api/admin",
+            method="POST",
+            body={
+                "username": uname,
+                "password": pwd,
+                "role_id": 3,
+                "telegram_id": int(owner_uid),
+                "note": f"White-Label Reseller {owner_uid} (@{sub_uname})",
+                "is_disabled": False,
+            },
+        )
+    return uname, pwd
+
+
 def provision_tenant_bot(env: dict[str, str], owner_uid: int, bot_token: str) -> tuple[str, str]:
     tok = bot_token.strip()
     if tok == env.get("BOT_TOKEN"):
@@ -1401,6 +1429,12 @@ def provision_tenant_bot(env: dict[str, str], owner_uid: int, bot_token: str) ->
             parent_u = tg_api(env["BOT_TOKEN"], "getMe", timeout=8).get("result", {}).get("username", "")
         except Exception:
             parent_u = ""
+    panel_admin_lines = ""
+    try:
+        p_adm_user, p_adm_pass = _ensure_tenant_panel_admin(env, owner_uid, sub_uname)
+        panel_admin_lines = f"PANEL_USER={p_adm_user}\nPANEL_PASS={p_adm_pass}\n"
+    except Exception as e:
+        log.warning("Could not create dedicated panel admin for tenant %s: %s", owner_uid, e)
     env_content = (
         f"BOT_TOKEN={tok}\n"
         f"ADMIN_IDS={owner_uid}\n"
@@ -1409,6 +1443,7 @@ def provision_tenant_bot(env: dict[str, str], owner_uid: int, bot_token: str) ->
         f"ROOT_DIR={root_dir}\n"
         f"WHOLESALE_PPG={ppg}\n"
         f"PARENT_BOT_USERNAME={parent_u}\n"
+        f"{panel_admin_lines}"
     )
     t_env = t_dir / ".env"
     t_env.write_text(env_content, encoding="utf-8")
