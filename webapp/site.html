@@ -130,23 +130,72 @@
       font-size: 12.5px; font-weight: 700; text-align: center; display: none;
     }
 
-    /* Minimal Hero */
-    .hero {
-      display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 36px; align-items: center;
-      padding: 64px 0 46px;
+    /* Scroll-Driven Logo-to-Rocket Launch Stage */
+    .launch-stage {
+      position: relative;
+      height: 215vh;
+      margin: 0 -20px;
     }
-    .pill {
-      display: inline-flex; align-items: center; gap: 8px;
-      font-size: 11.5px; font-weight: 700; padding: 6px 13px; border-radius: 999px;
-      background: rgba(52, 227, 161, 0.13); color: var(--ok);
-      border: 1px solid rgba(52, 227, 161, 0.28); margin-bottom: 18px;
+    .launch-view {
+      position: sticky; top: 0; height: 100vh;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      overflow: hidden; text-align: center; padding: 72px 20px 28px;
     }
-    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); animation: pulse 1.6s infinite; }
-    @keyframes pulse { 0%,100%{box-shadow:0 0 0 0 rgba(52,227,161,.65)} 50%{box-shadow:0 0 0 7px rgba(52,227,161,0)} }
-    .hero h1 { font-size: clamp(28px, 4.2vw, 46px); font-weight: 900; line-height: 1.32; margin-bottom: 14px; letter-spacing: -.3px; }
-    .hero h1 span { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
-    .hero p { color: var(--mut); font-size: 15px; max-width: 490px; margin-bottom: 26px; }
-    .hero-btns { display: flex; flex-wrap: wrap; gap: 12px; }
+    #starfield {
+      position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0;
+    }
+    .launch-hud {
+      position: relative; z-index: 2;
+      display: flex; flex-direction: column; align-items: center; gap: 18px;
+      max-width: 560px;
+    }
+    .rocket-wrap {
+      position: relative; width: 170px; height: 190px;
+      display: grid; place-items: center;
+      will-change: transform, filter;
+    }
+    .energy-ring {
+      position: absolute; width: 150px; height: 150px; border-radius: 50%;
+      border: 1.5px solid rgba(0, 212, 255, 0.25);
+      box-shadow: 0 0 30px rgba(124, 92, 255, 0.25), inset 0 0 24px rgba(0, 212, 255, 0.15);
+      transform: scale(0.75); opacity: 0.25;
+      transition: border-color .2s ease;
+      will-change: transform, opacity;
+    }
+    .rocket-svg { width: 132px; height: 156px; overflow: visible; will-change: transform, filter; }
+    .r-fin, .r-nose, .r-flame { transition: opacity .15s linear; }
+    .launch-title {
+      font-size: clamp(24px, 4vw, 40px); font-weight: 900; line-height: 1.35;
+      will-change: transform, opacity;
+    }
+    .launch-title span { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .launch-sub {
+      color: var(--mut); font-size: 14.5px; max-width: 440px;
+      will-change: opacity, transform;
+    }
+    .scroll-hint {
+      position: absolute; bottom: 26px; left: 50%; transform: translateX(-50%);
+      z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 8px;
+      font-size: 12px; color: var(--mut);
+    }
+    .scroll-mouse {
+      width: 22px; height: 34px; border-radius: 99px;
+      border: 1.5px solid rgba(255,255,255,.28); position: relative;
+    }
+    .scroll-mouse::after {
+      content: ""; position: absolute; top: 6px; left: 50%; transform: translateX(-50%);
+      width: 4px; height: 7px; border-radius: 99px; background: var(--a2);
+      animation: wheel 1.6s infinite;
+    }
+    @keyframes wheel { 0%{opacity:1;transform:translate(-50%,0)} 100%{opacity:0;transform:translate(-50%,12px)} }
+    .skip-btn {
+      position: absolute; bottom: 24px; left: 24px; z-index: 4;
+      font-size: 12px; color: var(--mut); text-decoration: none;
+      padding: 7px 13px; border-radius: 999px;
+      background: var(--card); border: 1px solid var(--line);
+      backdrop-filter: blur(10px); transition: color .2s, border-color .2s;
+    }
+    .skip-btn:hover { color: #fff; border-color: var(--a2); }
 
     /* Cards & Status Widget */
     .card {
@@ -240,8 +289,9 @@
     @media (max-width: 860px) {
       .nav-links { display: none; }
       .menu-btn { display: grid; place-items: center; }
-      .hero, .grid-3, .grid-2 { grid-template-columns: 1fr; }
-      .hero { padding: 34px 0 24px; gap: 22px; }
+      .launch-stage { margin: 0 -14px; }
+      .skip-btn { left: 14px; bottom: 18px; font-size: 11px; }
+      .grid-3, .grid-2 { grid-template-columns: 1fr; }
       .pills { grid-template-columns: repeat(2, 1fr); }
       .wrap { padding: 0 14px; }
       .nav { margin: 10px 14px 0; padding: 10px 14px; }
@@ -285,30 +335,57 @@
   <main class="wrap">
     <div id="noticeBar" class="notice-bar"></div>
 
-    <!-- HERO -->
-    <section class="hero">
-      <div class="reveal in">
-        <div class="pill"><i class="dot"></i> ۹ سرور فعال · پینگ ۳۸ms</div>
-        <h1>اینترنت آزاد با <span>VPN پرسرعت</span> و بدون قطعی</h1>
-        <p>پروتکل V2Ray / VLESS-Reality با تحویل آنی در ربات تلگرام، سازگار با اندروید، آیفون، ویندوز و مک.</p>
-        <div class="hero-btns">
-          <a href="https://t.me/vpnnnVipbot" target="_blank" class="btn btn-grad">🛒 خرید اشتراک آنی</a>
-          <a href="#calculator" class="btn btn-ghost">🧮 محاسبه تعرفه</a>
-        </div>
-      </div>
+    <!-- SCROLL-DRIVEN LOGO-TO-ROCKET LAUNCH -->
+    <section id="launchStage" class="launch-stage">
+      <div class="launch-view">
+        <canvas id="starfield"></canvas>
+        <div class="launch-hud">
+          <div id="launchBadge" class="pill" style="display:inline-flex;align-items:center;gap:8px;font-size:11.5px;font-weight:700;padding:6px 13px;border-radius:999px;background:rgba(52,227,161,.13);color:var(--ok);border:1px solid rgba(52,227,161,.28)">
+            <i class="dot" style="width:7px;height:7px;border-radius:50%;background:var(--ok)"></i>
+            <span id="launchBadgeTxt">۹ سرور فعال · آماده پرتاب</span>
+          </div>
 
-      <div class="card status-card reveal in">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
-          <strong style="font-size:14px">🌐 وضعیت زنده سرورها</strong>
-          <span style="font-size:11px;color:var(--ok);font-weight:700">● آنلاین</span>
+          <div class="rocket-wrap" id="rocketWrap">
+            <div class="energy-ring" id="energyRing"></div>
+            <svg class="rocket-svg" viewBox="0 0 120 145" fill="none">
+              <defs>
+                <linearGradient id="lgBody" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#7c5cff" />
+                  <stop offset="100%" stop-color="#00d4ff" />
+                </linearGradient>
+                <linearGradient id="lgFlame" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#00d4ff" />
+                  <stop offset="50%" stop-color="#7c5cff" />
+                  <stop offset="100%" stop-color="#ff3d9a" stop-opacity="0" />
+                </linearGradient>
+              </defs>
+              <!-- Rocket Exhaust Flame -->
+              <g id="rFlame" class="r-flame" style="opacity:0;transform-origin:60px 104px">
+                <path d="M48 104 Q60 144 72 104 Z" fill="url(#lgFlame)" />
+                <path d="M53 104 Q60 130 67 104 Z" fill="#fff" opacity="0.85" />
+              </g>
+              <!-- Rocket Fins -->
+              <path id="rFinL" class="r-fin" d="M38 78 L18 104 L38 98 Z" fill="url(#lgBody)" style="opacity:0" />
+              <path id="rFinR" class="r-fin" d="M82 78 L102 104 L82 98 Z" fill="url(#lgBody)" style="opacity:0" />
+              <!-- Rocket Nosecone -->
+              <path id="rNose" class="r-nose" d="M60 6 L82 38 L38 38 Z" fill="url(#lgBody)" style="opacity:0" />
+              <!-- Core Shield / Rocket Body -->
+              <rect id="rBody" x="38" y="34" width="44" height="68" rx="14" fill="#131936" stroke="url(#lgBody)" stroke-width="2.5" />
+              <!-- FN Monogram / Porthole Core -->
+              <circle id="rCoreGlow" cx="60" cy="68" r="16" fill="url(#lgBody)" opacity="0.18" />
+              <text x="60" y="73" text-anchor="middle" fill="#eef2ff" font-family="Vazirmatn,sans-serif" font-weight="900" font-size="15">FN</text>
+            </svg>
+          </div>
+
+          <h1 class="launch-title" id="launchTitle">اینترنت آزاد با <span>سرعت موشکی</span></h1>
+          <p class="launch-sub" id="launchSub">پروتکل V2Ray / VLESS-Reality با تحویل آنی در ربات تلگرام — به پایین اسکرول کنید تا سیستم روشن و پرتاب شود.</p>
         </div>
-        <div class="node-row"><span>🇩🇪 آلمان (تانل مستقیم)</span><span class="lat"><span class="bars"><i></i><i></i><i></i></span>38 ms</span></div>
-        <div class="node-row"><span>🇳🇱 هلند (پرسرعت)</span><span class="lat"><span class="bars"><i></i><i></i><i></i></span>42 ms</span></div>
-        <div class="node-row"><span>🇫🇮 فنلاند (گیمینگ)</span><span class="lat"><span class="bars"><i></i><i></i><i></i></span>46 ms</span></div>
-        <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;font-size:12px">
-          <span style="color:var(--mut)">💵 نرخ لحظه‌ای تتر:</span>
-          <strong id="heroRate" style="color:var(--warn)">در حال دریافت...</strong>
+
+        <div class="scroll-hint" id="scrollHint">
+          <div class="scroll-mouse"></div>
+          <span>اسکرول به پایین</span>
         </div>
+        <a href="#calculator" class="skip-btn">پرش به تعرفه‌ها ↓</a>
       </div>
     </section>
 
@@ -476,7 +553,8 @@
         }
         shownTmn = targetTmn;
         document.getElementById('sUsdt').innerText = `${d.usdt_amount} USDT`;
-        document.getElementById('heroRate').innerText = `${Number(d.usdt_rate || 0).toLocaleString()} تومان (بروزرسانی خودکار)`;
+        const hr = document.getElementById('heroRate');
+        if (hr) hr.innerText = `${Number(d.usdt_rate || 0).toLocaleString()} تومان (بروزرسانی خودکار)`;
         document.getElementById('sRateNote').innerText = `💵 نرخ لحظه‌ای تتر: ${Number(d.usdt_rate || 0).toLocaleString()} تومان (بروزرسانی خودکار از بازار)`;
         const nb = document.getElementById('noticeBar');
         if (d.notice_banner) { nb.innerText = d.notice_banner; nb.style.display = 'block'; }
@@ -503,6 +581,94 @@
       entries.forEach(en => { if (en.isIntersecting) { en.target.classList.add('in'); io.unobserve(en.target); } });
     }, { threshold: 0.12 });
     document.querySelectorAll('.reveal').forEach(el => io.observe(el));
+
+    // Scroll-driven Logo -> Rocket Launch + Starfield
+    const canvas = document.getElementById('starfield');
+    const ctx = canvas ? canvas.getContext('2d') : null;
+    let stars = [], warpSpeed = 0.4;
+    function initStars() {
+      if (!canvas) return;
+      canvas.width = canvas.offsetWidth;
+      canvas.height = canvas.offsetHeight;
+      stars = Array.from({ length: 70 }, () => ({
+        x: Math.random() * canvas.width,
+        y: Math.random() * canvas.height,
+        r: Math.random() * 1.6 + 0.5,
+        s: Math.random() * 1.2 + 0.4,
+        a: Math.random() * 0.6 + 0.25
+      }));
+    }
+    function drawStars() {
+      if (!ctx || !canvas) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      for (const st of stars) {
+        st.y += st.s * warpSpeed;
+        if (st.y > canvas.height) { st.y = -10; st.x = Math.random() * canvas.width; }
+        ctx.fillStyle = `rgba(210, 230, 255, ${st.a})`;
+        if (warpSpeed > 3) {
+          ctx.fillRect(st.x, st.y, st.r, Math.min(26, warpSpeed * 2.1));
+        } else {
+          ctx.beginPath(); ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      requestAnimationFrame(drawStars);
+    }
+    initStars();
+    window.addEventListener('resize', initStars);
+    requestAnimationFrame(drawStars);
+
+    const stage = document.getElementById('launchStage');
+    const rWrap = document.getElementById('rocketWrap');
+    const eRing = document.getElementById('energyRing');
+    const rCoreGlow = document.getElementById('rCoreGlow');
+    const rNose = document.getElementById('rNose');
+    const rFinL = document.getElementById('rFinL');
+    const rFinR = document.getElementById('rFinR');
+    const rFlame = document.getElementById('rFlame');
+    const rTitle = document.getElementById('launchTitle');
+    const rSub = document.getElementById('launchSub');
+    const rHint = document.getElementById('scrollHint');
+    const rBadge = document.getElementById('launchBadgeTxt');
+
+    function updateLaunch() {
+      if (!stage) return;
+      const maxScroll = stage.offsetHeight - window.innerHeight;
+      const p = Math.max(0, Math.min(1, window.scrollY / Math.max(1, maxScroll)));
+
+      // Phase 1 (0..0.38): Logo lights up
+      const glow = Math.min(1, p / 0.35);
+      eRing.style.opacity = (0.2 + glow * 0.8).toFixed(2);
+      eRing.style.transform = `scale(${0.75 + glow * 0.38})`;
+      rCoreGlow.setAttribute('opacity', (0.18 + glow * 0.72).toFixed(2));
+      rWrap.style.filter = `drop-shadow(0 0 ${8 + glow * 26}px rgba(0, 212, 255, ${0.25 + glow * 0.65}))`;
+
+      // Phase 2 (0.32..0.62): Morphs into rocket + ignites
+      const morph = Math.max(0, Math.min(1, (p - 0.30) / 0.28));
+      rNose.style.opacity = morph.toFixed(2);
+      rFinL.style.opacity = morph.toFixed(2);
+      rFinR.style.opacity = morph.toFixed(2);
+      rFlame.style.opacity = morph.toFixed(2);
+      const flameScale = 0.8 + morph * 0.55 + Math.sin(performance.now() * 0.03) * 0.12;
+      rFlame.style.transform = `scaleY(${flameScale.toFixed(2)})`;
+
+      // Phase 3 (0.58..1.0): Liftoff into space
+      const fly = Math.max(0, (p - 0.56) / 0.44);
+      const liftY = -fly * fly * 460;
+      const shake = (morph > 0.4 && fly < 0.7) ? Math.sin(p * 120) * 2.5 : 0;
+      rWrap.style.transform = `translate(${shake}px, ${liftY}px) scale(${1 + morph * 0.08 - fly * 0.22})`;
+      warpSpeed = 0.4 + morph * 2.5 + fly * 16;
+
+      rTitle.style.opacity = Math.max(0, 1 - fly * 1.4).toFixed(2);
+      rTitle.style.transform = `translateY(${-fly * 40}px)`;
+      rSub.style.opacity = Math.max(0, 1 - p * 2.2).toFixed(2);
+      rHint.style.opacity = Math.max(0, 1 - p * 4).toFixed(2);
+
+      if (p < 0.28) rBadge.innerText = '۹ سرور فعال · آماده راه‌اندازی';
+      else if (p < 0.58) rBadge.innerText = '⚡ هسته شبکه روشن شد · تبدیل به موشک...';
+      else rBadge.innerText = '🚀 پرتاب به اوج سرعت!';
+    }
+    window.addEventListener('scroll', () => requestAnimationFrame(updateLaunch), { passive: true });
+    updateLaunch();
 
     updateRangeBg();
     fetchCalc();
