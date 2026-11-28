@@ -1512,6 +1512,7 @@ def show_admin_wallet_user(token: str, chat_id: int, env: dict[str, str], target
 
 
 def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: int | None = None) -> None:
+    cfg = get_settings(env)
     orders = load_json(ORDERS_PATH)
     users = load_json(USERS_PATH)
     coupons = load_json(COUPONS_PATH)
@@ -1522,7 +1523,6 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
     appr_reset_at = int(cfg.get("approved_reset_at") or 0)
     total_tmn = sum(int(o.get("total_toman", 0)) for o in approved if int(o.get("created_at") or 0) >= reset_at)
     approved_cnt = sum(1 for o in approved if int(o.get("created_at") or 0) >= appr_reset_at)
-    cfg = get_settings(env)
     tenant = is_tenant_bot(env)
     if tenant:
         up_bal = get_upstream_balance(env)

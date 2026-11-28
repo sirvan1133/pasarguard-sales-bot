@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import time
 import urllib.parse
+import urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -257,7 +258,6 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 if not fpath:
                     self.send_error(404)
                     return
-                import urllib.request
                 img_bytes = urllib.request.urlopen(f"https://api.telegram.org/file/bot{tok}/{fpath}", timeout=10).read()
                 self.send_response(200)
                 self.send_header("Content-Type", "image/jpeg")
