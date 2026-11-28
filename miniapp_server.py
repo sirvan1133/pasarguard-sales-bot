@@ -109,6 +109,19 @@ def _build_resellers_summary(env: dict[str, str], active_only: bool = True) -> l
     return out
 
 
+def _decode_b64_tmp_photo(photo_b64: str) -> Path | None:
+    if not photo_b64:
+        return None
+    import base64
+    try:
+        img_bytes = base64.b64decode(photo_b64.split(",", 1)[-1])
+        with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
+            tf.write(img_bytes)
+            return Path(tf.name)
+    except Exception:
+        return None
+
+
 def fmt_ts(ts: int) -> str:
     if not ts:
         return "-"
@@ -1274,6 +1287,65 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     return self._send_json(200, {"ok": True, "auto_approved": True, "order_id": oid, "message": f"✅ تراکنش تایید و سرویس {uname} فوری فعال شد!"})
                 if "شبکه" not in reason_tx and "خطا" not in reason_tx:
                     return self._send_json(400, {"error": f"❌ {reason_tx}"})
+            if method == "card" and bot.is_card_instant_eligible(env, uid, oid):
+                orders[oid] = {
+                    "id": oid,
+                    "user_id": uid,
+                    "username": u.get("username", ""),
+                    "type": "renew" if target_un else "buy",
+                    "target_username": target_un,
+                    "gb": gb,
+                    "months": months,
+                    "total_toman": int(p["total_toman"]),
+                    "usdt_amount": p["usdt_amount"],
+                    "pay_method": "card",
+                    "status": "processing",
+                    "audit_status": "pending_review",
+                    "note": note,
+                    "created_at": int(time.time()),
+                }
+                bot.save_json(bot.ORDERS_PATH, orders)
+                try:
+                    uname = bot.fulfill_approved_order(token, env, oid, orders[oid])
+                except Exception as e:
+                    with bot.orders_lock:
+                        o_cur = bot.load_json(bot.ORDERS_PATH)
+                        if oid in o_cur:
+                            o_cur[oid]["status"] = "pending"
+                            bot.save_json(bot.ORDERS_PATH, o_cur)
+                    return self._send_json(500, {"error": f"خطا در فعال‌سازی آنی: {e}"})
+                type_lbl = f"🔄 تمدید (<code>{html.escape(target_un)}</code>)" if target_un else "🛒 خرید جدید (مینی‌اپ)"
+                audit_cap = (
+                    f"⚡ <b>فعال‌سازی فوری کارت‌به‌کارت #{oid} (نیازمند بررسی واریز)</b>\n\n"
+                    f"📌 نوع: {type_lbl}\n"
+                    f"👤 کاربر: <code>{uid}</code> (@{html.escape(u.get('username') or '-')})\n"
+                    f"🆔 اکانت: <code>{html.escape(uname)}</code>\n"
+                    f"📦 پلن: <b>{gb} گیگ / {months} ماه</b>\n"
+                    f"💵 مبلغ یکتای واریزی: <b>{p['total_toman']:,} تومان</b>"
+                )
+                if note:
+                    audit_cap += f"\n\n📝 کد/توضیح:\n<code>{html.escape(note)}</code>"
+                audit_kb = {
+                    "inline_keyboard": [[
+                        {"text": "✅ واریز تایید شد", "callback_data": f"adm_audit_ok:{oid}"},
+                        {"text": "🚫 فیش جعلی (قطع اکانت)", "callback_data": f"adm_audit_fake:{oid}"},
+                    ]]
+                }
+                tmp_p = _decode_b64_tmp_photo(photo_b64)
+                try:
+                    for adm_id in bot.get_admin_ids(env):
+                        try:
+                            if tmp_p is not None:
+                                bot.tg_send_photo(token, adm_id, tmp_p, caption=audit_cap, reply_markup=audit_kb)
+                            else:
+                                bot.send_message(token, adm_id, audit_cap, reply_markup=audit_kb)
+                        except Exception:
+                            pass
+                finally:
+                    if tmp_p is not None:
+                        tmp_p.unlink(missing_ok=True)
+                return self._send_json(200, {"ok": True, "auto_approved": True, "order_id": oid, "message": f"⚡ رسید ثبت و سرویس {uname} فوری فعال شد!"})
+
             orders[oid] = {
                 "id": oid,
                 "user_id": uid,
@@ -1308,34 +1380,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     {"text": "❌ رد سفارش", "callback_data": f"adm_no:{oid}", "style": "danger"},
                 ]]
             }
-            tmp_p = None
-            if photo_b64 and method == "card":
-                try:
-                    raw_b64 = photo_b64.split(",", 1)[-1]
-                    img_bytes = base64.b64decode(raw_b64)
-                    with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
-                        tf.write(img_bytes)
-                        tmp_p = Path(tf.name)
-                except Exception:
-                    tmp_p = None
-            if photo_b64:
-                try:
-                    raw_b64 = photo_b64.split(",", 1)[-1]
-                    img_bytes = base64.b64decode(raw_b64)
-                    with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
-                        tf.write(img_bytes)
-                        tmp_p = Path(tf.name)
-                except Exception:
-                    tmp_p = None
-            if photo_b64 and method == "card":
-                try:
-                    raw_b64 = photo_b64.split(",", 1)[-1]
-                    img_bytes = base64.b64decode(raw_b64)
-                    with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
-                        tf.write(img_bytes)
-                        tmp_p = Path(tf.name)
-                except Exception:
-                    tmp_p = None
+            tmp_p = _decode_b64_tmp_photo(photo_b64)
             try:
                 for adm_id in bot.get_admin_ids(env):
                     try:
@@ -1486,6 +1531,44 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     return self._send_json(200, {"ok": True, "auto_approved": True, "message": f"✅ کیف پول شما {amt:,} تومان شارژ شد (موجودی: {new_b:,} ت)"})
                 if "شبکه" not in reason_tx and "خطا" not in reason_tx:
                     return self._send_json(400, {"error": f"❌ {reason_tx}"})
+            if method == "card" and bot.is_card_instant_eligible(env, uid, oid):
+                orders[oid] = {
+                    "id": oid, "user_id": uid, "username": u.get("username", ""),
+                    "type": "topup", "gb": 0, "months": 0, "total_toman": pay_tmn,
+                    "usdt_amount": usdt_amt, "pay_method": "card",
+                    "status": "processing", "audit_status": "pending_review",
+                    "note": note, "created_at": int(time.time()),
+                }
+                bot.save_json(bot.ORDERS_PATH, orders)
+                bot.fulfill_approved_order(token, env, oid, orders[oid])
+                audit_cap = (
+                    f"⚡ <b>شارژ فوری کارت‌به‌کارت #{oid} (نیازمند بررسی واریز)</b>\n\n"
+                    f"👤 کاربر: <code>{uid}</code> (@{html.escape(u.get('username') or '-')})\n"
+                    f"💵 مبلغ یکتای واریزی: <b>{pay_tmn:,} تومان</b>"
+                )
+                if note:
+                    audit_cap += f"\n📝 کد/توضیح: <code>{html.escape(note)}</code>"
+                audit_kb = {
+                    "inline_keyboard": [[
+                        {"text": "✅ واریز تایید شد", "callback_data": f"adm_audit_ok:{oid}"},
+                        {"text": "🚫 فیش جعلی (قطع اکانت)", "callback_data": f"adm_audit_fake:{oid}"},
+                    ]]
+                }
+                tmp_p = _decode_b64_tmp_photo(photo_b64)
+                try:
+                    for adm_id in bot.get_admin_ids(env):
+                        try:
+                            if tmp_p is not None:
+                                bot.tg_send_photo(token, adm_id, tmp_p, caption=audit_cap, reply_markup=audit_kb)
+                            else:
+                                bot.send_message(token, adm_id, audit_cap, reply_markup=audit_kb)
+                        except Exception:
+                            pass
+                finally:
+                    if tmp_p is not None:
+                        tmp_p.unlink(missing_ok=True)
+                return self._send_json(200, {"ok": True, "auto_approved": True, "message": f"⚡ کیف پول شما فوری {pay_tmn:,} تومان شارژ شد!"})
+
             orders[oid] = {
                 "id": oid, "user_id": uid, "username": u.get("username", ""),
                 "type": "topup", "gb": 0, "months": 0, "total_toman": pay_tmn,
@@ -1495,15 +1578,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             bot.save_json(bot.ORDERS_PATH, orders)
             cap = f"👛 <b>درخواست شارژ کیف پول #{oid}</b>\n👤 کاربر: <code>{uid}</code>\n💵 مبلغ: <b>{pay_tmn:,} تومان</b>" + (f"\n📝 کد/توضیح: <code>{html.escape(note)}</code>" if note else "")
             kb = {"inline_keyboard": [[{"text": "✅ تایید و شارژ", "callback_data": f"adm_ok:{oid}"}, {"text": "❌ رد", "callback_data": f"adm_no:{oid}"}]]}
-            tmp_p = None
-            if photo_b64:
-                try:
-                    img_bytes = base64.b64decode(photo_b64.split(",", 1)[-1])
-                    with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
-                        tf.write(img_bytes)
-                        tmp_p = Path(tf.name)
-                except Exception:
-                    tmp_p = None
+            tmp_p = _decode_b64_tmp_photo(photo_b64)
             try:
                 for adm_id in bot.get_admin_ids(env):
                     try:

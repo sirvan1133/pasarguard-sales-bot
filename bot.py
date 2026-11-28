@@ -1981,6 +1981,26 @@ def grant_referral_reward(token: str, env: dict[str, str], buyer_id: int) -> Non
         log.warning("Failed to notify referrer %s: %s", ref_id, e)
 
 
+def is_card_instant_eligible(env: dict[str, str], user_id: int, exclude_order_id: str = "") -> bool:
+    """Return True if card_instant_mode allows instant activation for user_id."""
+    cfg = get_settings(env)
+    card_mode = str(cfg.get("card_instant_mode", "all"))
+    if card_mode == "all":
+        return True
+    if card_mode == "trusted":
+        min_ok = max(1, int(cfg.get("trusted_min_orders", 1)))
+        with orders_lock:
+            ok_cnt = sum(
+                1 for o in load_json(ORDERS_PATH).values()
+                if int(o.get("user_id") or 0) == int(user_id)
+                and o.get("status") == "approved"
+                and o.get("id") != exclude_order_id
+                and o.get("type") != "trial"
+            )
+        return ok_cnt >= min_ok
+    return False
+
+
 def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order: dict) -> str:
     if order.get("type") == "topup":
         amt = int(order["total_toman"])
