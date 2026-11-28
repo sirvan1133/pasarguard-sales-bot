@@ -660,7 +660,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 tk["updated_at"] = now
                 save_tickets(tickets)
                 try:
-                    bot.send_message(token, int(tk["user_id"]), f"🎫 <b>پاسخ پشتیبانی به تیکت <code>#{tid}</code></b>\n📌 {html.escape(tk['subject'])}\n\n💬 {html.escape(text)}")
+                    tk_kb = {"inline_keyboard": [[{"text": f"↩️ پاسخ به تیکت #{tid}", "callback_data": f"usr_tk_reply:{tid}"}]]}
+                    bot.send_message(token, int(tk["user_id"]), f"🎫 <b>پاسخ پشتیبانی به تیکت <code>#{tid}</code></b>\n📌 {html.escape(tk['subject'])}\n\n💬 {html.escape(text)}", reply_markup=tk_kb)
                 except Exception:
                     pass
                 return self._send_json(200, {"message": "✅ پاسخ ارسال شد"})

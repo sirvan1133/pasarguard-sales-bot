@@ -2558,7 +2558,8 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             save_json(TICKETS_PATH, tickets)
             t_uid = int(tk["user_id"])
             try:
-                send_message(token, t_uid, f"🎫 <b>پاسخ پشتیبانی به تیکت <code>#{tid}</code></b>\n📌 {html.escape(tk['subject'])}\n\n💬 {html.escape(t)}")
+                tk_kb = {"inline_keyboard": [[{"text": f"↩️ پاسخ به تیکت #{tid}", "callback_data": f"usr_tk_reply:{tid}"}]]}
+                send_message(token, t_uid, f"🎫 <b>پاسخ پشتیبانی به تیکت <code>#{tid}</code></b>\n📌 {html.escape(tk['subject'])}\n\n💬 {html.escape(t)}", reply_markup=tk_kb)
             except Exception:
                 pass
             send_message(token, chat_id, f"✅ پاسخ تیکت <code>#{tid}</code> ثبت و برای کاربر ارسال شد.", env=env, user_id=user_id)
@@ -3857,6 +3858,13 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         save_json(SETTINGS_PATH, cur_cfg)
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "↩️ آمار فروش قبلی بازگردانی شد"})
         show_admin_panel(token, chat_id, env, message_id=msg_id)
+        return
+
+    if data.startswith("usr_tk_reply:"):
+        tid = data.split(":", 1)[1]
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        user_states[user_id] = {"step": "await_support"}
+        send_message(token, chat_id, f"↩️ پاسخ خود برای تیکت <code>#{html.escape(tid)}</code> را بنویسید:", env=env, user_id=user_id)
         return
 
     if data.startswith("adm_tk_reply:"):
