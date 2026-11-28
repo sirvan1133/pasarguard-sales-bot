@@ -649,7 +649,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 ],
                 "sales_ledger": [
                     {**e, "time_text": fmt_ts(int(e.get("ts") or 0))}
-                    for e in reversed(bot.load_json(bot.LEDGER_PATH).get(f"sales_{uid}", [])[-20:])
+                    for e in reversed(bot.load_json(bot.LEDGER_PATH).get(f"sales_{uid}", []))
                 ] if is_adm else [],
                 "reseller": {
                     "is_reseller": bool(bot.get_reseller(uid)),

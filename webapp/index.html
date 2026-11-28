@@ -503,7 +503,8 @@
         <div class="card-title"><span>💵 کیف پول درآمد شما (فروش و شارژ دستی)</span></div>
         <div id="adminSalesBalBig" style="font-size:24px;font-weight:800;color:#34e3a1;margin:6px 0">0 تومان</div>
         <div class="muted" style="font-size:11.5px;margin-bottom:8px">شامل فروش‌های مستقیم و مبالغی که به کیف پول کاربران و نمایندگان اضافه می‌کنید.</div>
-        <div id="adminSalesLedgerBox" style="max-height:190px;overflow-y:auto"></div>
+        <input id="adminSalesSearch" type="text" placeholder="🔍 جستجو در تراکنش‌های درآمد (آیدی، توضیح یا مبلغ)..." oninput="renderAdminSalesLedger()" style="margin-bottom:8px" />
+        <div id="adminSalesLedgerBox" style="max-height:240px;overflow-y:auto"></div>
       </div>
 
       <div id="topupBox" class="card" style="display:none">
@@ -956,12 +957,8 @@
           if (d.user.is_admin) {
             asCard.style.display = 'block';
             document.getElementById('adminSalesBalBig').innerText = `${(d.user.sales_balance || 0).toLocaleString()} تومان`;
-            const asBox = document.getElementById('adminSalesLedgerBox');
-            const sLed = d.sales_ledger || [];
-            asBox.innerHTML = sLed.length ? sLed.map(e => {
-              const pos = Number(e.delta || 0) >= 0;
-              return `<div class="info-row"><div><div>${e.note || 'درآمد'}</div><div class="muted" style="font-size:10.5px">${e.time_text || ''}</div></div><strong dir="ltr" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong></div>`;
-            }).join('') : '<div class="muted">تراکنش درآمدی ثبت نشده است.</div>';
+            state.adminSalesLedger = d.sales_ledger || [];
+            renderAdminSalesLedger();
           } else {
             asCard.style.display = 'none';
           }
@@ -1176,6 +1173,28 @@
         btn.disabled = false;
         btn.innerText = '📤 ثبت و بررسی تراکنش';
       }
+    }
+
+    function renderAdminSalesLedger() {
+      const asBox = document.getElementById('adminSalesLedgerBox');
+      if (!asBox) return;
+      const q = (document.getElementById('adminSalesSearch')?.value || '').trim().toLowerCase();
+      const all = state.adminSalesLedger || [];
+      const filtered = all.filter(e => {
+        if (!q) return true;
+        return String(e.note || '').toLowerCase().includes(q)
+          || String(e.delta || '').toLowerCase().includes(q)
+          || String(e.time_text || '').toLowerCase().includes(q);
+      });
+      const shown = q ? filtered : filtered.slice(0, 10);
+      let html = shown.length ? shown.map(e => {
+        const pos = Number(e.delta || 0) >= 0;
+        return `<div class="info-row"><div><div>${e.note || 'درآمد'}</div><div class="muted" style="font-size:10.5px">${e.time_text || ''}</div></div><strong dir="ltr" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong></div>`;
+      }).join('') : `<div class="muted">${q ? 'نتیجه‌ای یافت نشد.' : 'تراکنش درآمدی ثبت نشده است.'}</div>`;
+      if (!q && filtered.length > 10) {
+        html += `<div class="muted" style="font-size:11px;text-align:center;margin-top:6px">نمایش ۱۰ مورد از ${filtered.length} — برای بقیه جستجو کنید</div>`;
+      }
+      asBox.innerHTML = html;
     }
 
     function renderSubs() {
