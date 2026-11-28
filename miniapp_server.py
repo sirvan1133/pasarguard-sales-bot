@@ -599,6 +599,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(403, {"error": "دسترسی ادمین ندارید"})
             if path == "/vpnapp/api/admin/save_settings":
                 cur_cfg = bot.load_json(bot.SETTINGS_PATH)
+                old_trial_dom = str(cur_cfg.get("trial_sub_domain") or "").strip()
                 int_fields = ("base_price_per_gb", "bulk_threshold_gb", "trial_gb", "trial_hours", "trial_cooldown_days", "reminder_days", "reminder_pct", "max_pending_orders", "pending_alert_minutes", "reseller_price_per_gb", "reseller_min_gb", "reseller_max_gb_per_acc", "backup_interval_hours", "trusted_min_orders", "group_id")
                 float_fields = ("pct_under_threshold", "pct_over_threshold", "renew_discount_pct", "global_discount_pct", "referral_reward_pct")
                 bool_fields = ("trial_enabled", "force_join_enabled", "maintenance_mode", "backup_enabled")
@@ -620,7 +621,46 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     if opts:
                         cur_cfg["gb_options"] = opts
                 bot.save_json(bot.SETTINGS_PATH, cur_cfg)
-                return self._send_json(200, {"message": "✅ تمام تنظیمات با موفقیت ذخیره و اعمال شد"})
+                new_trial_dom = str(cur_cfg.get("trial_sub_domain") or "").strip()
+                extra_msg = ""
+                if new_trial_dom != old_trial_dom:
+                    import re
+                    dom = re.sub(r"^https?://", "", new_trial_dom.lower()).split("/")[0].split(":")[0]
+                    if not dom:
+                        Path("/etc/nginx/sites-enabled/trial-sub").unlink(missing_ok=True)
+                        subprocess.run(["systemctl", "reload", "nginx"], capture_output=True, timeout=10)
+                    elif re.match(r"^[a-z0-9.-]+\.[a-z]{2,}$", dom):
+                        p_url = str(bot.get_panel_config(env).get("panel_url") or "").strip().rstrip("/")
+                        p_host = re.sub(r"^https?://", "", p_url).split("/")[0].split(":")[0]
+                        if p_url and p_host:
+                            ng_txt = (
+                                "server {\n"
+                                "    listen 80;\n"
+                                "    listen [::]:80;\n"
+                                f"    server_name {dom};\n"
+                                "    location /sub/ {\n"
+                                f"        proxy_pass {p_url}/sub/;\n"
+                                "        proxy_ssl_server_name on;\n"
+                                f"        proxy_set_header Host {p_host};\n"
+                                "        proxy_set_header X-Real-IP $remote_addr;\n"
+                                "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
+                                "        proxy_set_header X-Forwarded-Proto $scheme;\n"
+                                "    }\n"
+                                "}\n"
+                            )
+                            Path("/etc/nginx/sites-available/trial-sub").write_text(ng_txt, encoding="utf-8")
+                            Path("/etc/nginx/sites-enabled/trial-sub").unlink(missing_ok=True)
+                            Path("/etc/nginx/sites-enabled/trial-sub").symlink_to("/etc/nginx/sites-available/trial-sub")
+                            if subprocess.run(["nginx", "-t"], capture_output=True, timeout=10).returncode == 0:
+                                subprocess.run(["systemctl", "reload", "nginx"], capture_output=True, timeout=10)
+                                c_res = subprocess.run(
+                                    ["certbot", "--nginx", "-d", dom, "--non-interactive", "--agree-tos", "--register-unsafely-without-email", "--redirect"],
+                                    capture_output=True, text=True, timeout=60,
+                                )
+                                extra_msg = " + گواهی SSL و Nginx دامنه تست خودکار تنظیم شد" if c_res.returncode == 0 else " + Nginx تنظیم شد (برای SSL، DNS را به IP سرور وصل کنید)"
+                            else:
+                                Path("/etc/nginx/sites-enabled/trial-sub").unlink(missing_ok=True)
+                return self._send_json(200, {"message": f"✅ تمام تنظیمات با موفقیت ذخیره شد{extra_msg}"})
             if path == "/vpnapp/api/admin/wallet_adjust":
                 t_uid = int(body.get("user_id") or 0)
                 delta = int(body.get("delta") or 0)
