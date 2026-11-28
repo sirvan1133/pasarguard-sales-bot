@@ -556,9 +556,13 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 sales_ords = [
                     o for o in appr_list
                     if int(o.get("created_at") or 0) >= reset_at
-                    and (o.get("type") == "topup" or o.get("pay_method") in ("card", "usdt", "card_miniapp", "usdt_miniapp"))
+                    and o.get("type") not in ("topup", "trial")
                 ]
-                appr_ords = [o for o in appr_list if int(o.get("created_at") or 0) >= appr_reset_at]
+                appr_ords = [
+                    o for o in appr_list
+                    if int(o.get("created_at") or 0) >= appr_reset_at
+                    and o.get("type") not in ("topup", "trial")
+                ]
                 user_total_tmn = sum(int(o.get("total_toman") or 0) for o in sales_ords if not _is_res_order(o))
                 res_total_tmn = sum(int(o.get("total_toman") or 0) for o in sales_ords if _is_res_order(o))
                 user_appr_cnt = sum(1 for o in appr_ords if not _is_res_order(o))
