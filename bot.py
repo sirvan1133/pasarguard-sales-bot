@@ -2051,6 +2051,19 @@ def send_qr_with_sub(token: str, chat_id: int, sub_url: str, caption: str, env: 
         tmp_path.unlink(missing_ok=True)
 
 
+def send_subscription_price(token: str, chat_id: int, order_id: str, username: str,
+                            total_toman: int, duration_fee: str = "") -> None:
+    try:
+        send_message(
+            token, chat_id,
+            f"🧾 <b>مبلغ اشتراک</b> · سفارش <code>{html.escape(order_id)}</code>\n"
+            f"🆔 <code>{html.escape(username)}</code>\n"
+            f"{duration_fee}💵 مبلغ بسته: <b>{total_toman:,} تومان</b>",
+        )
+    except Exception:
+        log.exception("Price message delivery failed for order %s", order_id)
+
+
 def send_purchase_subscription(
     token: str, chat_id: int, env: dict[str, str], user_id: int,
     order_id: str, username: str, sub_url: str, gb: int, months: int,
@@ -2066,8 +2079,6 @@ def send_purchase_subscription(
         f"🆔 نام کاربری: <code>{html.escape(username)}</code>\n"
         f"📦 حجم بسته: <b>{gb} گیگابایت</b>\n"
         f"⏳ مدت بسته: <b>{months} ماه</b>\n"
-        f"{duration_fee}"
-        f"💵 مبلغ بسته: <b>{price['total_toman']:,} تومان</b>\n"
         f"🔗 لینک ساب:\n<code>{html.escape(sub_url)}</code>"
     )
     try:
@@ -2078,6 +2089,7 @@ def send_purchase_subscription(
             send_message(token, chat_id, caption, env=env, user_id=user_id)
         except Exception:
             log.exception("Subscription delivery failed for order %s", order_id)
+    send_subscription_price(token, chat_id, order_id, username, price["total_toman"], duration_fee)
 
 
 def build_gb_keyboard(prefix: str = "buy", env: dict[str, str] | None = None) -> dict:
@@ -2753,6 +2765,7 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
         )
 
     send_qr_with_sub(token, order["user_id"], full_sub, caption, env, order["user_id"])
+    send_subscription_price(token, order["user_id"], order_id, uname, int(order.get("total_toman") or 0))
     grant_referral_reward(token, env, order["user_id"])
     return uname
 
@@ -4295,7 +4308,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             send_message(token, chat_id, f"❌ خطا در تمدید (مبلغ برگشت خورد): {html.escape(str(e))}", env=env, user_id=user_id)
         else:
             try:
-                send_qr_with_sub(token, chat_id, full_sub, f"✅ <b>تمدید نماینده انجام شد!</b>\n🆔 <code>{html.escape(renew_u)}</code> (+{gb}GB / +{months} ماه)\n👛 موجودی: <b>{new_bal:,} ت</b>\n<code>{html.escape(full_sub)}</code>", env, user_id)
+                send_qr_with_sub(token, chat_id, full_sub, f"✅ <b>تمدید نماینده انجام شد!</b>\n🆔 <code>{html.escape(renew_u)}</code> (+{gb}GB / +{months} ماه)\n<code>{html.escape(full_sub)}</code>", env, user_id)
+                send_subscription_price(token, chat_id, order_id, renew_u, cost)
             except Exception:
                 log.exception("Reseller order notification failed")
         return
@@ -4348,6 +4362,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             try:
                 edit_message(token, chat_id, msg_id, f"✅ اکانت <code>{html.escape(uname)}</code> ساخته شد (موجودی: <b>{new_bal:,} ت</b>).")
                 send_qr_with_sub(token, chat_id, full_sub, f"🎉 <b>اکانت نماینده آماده است!</b>\n🆔 <code>{html.escape(uname)}</code>\n📦 {gb}GB / {months} ماه\n\n<code>{html.escape(full_sub)}</code>", env, user_id)
+                send_subscription_price(token, chat_id, order_id, uname, cost)
             except Exception:
                 log.exception("Reseller order notification failed")
         return

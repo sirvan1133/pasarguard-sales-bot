@@ -1464,6 +1464,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         bot.send_qr_with_sub(token, uid, sub_url, f"✅ <b>پرداخت تتر تایید و سرویس فعال شد!</b>\n🆔 نام کاربری: <code>{html.escape(uname)}</code>\n🔗 لینک ساب:\n<code>{html.escape(sub_url)}</code>", env, uid)
                     except Exception:
                         pass
+                    bot.send_subscription_price(token, uid, oid, uname, int(p["total_toman"]))
                     return self._send_json(200, {"ok": True, "auto_approved": True, "order_id": oid, "message": f"✅ تراکنش تایید و سرویس {uname} فوری فعال شد!"})
                 if "شبکه" not in reason_tx and "خطا" not in reason_tx:
                     return self._send_json(400, {"error": f"❌ {reason_tx}"})
