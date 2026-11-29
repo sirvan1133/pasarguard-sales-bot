@@ -378,6 +378,15 @@
     .report-stack { display: grid; gap: 7px; }
     .report-entry { padding: 8px 10px; margin: 0; font-size: 12px; line-height: 1.65; }
     .report-entry strong, .report-entry span { display: block; }
+    .activity-item, .approved-order { padding: 7px 9px; border: 1px solid var(--card-border); border-radius: 10px; font-size: 11px; line-height: 1.5; }
+    .activity-item { margin-top: 5px; background: rgba(0,0,0,.15); }
+    .approved-order { margin-bottom: 5px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .approved-order > div { min-width: 0; overflow-wrap: anywhere; }
+    .approved-order .btn { flex: none; padding: 5px 7px; font-size: 10px; }
+    .report-ref { color: #93c5fd; }
+    .report-money { color: #86efac; }
+    .report-meta { color: #cbd5e1; }
+    .report-cancelled { color: #fda4af; }
     .profile-photo-card {
       position: relative;
       isolation: isolate;
@@ -2037,7 +2046,12 @@
         if (!admin.entries.length) appendReportText(card, 'span', 'فعالیتی با آیدی این ادمین ثبت نشده است.');
         for (const item of admin.entries) {
           const status = { approved: 'تأییدشده', reverted: 'لغوشده', rejected: 'ردشده' }[item.status] || item.status || '—';
-          appendReportText(card, 'span', `شارژ دستی · ${Number(item.amount).toLocaleString('fa-IR')} تومان · کاربر ${item.user_id} · ${status} · ${item.time} · #${item.order_id}`);
+          const entry = document.createElement('div');
+          entry.className = 'activity-item';
+          appendReportText(entry, 'strong', `شارژ دستی · ${Number(item.amount).toLocaleString('fa-IR')} تومان`, 'report-money');
+          appendReportText(entry, 'span', `کاربر ${item.user_id} · #${item.order_id}`, 'report-ref');
+          appendReportText(entry, 'span', `‏${status} · ${item.time}`, item.status === 'approved' ? 'report-meta' : 'report-cancelled');
+          card.append(entry);
         }
         activity.append(card);
       }
@@ -2083,10 +2097,10 @@
         ].filter(([, name]) => name)
           .map(([label, name]) => `<div class="muted">${label} <b dir="ltr">${String(name).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</b></div>`)
           .join('');
-        return `<div class="stat-box" style="margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+        return `<div class="approved-order">
           <div>
-            <div><strong dir="ltr">#${o.id}</strong> • <span class="muted">${typeLbl} (${pmLbl})</span></div>
-            <div class="muted" style="font-size:11.5px;margin-top:2px">کاربر: <span dir="ltr">${o.user_id}</span> | مبلغ: <strong>${Number(o.total_toman || 0).toLocaleString()} ت</strong> | ${o.time_text || ''}</div>
+            <div><strong class="report-ref" dir="ltr">#${o.id}</strong> · ${typeLbl} (${pmLbl})</div>
+            <div><strong class="report-money">${Number(o.total_toman || 0).toLocaleString('fa-IR')} تومان</strong> · <span class="report-meta">کاربر <b dir="ltr">${o.user_id}</b> · ${o.time_text || ''}</span></div>
             ${names}
           </div>
           <button class="btn btn-danger btn-sm" onclick="admRevertOrder('${o.id}', ${Number(o.total_toman || 0)})">🚫 لغو سفارش</button>
@@ -2107,8 +2121,9 @@
       } catch (e) { showToast('❌ ' + e.message); }
     }
 
-    function appendReportText(container, tag, value) {
+    function appendReportText(container, tag, value, className = '') {
       const item = document.createElement(tag);
+      item.className = className;
       item.textContent = value;
       container.append(item);
     }
