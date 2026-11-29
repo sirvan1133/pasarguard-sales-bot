@@ -999,6 +999,11 @@
     }
     function copyUid() { if (state.user.id) copyText(String(state.user.id)); }
 
+    function walletBalanceColor(value) {
+      const ratio = Math.min(1, Math.max(0, (Number(value) || 0) / 300000));
+      return `hsl(${Math.round(ratio * 142)}, 75%, 68%)`;
+    }
+
     async function loadBootstrap() {
       try {
         const d = await api('bootstrap');
@@ -1033,6 +1038,10 @@
         document.getElementById('topBal').innerText = balStr;
         document.getElementById('homeBal').innerText = `${(d.user.balance || 0).toLocaleString()} ت`;
         document.getElementById('walletBalBig').innerText = balStr;
+        const balanceColor = walletBalanceColor(d.user.balance);
+        for (const id of ['topBal', 'homeBal', 'walletBalBig']) {
+          document.getElementById(id).style.color = balanceColor;
+        }
         const asCard = document.getElementById('adminSalesWalletCard');
         if (asCard) {
           if (d.user.is_admin) {
