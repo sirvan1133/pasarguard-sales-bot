@@ -464,9 +464,11 @@
 
   <div id="qrModal" class="modal-bg" onclick="if(event.target===this) closeQr()">
     <div class="modal-card">
-      <h3 style="margin:0 0 10px;font-size:15px">📱 اسکن QR اشتراک</h3>
-      <img id="qrImg" src="" alt="QR" style="width:220px;height:220px;border-radius:14px;background:#fff;padding:6px" />
-      <p id="qrSubUrl" class="muted" style="word-break:break-all;margin:10px 0"></p>
+      <h3 style="margin:0 0 10px;font-size:15px">📱 اطلاعات اشتراک</h3>
+      <img id="qrImg" alt="QR اشتراک" style="width:160px;max-width:100%;aspect-ratio:1;border-radius:14px;background:#fff;padding:6px" />
+      <p id="qrSubDetails" class="stat-box" style="white-space:pre-line;text-align:start;font-size:12px;margin:8px 0"></p>
+      <p id="qrSubUrl" dir="ltr" class="muted" style="word-break:break-all;margin:8px 0"></p>
+      <button type="button" class="btn btn-primary btn-sm" style="width:100%;margin-bottom:6px" onclick="shareQrSubscription()">ارسال در تلگرام</button>
       <div class="btn-row">
         <button class="btn btn-primary btn-sm" style="flex:1" onclick="copyText(document.getElementById('qrSubUrl').innerText)">📋 کپی لینک</button>
         <button class="btn btn-sm" style="flex:1" onclick="closeQr()">بستن</button>
@@ -1569,7 +1571,7 @@
     function renderSubs() {
       const box = document.getElementById('subsList');
       if (!state.subs.length) { box.innerHTML = '<div class="muted">هنوز اشتراکی ندارید.</div>'; return; }
-      box.innerHTML = state.subs.map(s => {
+      box.innerHTML = state.subs.map((s, index) => {
         const pct = s.limit_gb > 0 ? Math.min(100, Math.round((s.used_gb / s.limit_gb) * 100)) : 0;
         const stBadge = s.status === 'active' ? '<span class="badge b-open">فعال</span>' : `<span class="badge b-closed">${s.status || 'نامشخص'}</span>`;
         return `
@@ -1583,7 +1585,7 @@
             </div>
             <div class="prog-wrap"><div class="prog-bar" style="width:${pct}%"></div></div>
             <div class="btn-row" style="margin-top:8px">
-              <button class="btn btn-sm btn-primary" onclick="openQr('${s.sub_url}')">📱 QR و لینک</button>
+              <button class="btn btn-sm btn-primary" onclick="openQr(${index})" ${s.sub_url ? '' : 'disabled'}>📱 QR و لینک</button>
               <button class="btn btn-sm" onclick="startRenew('${s.username}')">🔄 تمدید</button>
               <button class="btn btn-sm" onclick="revokeSub('${s.username}')">🔑 تغییر ساب</button>
               ${state.isReseller && Number(s.used_gb || 0) <= 1 && !String(s.username || '').startsWith('trial') ? `<button class="btn btn-danger btn-sm" onclick="deleteResellerSub('${s.username}')">🗑 حذف و برگشت وجه</button>` : ''}
@@ -1657,10 +1659,33 @@
       calcPrice();
     }
 
-    function openQr(url) {
+    function openQr(index) {
+      const sub = state.subs[index];
+      const url = sub?.sub_url;
+      if (!url) return;
+      const labels = { active: 'فعال', disabled: 'غیرفعال', expired: 'منقضی', limited: 'اتمام حجم', on_hold: 'در انتظار فعال‌سازی' };
+      const format = value => Number(value).toLocaleString('fa-IR');
+      const remaining = sub.rem_gb ?? Math.max(0, Number(sub.limit_gb) - Number(sub.used_gb || 0));
+      const details = [
+        `🆔 شناسه اشتراک: ${sub.username}`,
+        `وضعیت: ${labels[sub.status] || sub.status || 'نامشخص'}`,
+        `حجم: ${sub.limit_gb > 0 ? format(sub.limit_gb) + ' گیگابایت' : 'نامحدود'}`,
+        `مصرف: ${format(sub.used_gb || 0)} گیگابایت`,
+        `حجم باقی‌مانده: ${sub.limit_gb > 0 ? format(remaining) + ' گیگابایت' : 'نامحدود'}`,
+        `انقضا: ${sub.expire_text || 'نامشخص'}${sub.rem_days != null ? ' (' + format(sub.rem_days) + ' روز باقی‌مانده)' : ''}`,
+      ].join('\n');
+      document.getElementById('qrSubDetails').textContent = details;
       document.getElementById('qrImg').src = '/vpnapp/api/qr?text=' + encodeURIComponent(url);
       document.getElementById('qrSubUrl').innerText = url;
       document.getElementById('qrModal').classList.add('show');
+    }
+    function shareQrSubscription() {
+      const url = document.getElementById('qrSubUrl').textContent;
+      if (!url) return;
+      const details = document.getElementById('qrSubDetails').textContent;
+      const shareUrl = 'https://t.me/share/url?' + new URLSearchParams({ url, text: details });
+      if (tg?.openTelegramLink) tg.openTelegramLink(shareUrl);
+      else window.open(shareUrl, '_blank', 'noopener,noreferrer');
     }
     function closeQr() { document.getElementById('qrModal').classList.remove('show'); }
     function importSub(app, url) {
