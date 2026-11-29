@@ -746,22 +746,17 @@
       </div>
 
       <div class="card" aria-labelledby="admSalesHeading">
-        <div class="card-title" id="admSalesHeading"><span>📊 گزارش فروش</span></div>
+        <div class="card-title" id="admSalesHeading"><span>📊 گزارش فروش نمایندگان</span></div>
         <div class="stat-box" style="padding:12px 14px">
           <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:10px">
             <div>
-              <div class="lbl">💰 فروش کل</div>
+              <div class="lbl">💰 فروش نمایندگان</div>
               <div class="val" id="admTotal" style="font-size:16px;overflow-wrap:anywhere">0 ت</div>
             </div>
             <div>
               <div class="lbl">✅ سفارش‌های تأییدشده</div>
               <div class="val" id="admAppr" style="font-size:16px">0</div>
             </div>
-          </div>
-          <div class="muted" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:6px 10px;align-items:center;font-size:12px;border-top:1px solid rgba(255,255,255,.08);padding-top:8px">
-            <span></span><span>فروش</span><span>سفارش</span>
-            <span>ادمین / کاربران</span><strong id="admTotalUsers">0 ت</strong><strong id="admApprUsers">0</strong>
-            <span>نمایندگان</span><strong id="admTotalResellers">0 ت</strong><strong id="admApprResellers">0</strong>
           </div>
           <div class="muted" style="display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;border-top:1px solid rgba(255,255,255,.08);margin-top:9px;padding-top:8px">
             <span>🟢 نمایندگان فعال <strong id="admActiveResCnt" style="color:#34e3a1">0</strong></span>
@@ -1761,13 +1756,9 @@
         document.getElementById('homeUsersCnt').innerText = (adm.users_count || 0).toLocaleString();
       }
       document.getElementById('admDemoBanner').style.display = usr.is_demo ? 'block' : 'none';
-      document.getElementById('admTotal').innerText = `${(adm.total_toman || 0).toLocaleString()} ت`;
-      document.getElementById('admTotalUsers').innerText = `${(adm.user_total_toman || 0).toLocaleString()} ت`;
-      document.getElementById('admTotalResellers').innerText = `${(adm.reseller_total_toman || 0).toLocaleString()} ت`;
+      document.getElementById('admTotal').innerText = `${(adm.reseller_total_toman || 0).toLocaleString()} ت`;
       document.getElementById('admPend').innerText = adm.pending_count || 0;
-      document.getElementById('admAppr').innerText = (adm.approved_count || 0).toLocaleString();
-      document.getElementById('admApprUsers').innerText = (adm.user_approved_count || 0).toLocaleString();
-      document.getElementById('admApprResellers').innerText = (adm.reseller_approved_count || 0).toLocaleString();
+      document.getElementById('admAppr').innerText = (adm.reseller_approved_count || 0).toLocaleString();
       const arcEl = document.getElementById('admActiveResCnt');
       const ircEl = document.getElementById('admInactiveResCnt');
       if (arcEl) arcEl.innerText = ((adm.resellers || []).length).toLocaleString();
