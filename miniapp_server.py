@@ -584,24 +584,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         m["time_text"] = fmt_ts(int(m.get("ts", 0)))
                 reset_at = int(cfg.get("sales_reset_at") or 0)
                 appr_reset_at = int(cfg.get("approved_reset_at") or 0)
-                res_all = bot.load_json(bot.RESELLERS_PATH)
-                def _is_res_order(o: dict) -> bool:
-                    uid_s = str(o.get("user_id") or "")
-                    return (uid_s in res_all) or str(o.get("type") or "").startswith("reseller_")
-                sales_ords = [
-                    o for o in appr_list
-                    if int(o.get("created_at") or 0) >= reset_at
-                    and o.get("type") not in ("topup", "trial")
-                ]
-                appr_ords = [
-                    o for o in appr_list
-                    if int(o.get("created_at") or 0) >= appr_reset_at
-                    and o.get("type") not in ("topup", "trial")
-                ]
-                user_total_tmn = sum(int(o.get("total_toman") or 0) for o in sales_ords if not _is_res_order(o))
-                res_total_tmn = sum(int(o.get("total_toman") or 0) for o in sales_ords if _is_res_order(o))
-                user_appr_cnt = sum(1 for o in appr_ords if not _is_res_order(o))
-                res_appr_cnt = sum(1 for o in appr_ords if _is_res_order(o))
+                totals = bot.admin_sales_totals(all_orders, cfg, bot.load_json(bot.RESELLERS_PATH))
+                user_total_tmn = totals["user_total_toman"]
+                res_total_tmn = totals["reseller_total_toman"]
+                user_appr_cnt = totals["user_approved_count"]
+                res_appr_cnt = totals["reseller_approved_count"]
                 appr_recent = [
                     {
                         "id": o.get("id"),
@@ -623,7 +610,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "pending_count": len(pend_list),
                     "approved_orders": appr_recent,
                     "finance_review_orders": bot.finance_review_orders(all_orders),
-                    "approved_count": len(appr_ords),
+                    "approved_count": user_appr_cnt + res_appr_cnt,
                     "user_approved_count": user_appr_cnt,
                     "reseller_approved_count": res_appr_cnt,
                     "total_toman": user_total_tmn + res_total_tmn,

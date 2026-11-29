@@ -2106,6 +2106,25 @@ def finance_review_orders(orders: dict) -> list[dict]:
     ]
 
 
+def admin_sales_totals(orders: dict, settings: dict, resellers: dict) -> dict[str, int]:
+    result = {"user_total_toman": 0, "reseller_total_toman": 0,
+              "user_approved_count": 0, "reseller_approved_count": 0}
+    sales_since = int(settings.get("sales_reset_at") or 0)
+    count_since = int(settings.get("approved_reset_at") or 0)
+    for order in orders.values():
+        if order.get("status") not in ("approved", "reverting") or order.get("type") in ("topup", "trial"):
+            continue
+        is_reseller = (str(order.get("user_id") or "") in resellers
+                       or str(order.get("type") or "").startswith("reseller_"))
+        prefix = "reseller" if is_reseller else "user"
+        created = int(order.get("created_at") or 0)
+        if created >= sales_since:
+            result[f"{prefix}_total_toman"] += int(order.get("total_toman") or 0)
+        if created >= count_since:
+            result[f"{prefix}_approved_count"] += 1
+    return result
+
+
 def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: int | None = None) -> None:
     cfg = get_settings(env)
     orders = load_json(ORDERS_PATH)
@@ -2114,10 +2133,9 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
     pending = sum(1 for o in orders.values() if o.get("status") == "pending")
     approved = [o for o in orders.values() if o.get("status") == "approved"]
     bot_subs = len({o.get("panel_username") for o in approved if o.get("panel_username")})
-    reset_at = int(cfg.get("sales_reset_at") or 0)
-    appr_reset_at = int(cfg.get("approved_reset_at") or 0)
-    total_tmn = sum(int(o.get("total_toman", 0)) for o in approved if int(o.get("created_at") or 0) >= reset_at)
-    approved_cnt = sum(1 for o in approved if int(o.get("created_at") or 0) >= appr_reset_at)
+    totals = admin_sales_totals(orders, cfg, load_json(RESELLERS_PATH))
+    total_tmn = totals["user_total_toman"] + totals["reseller_total_toman"]
+    approved_cnt = totals["user_approved_count"] + totals["reseller_approved_count"]
     tenant = is_tenant_bot(env)
     if tenant:
         up_bal = get_upstream_balance(env)
