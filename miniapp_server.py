@@ -81,40 +81,16 @@ def _build_resellers_summary(env: dict[str, str], active_only: bool = True) -> l
             continue
         uid_int = int(k) if str(k).isdigit() else 0
         u_rec = users_map.get(str(k), {})
-        acc_orders = [
-            o for o in orders_map.values()
-            if str(o.get("user_id")) == str(k)
-            and o.get("status") == "approved"
-            and o.get("type") not in ("topup", "trial")
-        ]
-        ord_cnt = len(acc_orders)
-        ord_gb = sum(int(o.get("gb") or 0) for o in acc_orders)
-        ord_tmn = sum(int(o.get("total_toman") or 0) for o in acc_orders)
-        sub_users = 0
-        sub_sales = 0
-        t_dir = bot.TENANTS_DIR / str(k)
-        if t_dir.exists():
-            t_users = bot.load_json(t_dir / "users.json")
-            t_orders = bot.load_json(t_dir / "orders.json")
-            sub_users = len(t_users)
-            sub_sales = sum(
-                int(o.get("total_toman") or 0)
-                for o in t_orders.values()
-                if o.get("status") == "approved" and o.get("type") != "trial"
-            )
         out.append({
+            **bot.reseller_account_stats(k, orders_map),
             "user_id": k,
             "username": u_rec.get("username") or "",
             "balance": bot.get_wallet_balance(uid_int) if uid_int else 0,
             "custom_price_per_gb": v.get("price_per_gb"),
             "effective_price_per_gb": bot.get_reseller_price_per_gb(uid_int, env) if uid_int else 0,
-            "accounts_created": max(int(v.get("accounts_created", 0)), ord_cnt),
-            "total_gb_sold": max(int(v.get("total_gb_sold", 0)), ord_gb),
-            "total_spent_toman": ord_tmn,
             "sub_bot_username": v.get("sub_bot_username") or "",
-            "sub_bot_users_count": sub_users,
             "users_suspended": bool(controls.get(k)),
-            "sub_bot_sales_toman": sub_sales,
+            "suspended_count": len(controls.get(k) or {}),
         })
     return out
 

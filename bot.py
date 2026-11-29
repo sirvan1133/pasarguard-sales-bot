@@ -2162,6 +2162,32 @@ def show_admin_wallet_user(token: str, chat_id: int, env: dict[str, str], target
         send_message(token, chat_id, txt, reply_markup=kb)
 
 
+def reseller_account_stats(uid: str, orders: dict) -> dict:
+    approved = [order for order in orders.values()
+                if str(order.get("user_id")) == uid and order.get("status") == "approved"]
+    purchases = [order for order in approved if order.get("type") not in ("topup", "trial")]
+    subscriptions = {
+        name for order in purchases
+        for name in [order.get("panel_username"), *(order.get("panel_usernames") or [])]
+        if name
+    }
+    child = TENANTS_DIR / uid
+    child_users = {}
+    child_orders = {}
+    if uid.isascii() and uid.isdecimal() and child.is_dir() and not child.is_symlink():
+        child_users = load_json(child / "users.json")
+        child_orders = load_json(child / "orders.json")
+    return {
+        "topup_toman": sum(int(order.get("total_toman") or 0) for order in approved if order.get("type") == "topup"),
+        "accounts_created": len(subscriptions),
+        "total_gb_sold": sum(int(order.get("gb") or 0) for order in purchases),
+        "total_spent_toman": sum(int(order.get("total_toman") or 0) for order in purchases),
+        "sub_bot_users_count": sum(str(user).isdecimal() for user in child_users),
+        "sub_bot_sales_toman": sum(int(order.get("total_toman") or 0) for order in child_orders.values()
+                                   if order.get("status") == "approved" and order.get("type") not in ("topup", "trial")),
+    }
+
+
 def reseller_user_controls() -> dict:
     return load_json(DATA_DIR / "reseller-user-controls.json")
 
@@ -5048,41 +5074,81 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             edit_message(token, chat_id, msg_id, f"آیا کاربران نماینده <code>{reseller}</code> غیرفعال شوند؟",
                          reply_markup={"inline_keyboard": [[
                              {"text": "⛔ تأیید غیرفعال‌سازی", "callback_data": f"adm_rst_off:{reseller}"},
-                             {"text": "انصراف", "callback_data": "adm_resellers"},
+                             {"text": "انصراف", "callback_data": f"adm_res_view:{reseller}"},
                          ]]})
             return
-        result = set_reseller_users_status(env, int(reseller), "active" if action == "adm_rst_on" else "disabled")
+        try:
+            result = set_reseller_users_status(env, int(reseller), "active" if action == "adm_rst_on" else "disabled")
+        except (ValueError, OSError) as exc:
+            result = str(exc)
         edit_message(token, chat_id, msg_id, html.escape(result), reply_markup={"inline_keyboard": [[
-            {"text": "💼 مدیریت نمایندگان", "callback_data": "adm_resellers"},
+            {"text": "بازگشت به نماینده", "callback_data": f"adm_res_view:{reseller}"},
         ]]})
         return
 
 
-    if data == "adm_resellers":
+    if data.startswith("adm_res_view:"):
+        if user_id not in get_admin_ids(env):
+            return
+        uid = data.split(":", 1)[1]
+        record = load_json(RESELLERS_PATH).get(uid)
+        if not uid.isascii() or not uid.isdecimal() or not record:
+            return
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        stats = reseller_account_stats(uid, load_json(ORDERS_PATH))
+        username = load_json(USERS_PATH).get(uid, {}).get("username")
+        title = f"@{html.escape(username)} · " if username else ""
+        balance = get_wallet_balance(int(uid))
+        rate = record.get("price_per_gb") or get_settings(env)["reseller_price_per_gb"]
+        suspended = len(reseller_user_controls().get(uid) or {})
+        status = "فعال" if record.get("active") else "غیرفعال"
+        lines = [
+            f"💼 <b>{title}{uid}</b> | {status}",
+            f"\n<b>حساب مالی</b>\nموجودی: {balance:,} تومان\nکل شارژ تأییدشده: {stats['topup_toman']:,} تومان",
+            f"خرید اشتراک: {stats['total_spent_toman']:,} تومان\nتعرفه: {int(rate):,} تومان/گیگ",
+            f"\n<b>کاربران و اشتراک‌ها</b>\nاشتراک ثبت‌شده: {stats['accounts_created']:,}\nتعلیق‌شده توسط مدیریت: {suspended:,}",
+        ]
+        if record.get("sub_bot_username"):
+            lines.append(f"ربات اختصاصی: @{html.escape(record['sub_bot_username'])}\nکاربران ربات: {stats['sub_bot_users_count']:,}\nفروش ربات: {stats['sub_bot_sales_toman']:,} تومان")
+        rows = [[{"text": "⛔ غیرفعال‌سازی کاربران", "callback_data": f"adm_rst_ask:{uid}"}]]
+        if suspended:
+            rows.append([{"text": "✅ فعال‌سازی کاربران", "callback_data": f"adm_rst_on:{uid}"}])
+        if record.get("active"):
+            rows.append([{"text": "لغو نمایندگی", "callback_data": f"adm_res_off:{uid}"}])
+        rows.append([{"text": "بازگشت به نمایندگان", "callback_data": "adm_resellers"}])
+        edit_message(token, chat_id, msg_id, "\n".join(lines), reply_markup={"inline_keyboard": rows})
+        return
+
+    if data == "adm_resellers" or data.startswith("adm_resellers:"):
         if user_id not in get_admin_ids(env):
             return
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         with resellers_lock:
             res_all = load_json(RESELLERS_PATH)
-        lines = ["💼 <b>مدیریت نمایندگان:</b>\n"]
+        users = load_json(USERS_PATH)
+        entries = sorted((uid for uid in res_all if uid.isascii() and uid.isdecimal()),
+                         key=lambda uid: (not res_all[uid].get("active"), uid))
+        active_count = sum(bool(res_all[uid].get("active")) for uid in entries)
+        page_count = max(1, (len(entries) + 7) // 8)
+        page = min(page_count - 1, int(data.partition(":")[2] or 0))
         kb_rows = [[{"text": "➕ افزودن نماینده با آیدی", "callback_data": "adm_res_add"}]]
-        active_list = [(k, v) for k, v in res_all.items() if v.get("active")]
-        if not active_list:
-            lines.append("هنوز نمایندهٔ فعالی ثبت نشده است.")
-        else:
-            for uid_s, r in active_list[:15]:
-                bal = get_wallet_balance(int(uid_s))
-                ppg = r.get("price_per_gb") or get_settings(env)["reseller_price_per_gb"]
-                lines.append(f"• <code>{uid_s}</code> | تعرفه: {int(ppg):,} ت | کیف‌پول: {bal:,} ت | فروش: {r.get('total_gb_sold', 0)}GB")
-                kb_rows.append([{"text": f"🚫 لغو نمایندگی {uid_s}", "callback_data": f"adm_res_off:{uid_s}"}])
-        controls = reseller_user_controls()
-        for uid_s in res_all:
-            suspended = bool(controls.get(uid_s))
-            label = "✅ فعال‌سازی یوزرها" if suspended else "⛔ غیرفعال‌سازی یوزرها"
-            action = "adm_rst_on" if suspended else "adm_rst_ask"
-            kb_rows.append([{"text": f"{label} · {uid_s}", "callback_data": f"{action}:{uid_s}"}])
+        for uid in entries[page * 8:(page + 1) * 8]:
+            username = users.get(uid, {}).get("username")
+            marker = "🟢" if res_all[uid].get("active") else "⚪"
+            label = f"@{username} · {uid}" if username else uid
+            kb_rows.append([{"text": f"{marker} {label}", "callback_data": f"adm_res_view:{uid}"}])
+        navigation = []
+        if page > 0:
+            navigation.append({"text": "قبلی", "callback_data": f"adm_resellers:{page - 1}"})
+        if page + 1 < page_count:
+            navigation.append({"text": "بعدی", "callback_data": f"adm_resellers:{page + 1}"})
+        if navigation:
+            kb_rows.append(navigation)
         kb_rows.append([{"text": "🔙 بازگشت به پنل", "callback_data": "adm_refresh"}])
-        edit_message(token, chat_id, msg_id, "\n".join(lines), reply_markup={"inline_keyboard": kb_rows})
+        title = f"💼 <b>مدیریت نمایندگان</b>\n\nفعال: {active_count} | غیرفعال: {len(entries) - active_count}"
+        if page_count > 1:
+            title += f"\nصفحه {page + 1} از {page_count}"
+        edit_message(token, chat_id, msg_id, title, reply_markup={"inline_keyboard": kb_rows})
         return
 
     if data == "adm_res_add":

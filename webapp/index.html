@@ -2017,6 +2017,13 @@
       if (pDel) pDel.style.display = state.admResTab === 'deleted' ? 'block' : 'none';
     }
 
+    function resellerUserActions(r) {
+      const uid = String(r.user_id);
+      if (!/^\d+$/.test(uid)) return '';
+      return `<button class="btn btn-dark btn-sm" onclick="admResellerUsersStatus('${uid}', 'disabled')">⛔ غیرفعال‌سازی کاربران</button>
+        ${r.users_suspended ? `<button class="btn btn-success btn-sm" onclick="admResellerUsersStatus('${uid}', 'active')">✅ فعال‌سازی کاربران</button>` : ''}`;
+    }
+
     function renderResellersTabs() {
       const q = (document.getElementById('admResSearch')?.value || '').trim().toLowerCase().replace(/^@/, '');
       const actAll = state.admActiveResellers || [];
@@ -2042,22 +2049,30 @@
           const safeSubU = String(r.sub_bot_username || '').replace(/[<>&"]/g, '');
           const uname = safeU ? ` (@${safeU})` : '';
           const rateTxt = r.custom_price_per_gb ? `${Number(r.custom_price_per_gb).toLocaleString()} ت (ویژه)` : `${Number(r.effective_price_per_gb || 0).toLocaleString()} ت (پیش‌فرض)`;
+          const format = value => Number(value || 0).toLocaleString('fa-IR');
           const subBotLine = safeSubU
-            ? `<div class="muted" style="font-size:11.5px;margin-top:3px">🤖 ربات @${safeSubU} • 👥 ${Number(r.sub_bot_users_count || 0).toLocaleString()} کاربر • 💰 فروش ربات: ${Number(r.sub_bot_sales_toman || 0).toLocaleString()} ت</div>`
+            ? `<div class="muted">ربات <b dir="ltr">@${safeSubU}</b> · ${format(r.sub_bot_users_count)} کاربر</div>
+               <div class="muted">فروش ربات <strong>${format(r.sub_bot_sales_toman)} تومان</strong></div>`
             : '';
-          return `<div class="stat-box" style="margin-bottom:8px;padding:10px 12px">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-              <div><strong dir="ltr">${r.user_id}</strong><span class="muted">${uname}</span></div>
-              <div style="display:flex;gap:4px">
-                <button class="btn ${r.users_suspended ? 'btn-success' : 'btn-dark'} btn-sm" onclick="admResellerUsersStatus(${r.user_id}, '${r.users_suspended ? 'active' : 'disabled'}')">${r.users_suspended ? '✅ فعال‌سازی یوزرها' : '⛔ غیرفعال‌سازی یوزرها'}</button>
-                <button class="btn btn-danger btn-sm" onclick="admDelReseller(${r.user_id})">🗑</button>
-              </div>
+          return `<div class="stat-box" style="margin-bottom:12px;padding:14px;display:grid;gap:10px">
+            <div><strong dir="ltr">${Number(r.user_id)}</strong><span class="muted">${uname}</span></div>
+            <div class="stat-box" style="display:grid;gap:5px">
+              <strong>حساب مالی</strong>
+              <div class="muted">موجودی <strong>${format(r.balance)} تومان</strong></div>
+              <div class="muted">کل شارژ تأییدشده <strong>${format(r.topup_toman)} تومان</strong></div>
+              <div class="muted">خرید اشتراک <strong>${format(r.total_spent_toman)} تومان</strong></div>
+              <div class="muted">تعرفه هر گیگ <strong>${rateTxt}</strong></div>
             </div>
-            <div class="muted" style="font-size:12px;margin-top:5px;line-height:1.7">
-              💵 تعرفه: <strong>${rateTxt}</strong> | 👛 کیف پول: <strong>${Number(r.balance || 0).toLocaleString()} ت</strong><br/>
-              📦 اکانت‌ها: <strong>${Number(r.accounts_created || 0).toLocaleString()}</strong> (${Number(r.total_gb_sold || 0).toLocaleString()} GB) | 💳 مبلغ خرید: <strong>${Number(r.total_spent_toman || 0).toLocaleString()} ت</strong>
+            <div class="stat-box" style="display:grid;gap:5px">
+              <strong>کاربران و اشتراک‌ها</strong>
+              <div class="muted">${format(r.accounts_created)} اشتراک ثبت‌شده · ${format(r.total_gb_sold)} گیگ خریداری‌شده</div>
+              ${r.users_suspended ? `<div class="muted">${format(r.suspended_count)} اشتراک تعلیق‌شده</div>` : ''}
+              ${subBotLine}
             </div>
-            ${subBotLine}
+            <div class="btn-row" style="flex-wrap:wrap">
+              ${resellerUserActions(r)}
+              <button class="btn btn-danger btn-sm" onclick="admDelReseller(${Number(r.user_id)})">لغو نمایندگی</button>
+            </div>
           </div>`;
         }).join('') : `<div class="muted">${q ? 'نتیجه‌ای یافت نشد.' : 'نماینده‌ای ثبت نشده است.'}</div>`;
         if (!q && actFiltered.length > 5) {
@@ -2078,7 +2093,7 @@
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
               <div><strong dir="ltr">${r.user_id}</strong><span class="muted">${uname}</span><div class="muted" style="font-size:11px">${r.accounts_created || 0} اکانت (${r.total_gb_sold || 0} GB)</div></div>
               <div style="display:flex;gap:4px;flex-wrap:wrap">
-                <button class="btn ${r.users_suspended ? 'btn-success' : 'btn-dark'} btn-sm" onclick="admResellerUsersStatus(${r.user_id}, '${r.users_suspended ? 'active' : 'disabled'}')">${r.users_suspended ? '✅ فعال‌سازی یوزرها' : '⛔ غیرفعال‌سازی یوزرها'}</button>
+                ${resellerUserActions(r)}
                 <button class="btn btn-success btn-sm" onclick="admRestoreReseller(${r.user_id}, '${ppgArg}')">♻️ بازگردانی</button>
               </div>
             </div>
