@@ -2386,7 +2386,8 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
         rate_s = "خطا"
     trial_s = f"فعال ({cfg['trial_gb']}GB / {cfg['trial_hours']}h / هر {cfg['trial_cooldown_days']} روز)" if cfg.get("trial_enabled", True) else "غیرفعال"
     fj_s = f"فعال ({cfg['force_join_channel']})" if cfg.get("force_join_enabled") else "غیرفعال"
-    cm_s = "تأیید دستی"
+    cm_map = {"all": "فوری برای همه + بررسی بعدی", "trusted": "فوری فقط مشتریان قدیمی", "off": "تایید دستی"}
+    cm_s = cm_map.get(str(cfg.get("card_instant_mode", "all")), "فوری برای همه + بررسی بعدی")
     maint_s = "🔴 فعال (فروش متوقف)" if cfg.get("maintenance_mode") else "🟢 غیرفعال"
     bkp_s = f"فعال (هر {cfg['backup_interval_hours']}h)" if cfg.get("backup_enabled", True) else "غیرفعال"
     bkp_tok_s = "تنظیم‌شده" if str(cfg.get("backup_bot_token") or "").strip() else "ربات اصلی"
@@ -2478,7 +2479,8 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
             [{"text": "🆔 آیدی مقصد بکاپ", "callback_data": "adm_set:backup_chat_id"}],
         ])
     kb_rows.extend([
-        [{"text": "📦 بسته‌های حجم پیش‌فرض", "callback_data": "adm_set:gb_options"}],
+        [{"text": "📦 بسته‌های حجم پیش‌فرض", "callback_data": "adm_set:gb_options"}, {"text": "⚡ حالت کارت‌به‌کارت", "callback_data": "adm_cycle_card_mode"}],
+        [{"text": "🏅 حداقل خرید مشتری قدیمی", "callback_data": "adm_set:trusted_min_orders"}],
         [{"text": "🛠 روشن/خاموش تعمیر", "callback_data": "adm_toggle_maint"}, {"text": "📝 متن پیام تعمیر", "callback_data": "adm_set:maintenance_msg"}],
         [{"text": "⏰ هشدار سفارش معوق", "callback_data": "adm_set:pending_alert_minutes"}],
         [{"text": f"🎛 حالت منو: { {'both': 'کیبورد + شیشه‌ای', 'inline': 'فقط شیشه‌ای', 'keyboard': 'فقط کیبوردی'}.get(get_user_menu_mode(0, env), 'فقط شیشه‌ای') }", "callback_data": "menu_mode"}],
@@ -2578,7 +2580,7 @@ def show_invoice(
             for n in (1, 2, 5, 10, 20)
         ])
     if qty == 1:
-        card_lbl = "💳 پرداخت کارت‌به‌کارت"
+        card_lbl = "💳 پرداخت کارت‌به‌کارت (فعال‌سازی آنی)" if get_settings(env).get("card_instant_mode", "all") != "off" else "💳 پرداخت کارت‌به‌کارت"
         pay_rows.extend([
             [{"text": card_lbl, "callback_data": f"pay:card:{inv_id}"}],
             [{"text": "🪙 پرداخت تتر (BEP20 - تایید خودکار)", "callback_data": f"pay:usdt:{inv_id}"}],
@@ -2640,6 +2642,26 @@ def grant_referral_reward(token: str, env: dict[str, str], buyer_id: int) -> Non
         )
     except Exception as e:
         log.warning("Failed to notify referrer %s: %s", ref_id, e)
+
+
+def is_card_instant_eligible(env: dict[str, str], user_id: int, exclude_order_id: str = "") -> bool:
+    """Return True if card_instant_mode allows instant activation for user_id."""
+    cfg = get_settings(env)
+    card_mode = str(cfg.get("card_instant_mode", "all"))
+    if card_mode == "all":
+        return True
+    if card_mode == "trusted":
+        min_ok = max(1, int(cfg.get("trusted_min_orders", 1)))
+        with orders_lock:
+            ok_cnt = sum(
+                1 for o in load_json(ORDERS_PATH).values()
+                if int(o.get("user_id") or 0) == int(user_id)
+                and o.get("status") == "approved"
+                and o.get("id") != exclude_order_id
+                and o.get("type") != "trial"
+            )
+        return ok_cnt >= min_ok
+    return False
 
 
 def wallet_topup_message(amount: int, balance: int) -> str:
@@ -2865,6 +2887,66 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
         orders[order_id] = order
         save_json(ORDERS_PATH, orders)
 
+    auto_note = ""
+    cfg = get_settings(env)
+    card_mode = str(cfg.get("card_instant_mode", "all"))
+    if not is_topup and pay_method == "card" and card_mode in ("all", "trusted"):
+        is_trusted = True
+        if card_mode == "trusted":
+            min_ok = max(1, int(cfg.get("trusted_min_orders", 1)))
+            with orders_lock:
+                ok_cnt = sum(
+                    1 for o in load_json(ORDERS_PATH).values()
+                    if o.get("user_id") == user_id and o.get("status") == "approved" and o.get("id") != order_id and o.get("type") != "trial"
+                )
+                is_trusted = ok_cnt >= min_ok
+        if is_trusted:
+            with orders_lock:
+                orders = load_json(ORDERS_PATH)
+                if orders.get(order_id, {}).get("status") != "pending":
+                    return
+                orders[order_id]["status"] = "processing"
+                orders[order_id]["audit_status"] = "pending_review"
+                save_json(ORDERS_PATH, orders)
+            try:
+                uname = fulfill_approved_order(token, env, order_id, order)
+                type_label = "👛 شارژ کیف پول" if is_topup else (f"🔄 تمدید (<code>{html.escape(target_username)}</code>)" if is_renew else "🛒 خرید جدید")
+                plan_line = "📦 پلن: <b>شارژ کیف پول</b>\n" if is_topup else f"📦 پلن: <b>{gb} گیگ / {months} ماه</b>\n"
+                audit_cap = (
+                    f"⚡ <b>فعال‌سازی فوری کارت‌به‌کارت #{order_id} (نیازمند بررسی واریز)</b>\n\n"
+                    f"📌 نوع: {type_label}\n"
+                    f"👤 کاربر: <code>{user_id}</code> (@{html.escape(username)})\n"
+                    f"🆔 اکانت: <code>{html.escape(uname)}</code>\n"
+                    f"{plan_line}"
+                    f"💵 مبلغ یکتای واریزی: <b>{p['total_toman']:,} تومان</b>"
+                )
+                audit_kb = {
+                    "inline_keyboard": [[
+                        {"text": "✅ واریز تایید شد", "callback_data": f"adm_audit_ok:{order_id}"},
+                        {"text": "🚫 فیش جعلی (قطع اکانت)", "callback_data": f"adm_audit_fake:{order_id}"},
+                    ]]
+                }
+                for adm_id in get_admin_ids(env):
+                    try:
+                        if "photo" in m and m["photo"]:
+                            tg_api(token, "sendPhoto", {"chat_id": adm_id, "photo": m["photo"][-1]["file_id"], "caption": audit_cap, "parse_mode": "HTML", "reply_markup": audit_kb})
+                        elif "document" in m:
+                            tg_api(token, "sendDocument", {"chat_id": adm_id, "document": m["document"]["file_id"], "caption": audit_cap, "parse_mode": "HTML", "reply_markup": audit_kb})
+                        else:
+                            send_message(token, adm_id, f"{audit_cap}\n\n📝 کد پیگیری:\n<code>{html.escape(m.get('text') or '')}</code>", reply_markup=audit_kb)
+                    except Exception:
+                        pass
+                return
+            except Exception as e:
+                with orders_lock:
+                    orders = load_json(ORDERS_PATH)
+                    if orders.get(order_id, {}).get("status") != "processing":
+                        log.exception("Order %s failed after leaving processing", order_id)
+                        return
+                    orders[order_id]["status"] = "pending"
+                    save_json(ORDERS_PATH, orders)
+                auto_note = f"\n⚠️ خطا در فعال‌سازی فوری: {html.escape(str(e))}"
+
     if pay_method == "usdt":
         try:
             fulfill_approved_order(token, env, order_id, order)
@@ -2898,7 +2980,7 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
         f"{plan_line}"
         f"💰 روش: {method_label}\n"
         f"💵 مبلغ: <b>{p['total_toman']:,} تومان</b> (<code>{p['usdt_amount']} USDT</code>)"
-        f"{coupon_info}"
+        f"{coupon_info}{auto_note}"
     )
     kb = {
         "inline_keyboard": [
@@ -4803,13 +4885,14 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             "usdt_amount": usdt_amt,
         }
         if method == "card":
+            instant_note = "⚡ پس از واریز، <b>عکس فیش یا کد پیگیری</b> را همینجا بفرستید تا اشتراک شما <b>بلافاصله و خودکار</b> فعال شود:" if cfg.get("card_instant_mode", "all") != "off" else "📸 پس از واریز، <b>عکس فیش یا کد پیگیری</b> را همینجا بفرستید:"
             txt = (
-                "💳 <b>پرداخت کارت‌به‌کارت</b>\n\n"
+                "💳 <b>پرداخت کارت‌به‌کارت (فعال‌سازی آنی و خودکار)</b>\n\n"
                 f"شماره کارت: <code>{html.escape(str(cfg['card_number']))}</code>\n"
                 f"به نام: <b>{html.escape(str(cfg['card_owner']))}</b>\n"
                 f"مبلغ دقیق و یکتا: <code>{card_amt:,}</code> تومان\n"
                 "<i>(عدد رندوم برای شناسایی خودکار واریز شما اضافه شده است)</i>\n\n"
-                "📸 عکس فیش یا کد پیگیری را بفرستید. سفارش پس از تأیید ادمین فعال می‌شود."
+                f"{instant_note}"
             )
         else:
             txt = (
