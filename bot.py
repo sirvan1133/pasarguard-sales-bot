@@ -295,14 +295,15 @@ def users_file_lock(users_path: Path = USERS_PATH):
             lock_fp.close()
 
 
-def track_user(user: dict, referred_by: int | None = None) -> None:
+def track_user(user: dict, referred_by: int | None = None, *, env: dict | None = None) -> None:
     if not user or "id" not in user:
         return
     uid = str(user["id"])
     now = int(time.time())
     with users_file_lock(USERS_PATH):
         users = load_json(USERS_PATH)
-        if uid not in users:
+        is_new = uid not in users
+        if is_new:
             users[uid] = {
                 "first_seen": now,
                 "last_seen": now,
@@ -317,6 +318,20 @@ def track_user(user: dict, referred_by: int | None = None) -> None:
             if user.get("username"):
                 users[uid]["username"] = user["username"]
         save_json(USERS_PATH, users)
+
+    if is_new and env and not is_demo_mode(env):
+        username = str(user.get("username") or "").strip().lstrip("@")
+        username_label = f"<code>@{html.escape(username)}</code>" if username else "ندارد"
+        notice = (
+            "👤 <b>کاربر جدید وارد ربات شد</b>\n"
+            f"آیدی تلگرام <code>{html.escape(uid)}</code>\n"
+            f"یوزرنیم {username_label}"
+        )
+        for admin_id in get_admin_ids(env) - {int(uid)}:
+            try:
+                send_message(env["BOT_TOKEN"], admin_id, notice)
+            except Exception:
+                log.exception("New user notification failed for admin %s", admin_id)
 
 
 def get_usdt_toman_rate() -> int:
@@ -5742,7 +5757,7 @@ def main() -> None:
                         ref_part = txt_m.split("ref_", 1)[1].strip()
                         if ref_part.isdigit():
                             ref_by = int(ref_part)
-                    track_user(m.get("from", {}), referred_by=ref_by)
+                    track_user(m.get("from", {}), referred_by=ref_by, env=env)
                     user_id = m["from"]["id"]
                     st = user_states.get(user_id)
                     if "text" in m:
@@ -5809,7 +5824,7 @@ def main() -> None:
                                 pass
                         send_message(token, m["chat"]["id"], "✅ پیام شما برای پشتیبانی ارسال شد. به‌زودی پاسخ داده می‌شود.", env=env, user_id=user_id)
                 elif "callback_query" in upd:
-                    track_user(upd["callback_query"].get("from", {}))
+                    track_user(upd["callback_query"].get("from", {}), env=env)
                     handle_callback(token, env, upd["callback_query"])
         except Exception as e:
             log.warning("Polling error: %s", e)

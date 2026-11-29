@@ -555,6 +555,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "referral_link": f"https://t.me/pasarguardsalesbot?start=ref_{uid}",
                 })
             bot_u = env.get("BOT_USERNAME") or "vpnnnVipbot"
+            if str(uid) not in bot.load_json(bot.USERS_PATH):
+                bot.track_user(u, env=env)
             with bot.users_file_lock(bot.USERS_PATH):
                 users = bot.load_json(bot.USERS_PATH)
                 urec = users.get(str(uid), {})
