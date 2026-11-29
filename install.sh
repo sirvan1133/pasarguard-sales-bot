@@ -37,7 +37,7 @@ echo ""
 echo "📦 Installing dependencies (python3, qrencode, curl)..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y -qq
-apt-get install -y -qq python3 qrencode curl tesseract-ocr tesseract-ocr-fas tesseract-ocr-eng
+apt-get install -y -qq python3 python3-venv qrencode curl tesseract-ocr tesseract-ocr-fas tesseract-ocr-eng
 
 mkdir -p "$INSTALL_DIR"
 chmod 700 "$INSTALL_DIR"
@@ -60,6 +60,11 @@ for asset in index.html site.html v2rayng.png v2box.png streisand.svg; do
   curl -fsSL "$REPO_RAW/webapp/$asset" -o "$INSTALL_DIR/webapp/$asset"
 done
 curl -fsSL "$REPO_RAW/bot.py" -o "$INSTALL_DIR/bot.py"
+curl -fsSL "$REPO_RAW/receipt_ocr.py" -o "$INSTALL_DIR/receipt_ocr.py"
+python3 -m venv "$INSTALL_DIR/.receipt-ocr"
+"$INSTALL_DIR/.receipt-ocr/bin/python" -m pip install --only-binary=:all: \
+  rapidocr==3.10.0 onnxruntime==1.32.0 python-bidi==0.6.12
+"$INSTALL_DIR/.receipt-ocr/bin/python" "$INSTALL_DIR/receipt_ocr.py" --warmup
 chmod 700 "$INSTALL_DIR/bot.py"
 python3 -m py_compile "$INSTALL_DIR/bot.py" "$INSTALL_DIR/miniapp_server.py"
 

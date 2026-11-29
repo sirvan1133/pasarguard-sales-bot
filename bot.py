@@ -2679,17 +2679,27 @@ def card_receipt_summary(image: bytes | None, expected_toman: int) -> str:
         return "🔎 عکس دریافت نشد یا قابل خواندن نبود. مبلغ را دستی بررسی کنید."
     if len(image) > _RECEIPT_LIMIT or not image.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")):
         return "🔎 فرمت یا حجم عکس برای بررسی خودکار مناسب نیست. مبلغ را دستی بررسی کنید."
+    ocr_python = BASE_DIR / ".receipt-ocr" / "bin" / "python"
     try:
-        result = subprocess.run(
-            ["tesseract", "stdin", "stdout", "-l", "fas+eng", "--psm", "11"],
-            input=image, capture_output=True, check=True, timeout=12,
-            env={**os.environ, "OMP_THREAD_LIMIT": "1"},
-        )
-        amount = receipt_amount_toman(result.stdout.decode("utf-8", errors="replace"))
+        if ocr_python.is_file():
+            result = subprocess.run(
+                [str(ocr_python), str(BASE_DIR / "receipt_ocr.py")],
+                input=image, capture_output=True, check=True, timeout=20,
+                env={**os.environ, "OPENCV_IO_MAX_IMAGE_PIXELS": "16000000"},
+            )
+            raw_amount = result.stdout.strip()
+            amount = Decimal(raw_amount.decode()) if raw_amount.isdigit() else None
+        else:
+            result = subprocess.run(
+                ["tesseract", "stdin", "stdout", "-l", "fas+eng", "--psm", "11"],
+                input=image, capture_output=True, check=True, timeout=12,
+                env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+            )
+            amount = receipt_amount_toman(result.stdout.decode("utf-8", errors="replace"))
     except (OSError, subprocess.SubprocessError):
         log.warning("Card receipt OCR unavailable", exc_info=True)
         amount = None
-    if amount is None:
+    if amount is None or amount < 1000 or amount != int(amount):
         return "🔎 مبلغ یا واحد پول از روی عکس با اطمینان خوانده نشد. بررسی دستی لازم است."
     verdict = "مطابق فاکتور" if amount == expected_toman else "مغایر با فاکتور"
     formatted = f"{amount:,.1f}".removesuffix(".0")
