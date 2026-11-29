@@ -1090,6 +1090,7 @@
 
     let priceRequest = 0;
     let walletPurchasePending = false;
+    let walletShortage = 0;
 
     async function calcPrice() {
       const request = ++priceRequest;
@@ -1137,7 +1138,9 @@
         durationFee.style.display = p.is_reseller_rate ? 'none' : 'block';
         durationFee.textContent = p.is_reseller_rate ? '' : `سود ماهانه (افزایش مدت): ${p.surcharge_pct}٪`;
         const shortage = Math.max(0, Number(p.total_toman) - Number(p.wallet_balance ?? state.user.balance));
-        btnW.disabled = walletPurchasePending || shortage > 0;
+        walletShortage = shortage;
+        btnW.disabled = walletPurchasePending;
+        btnW.textContent = shortage > 0 ? '➕ شارژ کیف پول' : '👛 پرداخت آنی از کیف پول';
         const walletHint = document.getElementById('walletPaymentHint');
         walletHint.dataset.shortage = String(shortage > 0);
         walletHint.textContent = shortage > 0
@@ -1155,6 +1158,14 @@
     async function payWallet() {
       const button = document.getElementById('btnBuyWallet');
       if (walletPurchasePending || button.disabled) return;
+      if (walletShortage > 0) {
+        goTab('wallet');
+        const topupBox = document.getElementById('topupBox');
+        topupBox.style.display = 'block';
+        setTopupAmt(Math.max(10000, walletShortage));
+        topupBox.scrollIntoView({ block: 'start' });
+        return;
+      }
       walletPurchasePending = true;
       button.disabled = true;
       try {
