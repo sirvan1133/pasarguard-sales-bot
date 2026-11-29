@@ -2095,23 +2095,31 @@ def build_month_keyboard(gb: int, env: dict[str, str] | None = None, prefix: str
     eff_env = env or load_env()
     cfg = get_settings(eff_env)
     max_m = get_reseller_max_months(eff_env, user_id)
+    reseller = is_tenant_bot(eff_env) or (user_id is not None and bool(get_reseller(user_id)))
     threshold = int(cfg["bulk_threshold_gb"])
     pct = float(cfg["pct_over_threshold"]) if gb >= threshold else float(cfg["pct_under_threshold"])
     pct_s = int(pct) if pct == int(pct) else pct
-    def fmt(m: int) -> str:
-        val = max(0, m - 1) * pct
-        return str(int(val) if val == int(val) else val)
     opts = [
-        (1, "۱ ماهه (۰٪)"),
-        (2, f"۲ ماهه (+{fmt(2)}٪)"),
-        (3, f"۳ ماهه (+{fmt(3)}٪)"),
-        (6, f"۶ ماهه (+{fmt(6)}٪)"),
-        (12, f"۱۲ ماهه / ۱ سال (+{fmt(12)}٪)"),
+        (1, "۱ ماهه"),
+        (2, "۲ ماهه"),
+        (3, "۳ ماهه"),
+        (6, "۶ ماهه"),
+        (12, "۱۲ ماهه / ۱ سال"),
     ]
-    allowed = [{"text": lbl, "callback_data": f"{prefix}_m:{gb}:{m}"} for m, lbl in opts if m <= max_m]
+    allowed = []
+    for months, label in opts:
+        if months > max_m:
+            continue
+        if not reseller:
+            surcharge = (months - 1) * pct
+            label += " (۰٪)" if months == 1 else f" (+{surcharge:g}٪)"
+        allowed.append({"text": label, "callback_data": f"{prefix}_m:{gb}:{months}"})
     rows = [allowed[i:i+2] for i in range(0, len(allowed), 2)]
+    duration_actions = [{"text": "🔙 تغییر حجم", "callback_data": f"{prefix}_restart"}]
+    if not reseller:
+        duration_actions.insert(0, {"text": f"✏️ مدت دلخواه ({pct_s}٪ هر ماه)", "callback_data": f"{prefix}_m:{gb}:custom"})
     rows.extend([
-        [{"text": f"✏️ مدت دلخواه ({pct_s}٪ هر ماه)", "callback_data": f"{prefix}_m:{gb}:custom"}, {"text": "🔙 تغییر حجم", "callback_data": f"{prefix}_restart"}],
+        duration_actions,
         [{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}],
     ])
     return {"inline_keyboard": rows}
@@ -3328,6 +3336,14 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             return
 
         if step == "await_custom_month":
+            if is_tenant_bot(env) or get_reseller(user_id):
+                user_states.pop(user_id, None)
+                prefix = "ren" if st.get("target_username") else "buy"
+                if st.get("target_username"):
+                    user_states[user_id] = {"target_username": st["target_username"]}
+                send_message(token, chat_id, "یکی از مدت‌های موجود را انتخاب کنید.",
+                             reply_markup=build_month_keyboard(st["gb"], env=env, prefix=prefix, user_id=user_id))
+                return
             if not t.isdigit() or int(t) < 1 or int(t) > 36:
                 send_message(token, chat_id, "❌ لطفاً تعداد ماه معتبر بین ۱ تا ۳۶ بفرستید:", env=env, user_id=user_id)
                 return
@@ -4038,6 +4054,10 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         target_username = (user_states.get(user_id) or {}).get("target_username", "") if prefix == "ren" else ""
         if m_s == "custom":
+            if is_tenant_bot(env) or get_reseller(user_id):
+                edit_message(token, chat_id, msg_id, "یکی از مدت‌های موجود را انتخاب کنید.",
+                             reply_markup=build_month_keyboard(gb, env=env, prefix=prefix, user_id=user_id))
+                return
             user_states[user_id] = {"step": "await_custom_month", "gb": gb, "target_username": target_username}
             send_message(token, chat_id, f"✏️ مدت دلخواه برای <b>{gb} گیگ</b> را به عدد (تعداد ماه) بفرستید:", env=env, user_id=user_id)
             return
