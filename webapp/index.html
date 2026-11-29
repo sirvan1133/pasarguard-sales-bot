@@ -1313,7 +1313,7 @@
               <button class="btn btn-sm btn-primary" onclick="openQr('${s.sub_url}')">📱 QR و لینک</button>
               <button class="btn btn-sm" onclick="startRenew('${s.username}')">🔄 تمدید</button>
               <button class="btn btn-sm" onclick="revokeSub('${s.username}')">🔑 تغییر ساب</button>
-              ${state.isReseller && pct < 5 && !String(s.username || '').startsWith('trial') ? `<button class="btn btn-danger btn-sm" onclick="deleteResellerSub('${s.username}')">🗑 حذف و برگشت وجه</button>` : ''}
+              ${state.isReseller && Number(s.used_gb || 0) <= 1 && !String(s.username || '').startsWith('trial') ? `<button class="btn btn-danger btn-sm" onclick="deleteResellerSub('${s.username}')">🗑 حذف و برگشت وجه</button>` : ''}
             </div>
             ${s.sub_url ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
               <button class="btn btn-sm" style="width:100%;font-size:11.5px;gap:6px" onclick="importSub('hiddify','${s.sub_url}')">
@@ -1341,7 +1341,7 @@
       } catch (e) { showToast('❌ ' + e.message); }
     }
     async function deleteResellerSub(uname) {
-      if (!confirm(`آیا مطمئن هستید اکانت ${uname} حذف شود و مبلغ به کیف پول شما برگردد؟ (فقط در صورت مصرف کمتر از ۵٪)`)) return;
+      if (!confirm(`آیا مطمئن هستید اکانت ${uname} حذف شود و مبلغ به کیف پول شما برگردد؟ (فقط در صورت مصرف کمتر از ۱ گیگابایت، حداکثر ۲ بار در روز)`)) return;
       try {
         const res = await api('reseller_sub_delete', 'POST', { username: uname });
         showToast(res.message);

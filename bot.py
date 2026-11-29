@@ -1185,7 +1185,7 @@ def record_reseller_sale(user_id: int, gb: int, count: int = 1) -> None:
 
 
 def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -> tuple[bool, str, int, int]:
-    """Delete a reseller panel user if usage < 5% and cleanly reverse all accounting entries."""
+    """Delete a reseller panel user if usage <= 1 GB (max 2/day) and cleanly reverse all accounting entries."""
     if not get_reseller(user_id):
         return False, "دسترسی نمایندگی ندارید", 0, 0
     now_ts = int(time.time())
@@ -1209,9 +1209,8 @@ def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -
     try:
         pu = panel_request(env, f"/api/user/{urllib.parse.quote(un)}")
         used = int(pu.get("used_traffic") or 0)
-        lim = int(pu.get("data_limit") or 1)
-        if used > max(50 * 1024 * 1024, int(lim * 0.05)):
-            return False, "بیش از ۵٪ حجم مصرف شده و قابل حذف و برگشت وجه نیست", 0, 0
+        if used > 1024 * 1024 * 1024:
+            return False, "بیش از ۱ گیگابایت مصرف شده و قابل حذف و برگشت وجه نیست", 0, 0
         panel_request(env, f"/api/user/{urllib.parse.quote(un)}", method="DELETE")
     except Exception as e:
         return False, f"خطا در حذف از پنل: {e}", 0, 0
@@ -3842,7 +3841,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         send_message(
             token,
             chat_id,
-            f"⚠️ آیا از حذف اکانت <code>{html.escape(un)}</code> مطمئن هستید؟\n<i>(فقط در صورتی که کمتر از ۵٪ مصرف شده باشد قابل حذف و برگشت وجه است)</i>",
+            f"⚠️ آیا از حذف اکانت <code>{html.escape(un)}</code> مطمئن هستید؟\n<i>(فقط در صورتی که کمتر از ۱ گیگابایت مصرف شده باشد و تا سقف ۲ بار در روز قابل حذف و برگشت وجه است)</i>",
             reply_markup=kb,
         )
         return
