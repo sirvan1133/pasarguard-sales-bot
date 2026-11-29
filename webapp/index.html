@@ -865,6 +865,8 @@
           <input id="admCpPct" type="number" placeholder="درصد" style="max-width:90px" />
           <button class="btn btn-success btn-sm" onclick="admAddCoupon()">➕</button>
         </div>
+        <label for="admCpMaxUses">تعداد کاربران مجاز برای کد عمومی</label>
+        <input id="admCpMaxUses" type="number" min="1" max="9999" step="1" value="1" style="margin-bottom:8px" />
         <input id="admCpOwner" inputmode="numeric" dir="ltr" placeholder="آیدی عددی کاربر (اختیاری)" style="margin-bottom:8px" />
         <div class="muted" style="margin-bottom:8px">با وارد کردن آیدی، کد فقط یک‌بار برای همان کاربر معتبر است. کد خالی باشد، خودکار ساخته می‌شود.</div>
         <div id="admCpResult" class="btn-row" hidden style="margin-bottom:8px;display:none">
@@ -1879,7 +1881,9 @@
         const row = document.createElement('div');
         row.className = 'stat-box btn-row';
         const label = document.createElement('span');
-        label.textContent = `${code} (${item.percent}٪)${item.owner_uid ? ' | آیدی ' + item.owner_uid : ''}`;
+        const used = (item.used_by || []).length;
+        const reserved = Object.keys(item.reservations || {}).length;
+        label.textContent = `${code} (${item.percent}٪) | استفاده ${used}/${item.max_uses ?? '∞'}${reserved ? ' · رزرو ' + reserved : ''}${item.owner_uid ? ' | آیدی ' + item.owner_uid : ''}`;
         const del = document.createElement('button');
         del.className = 'btn btn-danger btn-sm';
         del.textContent = '🗑';
@@ -2061,7 +2065,8 @@
       const owner_uid = document.getElementById('admCpOwner').value.trim();
       if ((!code && !owner_uid) || !percent) return showToast('درصد و کد یا آیدی کاربر را وارد کنید');
       try {
-        const res = await api('admin/coupon_add', 'POST', { code, percent, owner_uid });
+        const max_uses = document.getElementById('admCpMaxUses').value;
+        const res = await api('admin/coupon_add', 'POST', { code, percent, owner_uid, max_uses });
         const result = document.getElementById('admCpResult');
         document.getElementById('admCpResultCode').textContent = res.code;
         result.hidden = false;

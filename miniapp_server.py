@@ -966,7 +966,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     else:
                         if not code or not 0 < pct <= 95:
                             raise ValueError("کد تخفیف یا درصد نامعتبر است")
-                        item = bot.create_coupon(code, pct, max_uses=9999)
+                        raw_limit = str(body.get("max_uses", 1)).strip()
+                        if not raw_limit.isdecimal() or not 1 <= int(raw_limit) <= 9999:
+                            raise ValueError("تعداد کاربران باید بین ۱ تا ۹۹۹۹ باشد")
+                        item = bot.create_coupon(code, pct, max_uses=int(raw_limit))
                 except (ValueError, OverflowError) as exc:
                     return self._send_json(400, {"error": str(exc)})
                 return self._send_json(200, {"code": item["code"], "message": f"🎟 کد تخفیف {item['code']} ثبت شد"})
