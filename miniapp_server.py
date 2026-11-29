@@ -1173,6 +1173,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if not ok_lim:
                 return self._send_json(400, {"error": msg_lim})
             is_renew = bool(body.get("is_renew"))
+            qty = 1 if is_renew else max(1, min(20, int(body.get("qty") or 1)))
             coupon = str(body.get("coupon") or "").strip().upper()
             cpct = 0.0
             if coupon:
@@ -1180,6 +1181,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 if not ok_c:
                     return self._send_json(400, {"error": err_c})
             p = bot.calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=cpct, user_id=uid)
+            if qty > 1:
+                p["raw_total_toman"] = int(p["raw_total_toman"]) * qty
+                p["total_toman"] = int(p["total_toman"]) * qty
+                p["usdt_amount"] = round(float(p["usdt_amount"]) * qty, 2)
+            p["qty"] = qty
             return self._send_json(200, p)
 
         if path == "/vpnapp/api/buy_wallet":
@@ -1192,6 +1198,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if not ok_lim:
                 return self._send_json(400, {"error": msg_lim})
             target_un = str(body.get("target_username") or "").strip()
+            qty = 1 if target_un else max(1, min(20, int(body.get("qty") or 1)))
             coupon = str(body.get("coupon") or "").strip().upper()
             cpct = 0.0
             if coupon:
@@ -1199,48 +1206,65 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 if not ok_c:
                     return self._send_json(400, {"error": err_c})
             p = bot.calc_price(gb, months, env=env, is_renew=bool(target_un), coupon_pct=cpct, user_id=uid)
-            cost = int(p["total_toman"])
-            ok_ded, new_bal = bot.adjust_wallet_balance(uid, -cost, f"خرید/تمدید از مینی‌اپ ({gb}GB/{months}M)")
+            unit_cost = int(p["total_toman"])
+            total_cost = unit_cost * qty
+            ok_ded, new_bal = bot.adjust_wallet_balance(uid, -total_cost, f"خرید/تمدید {qty}×({gb}GB/{months}M) از مینی‌اپ")
             if not ok_ded:
                 return self._send_json(400, {"error": "موجودی کیف پول کافی نیست"})
-            ok_up, err_up = bot.charge_upstream_chain(bot.DATA_DIR, gb, note=f"خرید مینی‌اپ {uid} ({gb}GB)")
+            ok_up, err_up = bot.charge_upstream_chain(bot.DATA_DIR, gb * qty, note=f"خرید مینی‌اپ {uid} ({qty}×{gb}GB)")
             if not ok_up:
-                bot.adjust_wallet_balance(uid, cost, "برگشت وجه خطای موجودی بالادست")
+                bot.adjust_wallet_balance(uid, total_cost, "برگشت وجه خطای موجودی بالادست")
                 return self._send_json(400, {"error": err_up})
-            oid = secrets.token_hex(4).upper()
+            created_items = []
             try:
-                if target_un:
-                    pu = bot.renew_panel_user(env, target_un, gb, months)
-                    sub_url = bot.normalize_sub_url(env, pu.get("subscription_url") or "")
-                    uname = target_un
-                else:
-                    pu = bot.create_panel_user(env, oid, uid, gb, months, "wallet_miniapp")
-                    uname = pu["username"]
-                    sub_url = bot.normalize_sub_url(env, pu.get("subscription_url") or "")
+                for _i in range(qty):
+                    oid = secrets.token_hex(4).upper()
+                    if target_un:
+                        pu = bot.renew_panel_user(env, target_un, gb, months)
+                        sub_url = bot.normalize_sub_url(env, pu.get("subscription_url") or "")
+                        uname = target_un
+                    else:
+                        pu = bot.create_panel_user(env, oid, uid, gb, months, "wallet_miniapp")
+                        uname = pu["username"]
+                        sub_url = bot.normalize_sub_url(env, pu.get("subscription_url") or "")
+                    with bot.orders_lock:
+                        orders = bot.load_json(bot.ORDERS_PATH)
+                        orders[oid] = {
+                            "id": oid, "user_id": uid, "username": u.get("username", ""),
+                            "type": "renew" if target_un else "buy", "gb": gb, "months": months,
+                            "total_toman": unit_cost, "usdt_amount": p["usdt_amount"],
+                            "pay_method": "wallet_miniapp", "status": "approved",
+                            "panel_username": uname, "sub_url": sub_url, "created_at": int(time.time()),
+                        }
+                        bot.save_json(bot.ORDERS_PATH, orders)
+                    created_items.append((uname, sub_url))
             except Exception as e:
-                bot.refund_upstream_chain(bot.DATA_DIR, gb, note=f"برگشت خطای پنل ({oid})")
-                bot.adjust_wallet_balance(uid, cost, "برگشت وجه خطای ساخت از مینی‌اپ")
-                return self._send_json(500, {"error": f"خطا در پنل: {e}"})
-            with bot.orders_lock:
-                orders = bot.load_json(bot.ORDERS_PATH)
-                orders[oid] = {
-                    "id": oid, "user_id": uid, "username": u.get("username", ""),
-                    "type": "renew" if target_un else "buy", "gb": gb, "months": months,
-                    "total_toman": cost, "usdt_amount": p["usdt_amount"],
-                    "pay_method": "wallet_miniapp", "status": "approved",
-                    "panel_username": uname, "sub_url": sub_url, "created_at": int(time.time()),
-                }
-                bot.save_json(bot.ORDERS_PATH, orders)
-            if coupon:
+                rem_cnt = qty - len(created_items)
+                if rem_cnt > 0:
+                    bot.refund_upstream_chain(bot.DATA_DIR, gb * rem_cnt, note="برگشت خطای پنل")
+                    _, new_bal = bot.adjust_wallet_balance(uid, unit_cost * rem_cnt, "برگشت وجه خطای ساخت از مینی‌اپ")
+                if not created_items:
+                    return self._send_json(500, {"error": f"خطا در پنل: {e}"})
+            ok_cnt = len(created_items)
+            if coupon and ok_cnt > 0:
                 bot.consume_coupon(coupon, uid)
-            if bot.get_reseller(uid):
-                bot.record_reseller_sale(uid, gb, count=0 if target_un else 1)
-            bot.grant_referral_reward(token, env, uid)
+            if bot.get_reseller(uid) and ok_cnt > 0:
+                bot.record_reseller_sale(uid, gb * ok_cnt, count=0 if target_un else ok_cnt)
+            if ok_cnt > 0:
+                bot.grant_referral_reward(token, env, uid)
+            if ok_cnt == 1:
+                uname, sub_url = created_items[0]
+                try:
+                    bot.send_qr_with_sub(token, uid, sub_url, f"✅ <b>سرویس شما از مینی‌اپ آماده شد!</b>\n🆔 نام کاربری: <code>{html.escape(uname)}</code>\n🔗 لینک ساب:\n<code>{html.escape(sub_url)}</code>", env, uid)
+                except Exception:
+                    pass
+                return self._send_json(200, {"message": f"سرویس {uname} آماده شد", "balance": new_bal})
+            lines = "\n".join(f"• <code>{html.escape(un)}</code>\n<code>{html.escape(su)}</code>" for un, su in created_items)
             try:
-                bot.send_qr_with_sub(token, uid, sub_url, f"✅ <b>سرویس شما از مینی‌اپ آماده شد!</b>\n🆔 نام کاربری: <code>{html.escape(uname)}</code>\n🔗 لینک ساب:\n<code>{html.escape(sub_url)}</code>", env, uid)
+                bot.send_message(token, uid, f"✅ <b>{ok_cnt} سرویس شما ({gb}GB / {months}M) آماده شد!</b>\n\n{lines}", env=env, user_id=uid)
             except Exception:
                 pass
-            return self._send_json(200, {"message": f"سرویس {uname} آماده شد", "balance": new_bal})
+            return self._send_json(200, {"message": f"{ok_cnt} سرویس با موفقیت ساخته شد", "balance": new_bal})
 
         if path == "/vpnapp/api/create_order":
             gb = max(1, min(5000, int(body.get("gb") or 30)))

@@ -436,6 +436,17 @@
           <input id="couponInput" placeholder="کد تخفیف..." />
           <button class="btn btn-primary btn-sm" onclick="calcPrice()">اعمال</button>
         </div>
+        <div id="shopQtyWrap" style="margin-top:10px;border-top:1px solid rgba(255,255,255,.07);padding-top:10px">
+          <label>🔢 ۳. تعداد اکانت (۱ تا ۲۰ — خرید از کیف پول):</label>
+          <div id="qtyGrid" class="pill-grid" style="margin-bottom:6px">
+            <div class="opt-pill selected" data-q="1" onclick="selectQty(1)">۱ عدد</div>
+            <div class="opt-pill" data-q="2" onclick="selectQty(2)">۲ عدد</div>
+            <div class="opt-pill" data-q="5" onclick="selectQty(5)">۵ عدد</div>
+            <div class="opt-pill" data-q="10" onclick="selectQty(10)">۱۰ عدد</div>
+            <div class="opt-pill" data-q="20" onclick="selectQty(20)">۲۰ عدد</div>
+          </div>
+          <input id="shopQty" type="number" min="1" max="20" value="1" oninput="onCustomQty(this.value)" placeholder="تعداد دلخواه (۱ تا ۲۰)" />
+        </div>
       </div>
 
       <div class="card">
@@ -1052,11 +1063,31 @@
       document.querySelectorAll('#monthGrid .opt-pill').forEach(el => el.classList.toggle('selected', parseInt(el.dataset.m) === m));
       calcPrice();
     }
+    function selectQty(q) {
+      const val = Math.max(1, Math.min(20, parseInt(q) || 1));
+      state.qty = val;
+      const inp = document.getElementById('shopQty');
+      if (inp) inp.value = String(val);
+      document.querySelectorAll('#qtyGrid .opt-pill').forEach(el => el.classList.toggle('selected', parseInt(el.dataset.q) === val));
+      calcPrice();
+    }
+    function onCustomQty(v) {
+      const n = parseInt(v);
+      if (n >= 1 && n <= 20) {
+        state.qty = n;
+        document.querySelectorAll('#qtyGrid .opt-pill').forEach(el => el.classList.toggle('selected', parseInt(el.dataset.q) === n));
+        calcPrice();
+      }
+    }
 
     async function calcPrice() {
       try {
         const coupon = document.getElementById('couponInput').value.trim();
-        const p = await api('calc', 'POST', { gb: state.gb, months: state.months, is_renew: !!state.renewTarget, coupon });
+        const isRen = !!state.renewTarget;
+        const qWrap = document.getElementById('shopQtyWrap');
+        if (qWrap) qWrap.style.display = isRen ? 'none' : 'block';
+        const qty = isRen ? 1 : Math.max(1, Math.min(20, parseInt(state.qty || 1)));
+        const p = await api('calc', 'POST', { gb: state.gb, months: state.months, is_renew: isRen, coupon, qty });
         state.lastPrice = p;
         document.getElementById('priceTmn').innerText = `${p.total_toman.toLocaleString()} تومان`;
         const dRow = document.getElementById('priceDiscountRow');
@@ -1079,14 +1110,19 @@
         if (rEl && p.usdt_rate) rEl.innerText = `💵 نرخ لحظه‌ای تتر: ${Number(p.usdt_rate).toLocaleString()} تومان (بروزرسانی خودکار از بازار)`;
         const btnW = document.getElementById('btnBuyWallet');
         btnW.style.display = (state.user.balance >= p.total_toman) ? 'inline-flex' : 'none';
+        const payRow = document.getElementById('btnPayCard')?.parentElement;
+        if (payRow) payRow.style.display = (qty > 1) ? 'none' : 'flex';
+        if (qty > 1) closePayBox();
       } catch (e) { showToast('⚠️ ' + e.message); }
     }
 
     async function payWallet() {
       try {
         const coupon = document.getElementById('couponInput').value.trim();
-        const res = await api('buy_wallet', 'POST', { gb: state.gb, months: state.months, target_username: state.renewTarget, coupon });
+        const qty = state.renewTarget ? 1 : Math.max(1, Math.min(20, parseInt(state.qty || 1)));
+        const res = await api('buy_wallet', 'POST', { gb: state.gb, months: state.months, target_username: state.renewTarget, coupon, qty });
         showToast('✅ ' + res.message);
+        selectQty(1);
         clearRenewTarget();
         await loadBootstrap();
         goTab('subs');
