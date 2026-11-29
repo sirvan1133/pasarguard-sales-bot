@@ -471,6 +471,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "user": {
                         "id": uid,
                         "first_name": u.get("first_name", "") + " (حالت تست)",
+                        "last_name": u.get("last_name", ""),
                         "username": u.get("username", ""),
                         "balance": random.choice([850000, 1250000, 2400000]),
                         "is_admin": True,
@@ -679,6 +680,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 "user": {
                     "id": uid,
                     "first_name": u.get("first_name", ""),
+                    "last_name": u.get("last_name", ""),
                     "username": u.get("username", ""),
                     "balance": bot.get_wallet_balance(uid),
                     "sales_balance": bot.get_sales_wallet_balance(uid) if is_adm else 0,

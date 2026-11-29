@@ -321,6 +321,52 @@
       padding: 18px; max-width: 340px; width: 100%; text-align: center; animation: fadeSlide .25s ease;
     }
     .muted { color: var(--muted); font-size: 12px; }
+    .profile-photo-card {
+      position: relative;
+      isolation: isolate;
+      width: 100%;
+      aspect-ratio: 1;
+      overflow: hidden;
+      padding: 0;
+    }
+    .profile-photo {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(circle at 50% 38%, #30406d, #111827 75%);
+      color: #eef2ff;
+      font-size: clamp(44px, 15vw, 92px);
+      font-weight: 800;
+    }
+    .profile-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .profile-photo-fade {
+      position: absolute;
+      inset: auto 0 0;
+      height: 25%;
+      background: linear-gradient(to bottom, transparent, rgba(4, 9, 21, .86));
+      pointer-events: none;
+    }
+    .profile-photo-fade::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      mask-image: linear-gradient(to bottom, transparent, #000 85%);
+      -webkit-mask-image: linear-gradient(to bottom, transparent, #000 85%);
+    }
+    .profile-photo-caption {
+      position: absolute;
+      inset: auto 12px 4%;
+      text-align: center;
+      color: #fff;
+      text-shadow: 0 1px 4px #080c17;
+      min-width: 0;
+    }
+    .profile-photo-name, .profile-photo-username { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .profile-photo-name { font-size: clamp(17px, 4.7vw, 24px); font-weight: 800; }
+    .profile-photo-username { color: #e2e8f0; font-size: clamp(12px, 3.5vw, 15px); margin-top: 2px; }
   </style>
 </head>
 <body>
@@ -845,10 +891,13 @@
 
     <!-- PAGE 7: PROFILE -->
     <div id="page-profile" class="page">
-      <div class="card" style="text-align:center;padding:22px 16px">
-        <div class="prof-avatar" id="profAvatar">V</div>
-        <div id="profName" style="font-size:17px;font-weight:800">کاربر گرامی</div>
-        <div id="profUsername" class="muted" dir="ltr" style="margin-top:3px">@username</div>
+      <div class="card profile-photo-card">
+        <div class="profile-photo" id="profAvatar" aria-hidden="true">V</div>
+        <div class="profile-photo-fade" aria-hidden="true"></div>
+        <div class="profile-photo-caption">
+          <div class="profile-photo-name" id="profName" dir="auto">کاربر گرامی</div>
+          <div class="profile-photo-username" id="profUsername" dir="ltr" hidden></div>
+        </div>
       </div>
 
       <div class="sec-hdr">🎧 پشتیبانی و تیکت‌ها</div>
@@ -954,12 +1003,23 @@
         const setAv = (elId) => {
           const el = document.getElementById(elId);
           if (!el) return;
-          el.innerHTML = `<img src="${avatarUrl}" onerror="this.parentElement.innerText='${initLetter}'" alt="" />`;
+          if (el.dataset.photoUrl === avatarUrl) return;
+          el.dataset.photoUrl = avatarUrl;
+          const image = document.createElement('img');
+          image.alt = '';
+          image.onerror = () => {
+            if (image.parentElement === el) el.textContent = initLetter;
+          };
+          el.replaceChildren(image);
+          image.src = avatarUrl;
         };
         setAv('uAvatar');
         setAv('profAvatar');
-        document.getElementById('profName').innerText = d.user.first_name || 'کاربر گرامی';
-        document.getElementById('profUsername').innerText = d.user.username ? `@${d.user.username}` : `ID: ${d.user.id}`;
+        const fullName = [d.user.first_name, d.user.last_name].map(name => String(name || '').trim()).filter(Boolean).join(' ');
+        document.getElementById('profName').textContent = fullName || 'کاربر گرامی';
+        const profileUsername = document.getElementById('profUsername');
+        profileUsername.hidden = !d.user.username;
+        profileUsername.textContent = d.user.username ? `@${d.user.username}` : '';
         document.getElementById('profUid').innerText = String(d.user.id);
         document.getElementById('profRole').innerText = d.user.is_admin ? 'مدیر (ادمین)' : (d.reseller?.is_reseller ? 'نماینده فروش' : 'کاربر عادی');
         document.getElementById('uIdCopy').innerText = `🆔 آیدی: ${d.user.id} (کپی)`;
