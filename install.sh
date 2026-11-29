@@ -37,7 +37,7 @@ echo ""
 echo "📦 Installing dependencies (python3, qrencode, curl)..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y -qq
-apt-get install -y -qq python3 qrencode curl
+apt-get install -y -qq python3 qrencode curl tesseract-ocr tesseract-ocr-fas tesseract-ocr-eng
 
 mkdir -p "$INSTALL_DIR"
 chmod 700 "$INSTALL_DIR"

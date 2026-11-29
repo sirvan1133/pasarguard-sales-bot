@@ -2386,8 +2386,7 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
         rate_s = "خطا"
     trial_s = f"فعال ({cfg['trial_gb']}GB / {cfg['trial_hours']}h / هر {cfg['trial_cooldown_days']} روز)" if cfg.get("trial_enabled", True) else "غیرفعال"
     fj_s = f"فعال ({cfg['force_join_channel']})" if cfg.get("force_join_enabled") else "غیرفعال"
-    cm_map = {"all": "فوری برای همه + بررسی بعدی", "trusted": "فوری فقط مشتریان قدیمی", "off": "تایید دستی"}
-    cm_s = cm_map.get(str(cfg.get("card_instant_mode", "all")), "فوری برای همه + بررسی بعدی")
+    cm_s = "خواندن مبلغ رسید و تأیید دستی"
     maint_s = "🔴 فعال (فروش متوقف)" if cfg.get("maintenance_mode") else "🟢 غیرفعال"
     bkp_s = f"فعال (هر {cfg['backup_interval_hours']}h)" if cfg.get("backup_enabled", True) else "غیرفعال"
     bkp_tok_s = "تنظیم‌شده" if str(cfg.get("backup_bot_token") or "").strip() else "ربات اصلی"
@@ -2479,8 +2478,7 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
             [{"text": "🆔 آیدی مقصد بکاپ", "callback_data": "adm_set:backup_chat_id"}],
         ])
     kb_rows.extend([
-        [{"text": "📦 بسته‌های حجم پیش‌فرض", "callback_data": "adm_set:gb_options"}, {"text": "⚡ حالت کارت‌به‌کارت", "callback_data": "adm_cycle_card_mode"}],
-        [{"text": "🏅 حداقل خرید مشتری قدیمی", "callback_data": "adm_set:trusted_min_orders"}],
+        [{"text": "📦 بسته‌های حجم پیش‌فرض", "callback_data": "adm_set:gb_options"}],
         [{"text": "🛠 روشن/خاموش تعمیر", "callback_data": "adm_toggle_maint"}, {"text": "📝 متن پیام تعمیر", "callback_data": "adm_set:maintenance_msg"}],
         [{"text": "⏰ هشدار سفارش معوق", "callback_data": "adm_set:pending_alert_minutes"}],
         [{"text": f"🎛 حالت منو: { {'both': 'کیبورد + شیشه‌ای', 'inline': 'فقط شیشه‌ای', 'keyboard': 'فقط کیبوردی'}.get(get_user_menu_mode(0, env), 'فقط شیشه‌ای') }", "callback_data": "menu_mode"}],
@@ -2580,7 +2578,7 @@ def show_invoice(
             for n in (1, 2, 5, 10, 20)
         ])
     if qty == 1:
-        card_lbl = "💳 پرداخت کارت‌به‌کارت (فعال‌سازی آنی)" if get_settings(env).get("card_instant_mode", "all") != "off" else "💳 پرداخت کارت‌به‌کارت"
+        card_lbl = "💳 پرداخت کارت‌به‌کارت"
         pay_rows.extend([
             [{"text": card_lbl, "callback_data": f"pay:card:{inv_id}"}],
             [{"text": "🪙 پرداخت تتر (BEP20 - تایید خودکار)", "callback_data": f"pay:usdt:{inv_id}"}],
@@ -2644,24 +2642,73 @@ def grant_referral_reward(token: str, env: dict[str, str], buyer_id: int) -> Non
         log.warning("Failed to notify referrer %s: %s", ref_id, e)
 
 
-def is_card_instant_eligible(env: dict[str, str], user_id: int, exclude_order_id: str = "") -> bool:
-    """Return True if card_instant_mode allows instant activation for user_id."""
-    cfg = get_settings(env)
-    card_mode = str(cfg.get("card_instant_mode", "all"))
-    if card_mode == "all":
-        return True
-    if card_mode == "trusted":
-        min_ok = max(1, int(cfg.get("trusted_min_orders", 1)))
-        with orders_lock:
-            ok_cnt = sum(
-                1 for o in load_json(ORDERS_PATH).values()
-                if int(o.get("user_id") or 0) == int(user_id)
-                and o.get("status") == "approved"
-                and o.get("id") != exclude_order_id
-                and o.get("type") != "trial"
-            )
-        return ok_cnt >= min_ok
-    return False
+_RECEIPT_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩ي", "01234567890123456789ی")
+_RECEIPT_AMOUNT = re.compile(
+    r"(?<![\d./٫-])(?:(ریال|تومان|irr|irt|rial|rials|toman|tomans)\s*)?"
+    r"([0-9]{1,3}(?:[,٬، .][0-9]{3})+|[0-9]{1,15})"
+    r"\s*(ریال|تومان|irr|irt|rial|rials|toman|tomans)?(?![\d./٫-])",
+    re.IGNORECASE,
+)
+_RECEIPT_LIMIT = 8 * 1024 * 1024
+
+
+def receipt_amount_toman(text: str) -> Decimal | None:
+    normalized = text.translate(_RECEIPT_DIGITS)
+    normalized = re.sub(r"[\u200c\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", normalized)
+    lines = normalized.splitlines()
+    amounts = set()
+    for index, line in enumerate(lines):
+        if re.search(r"کارمزد|موجودی|fee|balance", line, re.IGNORECASE):
+            continue
+        label = re.search(r"مبلغ|\bamount\b", line, re.IGNORECASE)
+        candidate = line
+        if label and not re.search(r"[0-9]", line) and index + 1 < len(lines):
+            candidate = f"{line} {lines[index + 1]}"
+        for match in _RECEIPT_AMOUNT.finditer(candidate):
+            before, digits, after = match.groups()
+            unit = (after or before or "").lower()
+            if not unit or (before and after and before.lower() != after.lower()):
+                continue
+            value = Decimal(re.sub(r"[^0-9]", "", digits))
+            amounts.add(value / 10 if unit in ("ریال", "irr", "rial", "rials") else value)
+    return next(iter(amounts)) if len(amounts) == 1 else None
+
+
+def card_receipt_summary(image: bytes | None, expected_toman: int) -> str:
+    if image is None:
+        return "🔎 عکس دریافت نشد یا قابل خواندن نبود. مبلغ را دستی بررسی کنید."
+    if len(image) > _RECEIPT_LIMIT or not image.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")):
+        return "🔎 فرمت یا حجم عکس برای بررسی خودکار مناسب نیست. مبلغ را دستی بررسی کنید."
+    try:
+        result = subprocess.run(
+            ["tesseract", "stdin", "stdout", "-l", "fas+eng", "--psm", "11"],
+            input=image, capture_output=True, check=True, timeout=12,
+            env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+        )
+        amount = receipt_amount_toman(result.stdout.decode("utf-8", errors="replace"))
+    except (OSError, subprocess.SubprocessError):
+        log.warning("Card receipt OCR unavailable", exc_info=True)
+        amount = None
+    if amount is None:
+        return "🔎 مبلغ یا واحد پول از روی عکس با اطمینان خوانده نشد. بررسی دستی لازم است."
+    verdict = "مطابق فاکتور" if amount == expected_toman else "مغایر با فاکتور"
+    formatted = f"{amount:,.1f}".removesuffix(".0")
+    return f"🔎 مبلغ خوانده‌شده: {formatted} تومان | {verdict} · منتظر تأیید ادمین"
+
+
+def telegram_receipt_image(token: str, message: dict) -> bytes | None:
+    receipt = (message.get("photo") or [message.get("document") or {}])[-1]
+    if not receipt.get("file_id") or int(receipt.get("file_size") or 0) > _RECEIPT_LIMIT:
+        return None
+    try:
+        info = tg_api(token, "getFile", {"file_id": receipt["file_id"]}, timeout=8).get("result") or {}
+        path = info.get("file_path")
+        if path:
+            with urllib.request.urlopen(f"https://api.telegram.org/file/bot{token}/{urllib.parse.quote(path)}", timeout=8) as response:
+                return response.read(_RECEIPT_LIMIT + 1)
+    except (OSError, ValueError):
+        log.warning("Telegram receipt image could not be downloaded")
+    return None
 
 
 def wallet_topup_message(amount: int, balance: int) -> str:
@@ -2887,64 +2934,6 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
         orders[order_id] = order
         save_json(ORDERS_PATH, orders)
 
-    # Instant card-to-card activation with post-audit when enabled
-    cfg = get_settings(env)
-    card_mode = str(cfg.get("card_instant_mode", "all"))
-    if not is_topup and pay_method == "card" and card_mode in ("all", "trusted"):
-        is_trusted = True
-        if card_mode == "trusted":
-            min_ok = max(1, int(cfg.get("trusted_min_orders", 1)))
-            with orders_lock:
-                ok_cnt = sum(
-                    1 for o in load_json(ORDERS_PATH).values()
-                    if o.get("user_id") == user_id and o.get("status") == "approved" and o.get("id") != order_id and o.get("type") != "trial"
-                )
-                is_trusted = ok_cnt >= min_ok
-        if is_trusted:
-            with orders_lock:
-                orders = load_json(ORDERS_PATH)
-                orders[order_id]["status"] = "processing"
-                orders[order_id]["audit_status"] = "pending_review"
-                save_json(ORDERS_PATH, orders)
-            try:
-                uname = fulfill_approved_order(token, env, order_id, order)
-                type_label = "👛 شارژ کیف پول" if is_topup else (f"🔄 تمدید (<code>{html.escape(target_username)}</code>)" if is_renew else "🛒 خرید جدید")
-                plan_line = "📦 پلن: <b>شارژ کیف پول</b>\n" if is_topup else f"📦 پلن: <b>{gb} گیگ / {months} ماه</b>\n"
-                audit_cap = (
-                    f"⚡ <b>فعال‌سازی فوری کارت‌به‌کارت #{order_id} (نیازمند بررسی واریز)</b>\n\n"
-                    f"📌 نوع: {type_label}\n"
-                    f"👤 کاربر: <code>{user_id}</code> (@{html.escape(username)})\n"
-                    f"🆔 اکانت: <code>{html.escape(uname)}</code>\n"
-                    f"{plan_line}"
-                    f"💵 مبلغ یکتای واریزی: <b>{p['total_toman']:,} تومان</b>"
-                )
-                audit_kb = {
-                    "inline_keyboard": [[
-                        {"text": "✅ واریز تایید شد", "callback_data": f"adm_audit_ok:{order_id}"},
-                        {"text": "🚫 فیش جعلی (قطع اکانت)", "callback_data": f"adm_audit_fake:{order_id}"},
-                    ]]
-                }
-                for adm_id in get_admin_ids(env):
-                    try:
-                        if "photo" in m and m["photo"]:
-                            tg_api(token, "sendPhoto", {"chat_id": adm_id, "photo": m["photo"][-1]["file_id"], "caption": audit_cap, "parse_mode": "HTML", "reply_markup": audit_kb})
-                        elif "document" in m:
-                            tg_api(token, "sendDocument", {"chat_id": adm_id, "document": m["document"]["file_id"], "caption": audit_cap, "parse_mode": "HTML", "reply_markup": audit_kb})
-                        else:
-                            send_message(token, adm_id, f"{audit_cap}\n\n📝 کد پیگیری:\n<code>{html.escape(m.get('text') or '')}</code>", reply_markup=audit_kb)
-                    except Exception:
-                        pass
-                return
-            except Exception as e:
-                with orders_lock:
-                    orders = load_json(ORDERS_PATH)
-                    if orders.get(order_id, {}).get("status") != "processing":
-                        log.exception("Order %s failed after leaving processing", order_id)
-                        return
-                    orders[order_id]["status"] = "pending"
-                    save_json(ORDERS_PATH, orders)
-                auto_note = f"\n⚠️ خطا در فعال‌سازی فوری: {html.escape(str(e))}"
-
     if pay_method == "usdt":
         try:
             fulfill_approved_order(token, env, order_id, order)
@@ -2978,7 +2967,7 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
         f"{plan_line}"
         f"💰 روش: {method_label}\n"
         f"💵 مبلغ: <b>{p['total_toman']:,} تومان</b> (<code>{p['usdt_amount']} USDT</code>)"
-        f"{coupon_info}{auto_note}"
+        f"{coupon_info}\n{card_receipt_summary(telegram_receipt_image(token, m), p['total_toman'])}"
     )
     kb = {
         "inline_keyboard": [
@@ -4883,14 +4872,13 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             "usdt_amount": usdt_amt,
         }
         if method == "card":
-            instant_note = "⚡ پس از واریز، <b>عکس فیش یا کد پیگیری</b> را همینجا بفرستید تا اشتراک شما <b>بلافاصله و خودکار</b> فعال شود:" if cfg.get("card_instant_mode", "all") != "off" else "📸 پس از واریز، <b>عکس فیش یا کد پیگیری</b> را همینجا بفرستید:"
             txt = (
-                "💳 <b>پرداخت کارت‌به‌کارت (فعال‌سازی آنی و خودکار)</b>\n\n"
+                "💳 <b>پرداخت کارت‌به‌کارت</b>\n\n"
                 f"شماره کارت: <code>{html.escape(str(cfg['card_number']))}</code>\n"
                 f"به نام: <b>{html.escape(str(cfg['card_owner']))}</b>\n"
                 f"مبلغ دقیق و یکتا: <code>{card_amt:,}</code> تومان\n"
                 "<i>(عدد رندوم برای شناسایی خودکار واریز شما اضافه شده است)</i>\n\n"
-                f"{instant_note}"
+                "📸 عکس فیش یا کد پیگیری را بفرستید. سفارش پس از تأیید ادمین فعال می‌شود."
             )
         else:
             txt = (
