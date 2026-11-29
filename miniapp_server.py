@@ -591,6 +591,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     for o in sorted(appr_list, key=lambda x: int(x.get("created_at") or 0), reverse=True)
                     if o.get("type") != "trial"
                 ][:30]
+                recent_activity = sorted(
+                    (order for order in all_orders.values()
+                     if order.get("admin_id") and order.get("pay_method") in ("admin_manual", "admin_miniapp")),
+                    key=lambda order: int(order.get("created_at") or 0), reverse=True,
+                )
                 adm_data = {
                     "users_count": len(bot.load_json(bot.USERS_PATH)),
                     "pending_count": len(pend_list),
@@ -603,6 +608,19 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "user_total_toman": user_total_tmn,
                     "reseller_total_toman": res_total_tmn,
                     "sales_tree": sales_tree,
+                    "admin_activity": [
+                        {
+                            "id": admin_id,
+                            "entries": [
+                                {"order_id": str(order.get("id") or ""), "user_id": order.get("user_id"),
+                                 "amount": int(order.get("total_toman") or 0), "status": order.get("status"),
+                                 "time": fmt_ts(int(order.get("created_at") or 0))}
+                                for order in recent_activity
+                                if str(order.get("admin_id")) == str(admin_id)
+                            ][:20],
+                        }
+                        for admin_id in (bot.get_admin_ids(env) if not bot.is_tenant_bot(env) else [uid])
+                    ],
                     "sales_is_reset": reset_at > 0,
                     "approved_is_reset": appr_reset_at > 0,
                     "settings": {
