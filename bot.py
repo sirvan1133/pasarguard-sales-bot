@@ -1266,7 +1266,15 @@ def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -
 
     refund_amt = sum(int(o.get("total_toman") or 0) for _, o in matched)
     refund_gb = sum(int(o.get("gb") or 0) for _, o in matched)
-    direct_amt = sum(int(o.get("total_toman") or 0) for _, o in matched if o.get("pay_method") in ("card", "usdt"))
+    direct_amt = sum(
+        int(o.get("total_toman") or 0)
+        for _, o in matched
+        if o.get("pay_method") in ("card", "usdt", "card_miniapp", "usdt_miniapp")
+    )
+    rev_owner = get_revenue_owner_uid(env) if direct_amt > 0 else 0
+    reverse_sales = rev_owner > 0 and user_id != rev_owner
+    if reverse_sales:
+        get_sales_wallet_balance(rev_owner, initialize=True)
     with orders_lock:
         orders = load_json(ORDERS_PATH)
         for oid, _ in matched:
@@ -1274,10 +1282,8 @@ def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -
                 orders[oid]["status"] = "refunded"
         save_json(ORDERS_PATH, orders)
     _, new_bal = adjust_wallet_balance(user_id, refund_amt, note=f"حذف و برگشت وجه {un}")
-    if direct_amt > 0:
-        rev_owner = get_revenue_owner_uid(env)
-        if rev_owner and str(user_id) != str(rev_owner):
-            add_sales_wallet_balance(rev_owner, -direct_amt, note=f"برگشت حذف اکانت نماینده ({un})")
+    if reverse_sales:
+        add_sales_wallet_balance(rev_owner, -direct_amt, note=f"برگشت حذف اکانت نماینده ({un})")
     if refund_gb > 0:
         refund_upstream_chain(DATA_DIR, refund_gb, note=f"برگشت حذف نماینده ({un})")
     record_reseller_sale(user_id, -refund_gb, count=-1)
@@ -1318,7 +1324,7 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "") -
         uname = str(order.get("panel_username") or order.get("target_username") or "")
         if is_renewal and not uname:
             return False, "نام کاربری تمدید مشخص نیست و سفارش نیاز به بررسی دستی دارد"
-        if is_renewal and any(
+        if uname and otype != "topup" and any(
             other_id != order_id
             and other.get("status") == "approved"
             and str(other.get("panel_username") or other.get("target_username") or "") == uname
@@ -1345,14 +1351,17 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "") -
         and (manual_credit or target_uid != rev_owner)
     )
 
+    side_effect_started = False
     try:
         if otype == "topup":
             if amt > 0 and target_uid > 0:
+                side_effect_started = True
                 ok, _ = adjust_wallet_balance_at(
                     USERS_PATH, target_uid, -amt,
                     note=f"بازگردانی شارژ #{order_id}", allow_grace=True,
                 )
                 if not ok:
+                    side_effect_started = False
                     raise RuntimeError("کسر مبلغ شارژ از کیف پول انجام نشد")
         else:
             if uname:
@@ -1365,17 +1374,21 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "") -
                         expire = datetime.fromisoformat(expire.replace("Z", "+00:00")).timestamp()
                     if new_limit <= 0 or new_limit < int(pu.get("used_traffic") or 0) or not expire:
                         raise RuntimeError("حجم یا انقضای فعلی اجازهٔ لغو خودکار تمدید را نمی‌دهد")
+                    side_effect_started = True
                     panel_request(env, user_path, method="PUT", body={
                         "data_limit": new_limit,
                         "expire": int(expire) - months * 30 * 86400,
                     })
                 else:
+                    side_effect_started = True
                     panel_request(env, user_path, method="PUT", body={"status": "disabled"})
             if pm in ("wallet", "wallet_miniapp", "reseller_wallet", "reseller_miniapp") and amt > 0 and target_uid > 0:
+                side_effect_started = True
                 ok, _ = adjust_wallet_balance(target_uid, amt, note=f"بازگردانی سفارش #{order_id}")
                 if not ok:
                     raise RuntimeError("بازگشت وجه به کیف پول انجام نشد")
             if gb > 0 and otype != "trial":
+                side_effect_started = True
                 refund_upstream_chain(DATA_DIR, gb, note=f"بازگردانی سفارش #{order_id}")
                 if otype.startswith("reseller_") or get_reseller(target_uid):
                     record_reseller_sale(target_uid, -gb, count=0 if is_renewal else -1)
@@ -1384,6 +1397,7 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "") -
                 users = load_json(USERS_PATH)
                 initialized = "sales_balance_toman" in (users.get(str(rev_owner)) or {})
             if initialized:
+                side_effect_started = True
                 add_sales_wallet_balance(rev_owner, -amt, note=f"بازگردانی سفارش #{order_id}")
 
         with orders_lock:
@@ -1392,6 +1406,13 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "") -
             orders[order_id]["reverted_at"] = int(time.time())
             save_json(ORDERS_PATH, orders)
     except Exception:
+        if not side_effect_started:
+            with orders_lock:
+                orders = load_json(ORDERS_PATH)
+                orders[order_id]["status"] = "approved"
+                save_json(ORDERS_PATH, orders)
+            log.exception("Order %s reversal stopped before applying changes", order_id)
+            return False, f"لغو سفارش #{order_id} اعمال نشد و می‌توانید دوباره بررسی کنید"
         log.exception("Order %s needs reconciliation after a failed reversal", order_id)
         return False, f"لغو سفارش #{order_id} نیاز به بررسی دستی دارد"
 

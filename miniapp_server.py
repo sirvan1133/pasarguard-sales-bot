@@ -109,6 +109,14 @@ def _build_resellers_summary(env: dict[str, str], active_only: bool = True) -> l
     return out
 
 
+def _admin_coupons() -> dict:
+    coupons = bot.load_json(bot.COUPONS_PATH)
+    return {
+        code: {**coupon, "percent": coupon.get("pct") if coupon.get("pct") is not None else coupon.get("percent", 0)}
+        for code, coupon in coupons.items()
+    }
+
+
 def _safe_usdt_rate() -> int:
     try:
         return bot.get_usdt_toman_rate()
@@ -658,7 +666,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     },
                     "pending_orders": pend_list[:15],
                     "open_tickets": all_tks[:25],
-                    "coupons": bot.load_json(bot.COUPONS_PATH),
+                    "coupons": _admin_coupons(),
                     "resellers": _build_resellers_summary(env, active_only=True),
                     "inactive_resellers": _build_resellers_summary(env, active_only=False),
                 }
@@ -933,8 +941,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(200, {"message": "✅ پاسخ ارسال شد"})
             if path == "/vpnapp/api/admin/coupon_add":
                 code = str(body.get("code") or "").strip().upper()
-                pct = float(body.get("percent") or 0)
-                if not code or pct <= 0 or pct > 95:
+                try:
+                    pct = float(body.get("percent") or 0)
+                except (TypeError, ValueError, OverflowError):
+                    pct = 0
+                if not code or not 0 < pct <= 95:
                     return self._send_json(400, {"error": "کد تخفیف یا درصد (۱ تا ۹۵) نامعتبر است"})
                 with bot.coupons_lock:
                     cps = bot.load_json(bot.COUPONS_PATH)
@@ -952,10 +963,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(200, {"message": f"🎟 کد تخفیف {code} ({pct}٪) ثبت شد"})
             if path == "/vpnapp/api/admin/coupon_del":
                 code = str(body.get("code") or "").strip().upper()
-                cps = bot.load_json(bot.COUPONS_PATH)
-                if code in cps:
-                    del cps[code]
-                    bot.save_json(bot.COUPONS_PATH, cps)
+                with bot.coupons_lock:
+                    cps = bot.load_json(bot.COUPONS_PATH)
+                    if code in cps:
+                        del cps[code]
+                        bot.save_json(bot.COUPONS_PATH, cps)
                 return self._send_json(200, {"message": f"🗑 کد تخفیف {code} حذف شد"})
             if path == "/vpnapp/api/admin/reset_sales":
                 kind = str(body.get("kind") or "sales")
@@ -1376,6 +1388,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             return self._send_json(400, {"error": "این تراکنش قبلاً ثبت و استفاده شده است"})
                         orders[oid] = {
                             "id": oid, "user_id": uid, "username": u.get("username", ""),
+                            "coupon_code": coupon,
+                            "coupon_pct": cpct,
                             "type": "renew" if target_un else "buy", "target_username": target_un,
                             "gb": gb, "months": months, "total_toman": int(p["total_toman"]),
                             "usdt_amount": p["usdt_amount"], "pay_method": "usdt_miniapp",
@@ -1426,6 +1440,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "id": oid,
                         "user_id": uid,
                         "username": u.get("username", ""),
+                        "coupon_code": coupon,
+                        "coupon_pct": cpct,
                         "type": "renew" if target_un else "buy",
                         "target_username": target_un,
                         "gb": gb,
@@ -1486,6 +1502,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "id": oid,
                     "user_id": uid,
                     "username": u.get("username", ""),
+                    "coupon_code": coupon,
+                    "coupon_pct": cpct,
                     "type": "renew" if target_un else "buy",
                     "target_username": target_un,
                     "gb": gb,
