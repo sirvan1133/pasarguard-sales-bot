@@ -397,6 +397,12 @@
     .report-ref { color: #93c5fd; }
     .report-money { color: #86efac; }
     .report-branch { color: #fcd34d; }
+    .coupon-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 8px; margin-bottom: 8px; }
+    .coupon-fields input { min-width: 0; }
+    .coupon-create { display: flex; justify-content: flex-start; margin-bottom: 10px; }
+    .coupon-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 8px 10px; margin-bottom: 5px; }
+    .coupon-info { display: grid; gap: 2px; overflow-wrap: anywhere; }
+    .coupon-delete { border: 1px solid rgba(253,164,175,.4); background: rgba(253,164,175,.09); color: #fda4af; white-space: nowrap; }
     .report-meta { color: #cbd5e1; }
     .report-cancelled { color: #fda4af; }
     .profile-photo-card {
@@ -945,15 +951,15 @@
       </div>
       <div class="card">
         <div class="card-title"><span>🎟 مدیریت کدهای تخفیف</span></div>
-        <div class="btn-row" style="margin-bottom:8px">
+        <div class="coupon-fields">
           <input id="admCpCode" placeholder="کد (مثلاً OFF20)" />
-          <input id="admCpPct" type="number" placeholder="درصد" style="max-width:90px" />
-          <button class="btn btn-success btn-sm" onclick="admAddCoupon()">➕</button>
+          <input id="admCpPct" type="number" placeholder="درصد" />
         </div>
         <label for="admCpMaxUses">تعداد کاربران مجاز برای کد عمومی</label>
         <input id="admCpMaxUses" type="number" min="1" max="9999" step="1" value="1" style="margin-bottom:8px" />
         <input id="admCpOwner" inputmode="numeric" dir="ltr" placeholder="آیدی عددی کاربر (اختیاری)" style="margin-bottom:8px" />
         <div class="muted" style="margin-bottom:8px">با وارد کردن آیدی، کد فقط یک‌بار برای همان کاربر معتبر است. کد خالی باشد، خودکار ساخته می‌شود.</div>
+        <div class="coupon-create"><button type="button" class="btn btn-success btn-sm" onclick="admAddCoupon()">ساخت کد تخفیف</button></div>
         <div id="admCpResult" class="btn-row" hidden style="margin-bottom:8px;display:none">
           <strong id="admCpResultCode" dir="ltr"></strong>
           <button class="btn btn-sm" onclick="copyText(document.getElementById('admCpResultCode').textContent)">کپی کد</button>
@@ -2037,16 +2043,25 @@
       for (const code of cKeys) {
         const item = cps[code];
         const row = document.createElement('div');
-        row.className = 'stat-box btn-row';
+        row.className = 'stat-box coupon-row';
+        const info = document.createElement('div');
+        info.className = 'coupon-info';
+        const name = document.createElement('strong');
+        name.className = 'report-ref';
+        name.textContent = `${code} · ${item.percent}٪`;
         const label = document.createElement('span');
+        label.className = 'muted';
         const used = (item.used_by || []).length;
         const reserved = Object.keys(item.reservations || {}).length;
-        label.textContent = `${code} (${item.percent}٪) | استفاده ${used}/${item.max_uses ?? '∞'}${reserved ? ' · رزرو ' + reserved : ''}${item.owner_uid ? ' | آیدی ' + item.owner_uid : ''}`;
+        label.textContent = `استفاده ${used}/${item.max_uses ?? '∞'}${reserved ? ' · رزرو ' + reserved : ''}${item.owner_uid ? ' · آیدی ' + item.owner_uid : ''}`;
+        info.append(name, label);
         const del = document.createElement('button');
-        del.className = 'btn btn-danger btn-sm';
-        del.textContent = '🗑';
+        del.type = 'button';
+        del.className = 'btn btn-sm coupon-delete';
+        del.textContent = 'حذف';
+        del.setAttribute('aria-label', `حذف کد ${code}`);
         del.onclick = () => admDelCoupon(code);
-        row.append(label, del);
+        row.append(info, del);
         cBox.append(row);
       }
       state.admActiveResellers = adm.resellers || [];
