@@ -1856,15 +1856,14 @@ def send_qr_with_sub(token: str, chat_id: int, sub_url: str, caption: str, env: 
 def send_purchase_subscription(
     token: str, chat_id: int, env: dict[str, str], user_id: int,
     order_id: str, username: str, sub_url: str, gb: int, months: int,
-    price: dict, index: int = 1, total: int = 1, is_renewal: bool = False,
+    price: dict, is_renewal: bool = False,
 ) -> None:
-    title = "اشتراک تمدید شد" if is_renewal else "اشتراک آماده شد"
-    sequence = f" ({index}/{total})" if total > 1 else ""
+    heading = "✅ <b>اشتراک تمدید شد</b>\n" if is_renewal else ""
     duration_fee = ""
     if not price["is_reseller_rate"]:
         duration_fee = f"📈 سود ماهانه (افزایش مدت): <b>{price['surcharge_pct']}٪</b>\n"
     caption = (
-        f"✅ <b>{title}{sequence}</b>\n"
+        f"{heading}"
         f"🧾 سفارش: <code>{html.escape(order_id)}</code>\n"
         f"🆔 نام کاربری: <code>{html.escape(username)}</code>\n"
         f"📦 حجم بسته: <b>{gb} گیگابایت</b>\n"
@@ -3968,10 +3967,10 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             record_reseller_sale(user_id, created_ok * gb, count=created_ok)
         send_message(token, chat_id, f"✅ <b>{created_ok} از {cnt} اکانت ساخته شد</b> (موجودی: <b>{new_bal:,} ت</b>)\n\n", env=env, user_id=user_id)
         price = {"is_reseller_rate": True, "total_toman": unit_cost}
-        for index, (oid, uname, sub_url) in enumerate(created_items, 1):
+        for oid, uname, sub_url in created_items:
             send_purchase_subscription(
                 token, chat_id, env, user_id, oid, uname, sub_url, gb, months,
-                price, index=index, total=created_ok,
+                price,
             )
         return
 
@@ -4281,7 +4280,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     return
                 tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"در حال ساخت {qty} اشتراک"})
                 created = 0
-                for index in range(1, qty + 1):
+                for _ in range(qty):
                     oid = secrets.token_hex(4).upper()
                     ok_up, _ = charge_upstream_chain(DATA_DIR, gb)
                     if not ok_up:
@@ -4305,7 +4304,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                         save_json(ORDERS_PATH, orders)
                     created += 1
                     send_purchase_subscription(token, chat_id, env, user_id, oid, username, sub_url,
-                                               gb, months, p, index=index, total=qty)
+                                               gb, months, p)
                 if created < qty:
                     adjust_wallet_balance(user_id, (qty - created) * unit_cost, note=f"برگشت خرید گروهی #{inv_id}")
                 if created:

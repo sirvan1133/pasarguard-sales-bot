@@ -1275,10 +1275,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 bot.record_reseller_sale(uid, gb * ok_cnt, count=0 if target_un else ok_cnt)
             if ok_cnt > 0:
                 bot.grant_referral_reward(token, env, uid)
-            for index, (oid, uname, sub_url) in enumerate(created_items, 1):
+            for oid, uname, sub_url in created_items:
                 bot.send_purchase_subscription(
                     token, uid, env, uid, oid, uname, sub_url, gb, months,
-                    p, index=index, total=ok_cnt, is_renewal=bool(target_un),
+                    p, is_renewal=bool(target_un),
                 )
             return self._send_json(200, {"message": f"{ok_cnt} سرویس با موفقیت ساخته شد", "balance": new_bal})
 
