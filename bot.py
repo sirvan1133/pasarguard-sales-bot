@@ -494,14 +494,15 @@ def validate_coupon(code: str, user_id: int) -> tuple[bool, str, float]:
         if not item:
             return False, "❌ کد تخفیف نامعتبر است.", 0.0
         used_by = item.get("used_by", [])
-        if len(used_by) >= int(item.get("max_uses", 1)):
+        if "max_uses" in item and len(used_by) >= int(item.get("max_uses", 1)):
             return False, "❌ ظرفیت استفاده از این کد تخفیف تکمیل شده است.", 0.0
         if user_id in used_by:
             return False, "❌ شما قبلاً از این کد تخفیف استفاده کرده‌اید.", 0.0
         owner_uid = item.get("owner_uid")
         if owner_uid is not None and int(owner_uid) != user_id:
             return False, "❌ این کد تخفیف اختصاصی است و متعلق به حساب شما نیست.", 0.0
-        return True, "", float(item["pct"])
+        pct_val = item.get("pct") if item.get("pct") is not None else item.get("percent", 0.0)
+        return True, "", float(pct_val or 0.0)
 
 
 def consume_coupon(code: str, user_id: int) -> None:
@@ -987,6 +988,18 @@ def get_upstream_balance(env: dict[str, str]) -> int | None:
     return int(users.get(str(owner_s), {}).get("balance_toman", 0))
 
 
+def _compute_sales_backfill_locked(uid: str, exclude_order_id: str = "") -> int:
+    orders = load_json(ORDERS_PATH)
+    return sum(
+        int(o.get("total_toman") or 0)
+        for oid, o in orders.items()
+        if oid != exclude_order_id
+        and o.get("status") == "approved"
+        and str(o.get("user_id")) != uid
+        and (o.get("type") == "topup" or o.get("pay_method") in ("card", "usdt", "card_miniapp", "usdt_miniapp"))
+    )
+
+
 def get_sales_wallet_balance(user_id: int) -> int:
     uid = str(user_id)
     with users_file_lock(USERS_PATH):
@@ -994,15 +1007,7 @@ def get_sales_wallet_balance(user_id: int) -> int:
         u = users.get(uid, {})
         if "sales_balance_toman" in u:
             return int(u["sales_balance_toman"])
-        # Backfill from existing approved orders if not initialized yet
-        orders = load_json(ORDERS_PATH)
-        total = sum(
-            int(o.get("total_toman") or 0)
-            for o in orders.values()
-            if o.get("status") == "approved"
-            and str(o.get("user_id")) != uid
-            and (o.get("type") == "topup" or o.get("pay_method") in ("card", "usdt"))
-        )
+        total = _compute_sales_backfill_locked(uid)
         if total > 0:
             u = users.setdefault(uid, {"first_seen": int(time.time()), "last_seen": int(time.time()), "username": ""})
             u["sales_balance_toman"] = total
@@ -1017,13 +1022,16 @@ def get_revenue_owner_uid(env: dict[str, str]) -> int:
     return int(adms[0]) if adms else 0
 
 
-def add_sales_wallet_balance(owner_uid: int, delta: int, note: str = "") -> int:
+def add_sales_wallet_balance(owner_uid: int, delta: int, note: str = "", exclude_order_id: str = "") -> int:
     uid = str(owner_uid)
     now = int(time.time())
-    cur_bal = get_sales_wallet_balance(owner_uid)
     with users_file_lock(USERS_PATH):
         users = load_json(USERS_PATH)
         u = users.setdefault(uid, {"first_seen": now, "last_seen": now, "username": ""})
+        if "sales_balance_toman" in u:
+            cur_bal = int(u["sales_balance_toman"])
+        else:
+            cur_bal = _compute_sales_backfill_locked(uid, exclude_order_id=exclude_order_id)
         new_bal = cur_bal + int(delta)
         u["sales_balance_toman"] = new_bal
         save_json(USERS_PATH, users)
@@ -1070,17 +1078,13 @@ def record_admin_wallet_revenue(
             "admin_id": int(admin_uid or 0),
         }
         save_json(ORDERS_PATH, orders)
-    if is_tenant_bot(env) and env.get("TENANT_OWNER_ID"):
+    rev_owner = get_revenue_owner_uid(env) or int(admin_uid or 0)
+    if rev_owner:
         add_sales_wallet_balance(
-            int(env["TENANT_OWNER_ID"]),
+            rev_owner,
             int(delta),
             note=f"شارژ دستی کاربر/نماینده {target_uid} (#{oid})",
-        )
-    elif admin_uid:
-        add_sales_wallet_balance(
-            int(admin_uid),
-            int(delta),
-            note=f"شارژ دستی کاربر/نماینده {target_uid} (#{oid})",
+            exclude_order_id=oid,
         )
 
 
@@ -1225,6 +1229,21 @@ def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -
     return True, f"✅ اکانت {un} حذف شد و مبلغ {refund_amt:,} تومان به کیف پول شما برگشت", refund_amt, new_bal
 
 
+def check_reseller_gb_limit(env: dict[str, str], user_id: int, gb: int) -> tuple[bool, str]:
+    """Enforce reseller_max_gb_per_acc for resellers and white-label tenant bots."""
+    if not (get_reseller(user_id) or is_tenant_bot(env)):
+        return True, ""
+    cfg = get_settings(env)
+    if is_tenant_bot(env):
+        p_cfg = load_json(DATA_DIR.parent.parent / "settings.json")
+        max_acc = int(p_cfg.get("reseller_max_gb_per_acc", cfg.get("reseller_max_gb_per_acc", 200)))
+    else:
+        max_acc = int(cfg.get("reseller_max_gb_per_acc", 200))
+    if max_acc > 0 and gb > max_acc:
+        return False, f"حداکثر حجم هر اکانت نماینده {max_acc} گیگابایت است"
+    return True, ""
+
+
 def revert_approved_order(env: dict[str, str], order_id: str, token: str = "") -> tuple[bool, str]:
     """Revert an approved order and reverse all wallet, revenue, panel, and reseller accounting."""
     with orders_lock:
@@ -1232,15 +1251,14 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "") -
         order = orders.get(order_id)
         if not order or order.get("status") != "approved":
             return False, "سفارش تاییدشده با این کد پیدا نشد"
-        order["status"] = "reverted"
-        order["reverted_at"] = int(time.time())
-        save_json(ORDERS_PATH, orders)
+        order = dict(order)
 
     amt = int(order.get("total_toman") or 0)
     target_uid = int(order.get("user_id") or 0)
     otype = str(order.get("type") or "buy")
     pm = str(order.get("pay_method") or "")
     gb = int(order.get("gb") or 0)
+    months = int(order.get("months") or 0)
     uname = str(order.get("panel_username") or "")
     rev_owner = get_revenue_owner_uid(env)
 
@@ -1248,21 +1266,40 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "") -
         if amt > 0 and target_uid > 0:
             adjust_wallet_balance_at(USERS_PATH, target_uid, -amt, note=f"بازگردانی شارژ #{order_id}", allow_grace=True)
         if amt > 0 and rev_owner and (pm in ("admin_manual", "admin_miniapp") or str(target_uid) != str(rev_owner)):
-            add_sales_wallet_balance(rev_owner, -amt, note=f"بازگردانی شارژ #{order_id}")
+            add_sales_wallet_balance(rev_owner, -amt, note=f"بازگردانی شارژ #{order_id}", exclude_order_id=order_id)
     else:
         if pm in ("card", "usdt", "card_miniapp", "usdt_miniapp") and amt > 0 and rev_owner and str(target_uid) != str(rev_owner):
-            add_sales_wallet_balance(rev_owner, -amt, note=f"بازگردانی سفارش #{order_id}")
+            add_sales_wallet_balance(rev_owner, -amt, note=f"بازگردانی سفارش #{order_id}", exclude_order_id=order_id)
         elif pm in ("wallet", "wallet_miniapp", "reseller_wallet", "reseller_miniapp") and amt > 0 and target_uid > 0:
             adjust_wallet_balance(target_uid, amt, note=f"بازگردانی سفارش #{order_id}")
-        if uname and otype != "renew":
+        if uname:
             try:
-                panel_request(env, f"/api/user/{urllib.parse.quote(uname)}", method="PUT", body={"status": "disabled"})
+                if otype == "renew":
+                    pu = panel_request(env, f"/api/user/{urllib.parse.quote(uname)}")
+                    cur_lim = int(pu.get("data_limit") or 0)
+                    new_lim = max(0, cur_lim - gb * (1024 ** 3))
+                    now_ts = int(time.time())
+                    cur_exp = int(pu.get("expire") or now_ts)
+                    new_exp = max(now_ts, cur_exp - months * 30 * 86400)
+                    body_upd = {"data_limit": new_lim, "expire": new_exp}
+                    if new_lim <= 0:
+                        body_upd["status"] = "disabled"
+                    panel_request(env, f"/api/user/{urllib.parse.quote(uname)}", method="PUT", body=body_upd)
+                else:
+                    panel_request(env, f"/api/user/{urllib.parse.quote(uname)}", method="PUT", body={"status": "disabled"})
             except Exception:
                 pass
         if gb > 0 and otype != "trial":
             refund_upstream_chain(DATA_DIR, gb, note=f"بازگردانی سفارش #{order_id}")
             if otype.startswith("reseller_") or get_reseller(target_uid):
                 record_reseller_sale(target_uid, -gb, count=-1 if otype != "renew" else 0)
+
+    with orders_lock:
+        orders = load_json(ORDERS_PATH)
+        if order_id in orders:
+            orders[order_id]["status"] = "reverted"
+            orders[order_id]["reverted_at"] = int(time.time())
+            save_json(ORDERS_PATH, orders)
 
     if token and target_uid > 0:
         try:
@@ -1387,7 +1424,8 @@ def _ensure_tenant_panel_admin(env: dict[str, str], owner_uid: int, sub_uname: s
     pwd = secrets.token_urlsafe(12)
     try:
         admins_res = panel_request(env, "/api/admins")
-        exists = any(str(a.get("username")) == uname for a in (admins_res.get("admins") or []))
+        adm_list = admins_res if isinstance(admins_res, list) else (admins_res.get("admins") or [])
+        exists = any(str(a.get("username")) == uname for a in adm_list if isinstance(a, dict))
     except Exception:
         exists = False
     if exists:
@@ -2054,23 +2092,26 @@ def is_card_instant_eligible(env: dict[str, str], user_id: int, exclude_order_id
 def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order: dict) -> str:
     if order.get("type") == "topup":
         amt = int(order["total_toman"])
-        _, new_bal = adjust_wallet_balance(order["user_id"], amt, note=f"شارژ کیف پول #{order_id}")
-        rev_owner = get_revenue_owner_uid(env)
-        if rev_owner and str(order["user_id"]) != str(rev_owner):
-            add_sales_wallet_balance(rev_owner, amt, note=f"شارژ کاربر/زیردست {order['user_id']} (#{order_id})")
         with orders_lock:
             orders = load_json(ORDERS_PATH)
             orders[order_id]["status"] = "approved"
             save_json(ORDERS_PATH, orders)
-        send_message(
-            token,
-            order["user_id"],
-            f"✅ <b>کیف پول شما شارژ شد!</b>\n\n"
-            f"💵 مبلغ اضافه‌شده: <b>{amt:,} تومان</b>\n"
-            f"👛 موجودی فعلی: <b>{new_bal:,} تومان</b>",
-            env=env,
-            user_id=order["user_id"],
-        )
+        _, new_bal = adjust_wallet_balance(order["user_id"], amt, note=f"شارژ کیف پول #{order_id}")
+        rev_owner = get_revenue_owner_uid(env)
+        if rev_owner and str(order["user_id"]) != str(rev_owner):
+            add_sales_wallet_balance(rev_owner, amt, note=f"شارژ کاربر/زیردست {order['user_id']} (#{order_id})", exclude_order_id=order_id)
+        try:
+            send_message(
+                token,
+                order["user_id"],
+                f"✅ <b>کیف پول شما شارژ شد!</b>\n\n"
+                f"💵 مبلغ اضافه‌شده: <b>{amt:,} تومان</b>\n"
+                f"👛 موجودی فعلی: <b>{new_bal:,} تومان</b>",
+                env=env,
+                user_id=order["user_id"],
+            )
+        except Exception:
+            pass
         return f"wallet+{amt}"
 
     panel_base = get_panel_config(env)["panel_url"].rstrip("/")
@@ -3084,8 +3125,9 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             cnt, gb, months = int(parts[0]), int(parts[1]), int(parts[2])
             cfg = get_settings(env)
             max_acc = int(cfg.get("reseller_max_gb_per_acc", 200))
-            if cnt < 1 or cnt > 30 or gb < 1 or months < 1 or months > 3:
-                send_message(token, chat_id, "❌ تعداد بین ۱ تا ۳۰، حجم از ۱ گیگ و مدت بین ۱ تا ۳ ماه مجاز است. دوباره بفرستید:", env=env, user_id=user_id)
+            max_m = get_reseller_max_months(env, user_id)
+            if cnt < 1 or cnt > 30 or gb < 1 or months < 1 or months > max_m:
+                send_message(token, chat_id, f"❌ تعداد بین ۱ تا ۳۰، حجم از ۱ گیگ و مدت بین ۱ تا {max_m} ماه مجاز است. دوباره بفرستید:", env=env, user_id=user_id)
                 return
             if max_acc > 0 and gb > max_acc:
                 send_message(token, chat_id, f"❌ حداکثر حجم هر اکانت نماینده <b>{max_acc} گیگابایت</b> است. دوباره بفرستید:", env=env, user_id=user_id)
@@ -3157,13 +3199,9 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 return
             user_states.pop(user_id, None)
             renew_u = st.get("renew_uname", "")
-            rows = [
-                [
-                    {"text": "۱ ماهه", "callback_data": f"res_m:{gb}:1:{renew_u}"},
-                    {"text": "۲ ماهه", "callback_data": f"res_m:{gb}:2:{renew_u}"},
-                    {"text": "۳ ماهه", "callback_data": f"res_m:{gb}:3:{renew_u}"},
-                ]
-            ]
+            max_m = get_reseller_max_months(env, user_id)
+            m_btns = [{"text": f"{m} ماهه", "callback_data": f"res_m:{gb}:{m}:{renew_u}"} for m in (1, 2, 3, 6, 12) if m <= max_m]
+            rows = [m_btns[i:i+3] for i in range(0, len(m_btns), 3)]
             send_message(token, chat_id, f"⏳ حجم: <b>{gb} گیگ</b>\nمدت زمان را انتخاب کنید:", reply_markup={"inline_keyboard": rows})
             return
 
@@ -3396,6 +3434,10 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             send_message(token, chat_id, "✏️ حجم دلخواه خود را به عدد (گیگابایت) بفرستید:", env=env, user_id=user_id)
             return
         gb = int(val)
+        ok_lim, msg_lim = check_reseller_gb_limit(env, user_id, gb)
+        if not ok_lim:
+            send_message(token, chat_id, f"❌ {msg_lim}", env=env, user_id=user_id)
+            return
         edit_message(token, chat_id, msg_id, f"⏳ حجم انتخابی: <b>{gb} گیگابایت</b>\nمدت زمان را انتخاب کنید:", reply_markup=build_month_keyboard(gb, env=env, prefix=prefix, user_id=user_id))
         return
 
@@ -3563,13 +3605,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             send_message(token, chat_id, "✏️ حجم دلخواه را به عدد (گیگابایت) بفرستید:", env=env, user_id=user_id)
             return
         gb = int(gb_s)
-        rows = [
-            [
-                {"text": "۱ ماهه", "callback_data": f"res_m:{gb}:1:{renew_u}"},
-                {"text": "۲ ماهه", "callback_data": f"res_m:{gb}:2:{renew_u}"},
-                {"text": "۳ ماهه", "callback_data": f"res_m:{gb}:3:{renew_u}"},
-            ]
-        ]
+        max_m = get_reseller_max_months(env, user_id)
+        m_btns = [{"text": f"{m} ماهه", "callback_data": f"res_m:{gb}:{m}:{renew_u}"} for m in (1, 2, 3, 6, 12) if m <= max_m]
+        rows = [m_btns[i:i+3] for i in range(0, len(m_btns), 3)]
         edit_message(token, chat_id, msg_id, f"⏳ حجم: <b>{gb} گیگ</b>\nمدت زمان را انتخاب کنید:", reply_markup={"inline_keyboard": rows})
         return
 
@@ -4360,10 +4398,11 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             save_json(USERS_PATH, users)
 
         action_note = ""
+        rev_owner = get_revenue_owner_uid(env)
         if order.get("type") == "topup":
             _, rem_b = adjust_wallet_balance_at(USERS_PATH, target_uid, -int(order["total_toman"]), note=f"کسر شارژ جعلی #{order_id}", allow_grace=True)
-            if is_tenant_bot(env) and env.get("TENANT_OWNER_ID") and str(target_uid) != str(env["TENANT_OWNER_ID"]):
-                add_sales_wallet_balance(int(env["TENANT_OWNER_ID"]), -int(order["total_toman"]), note=f"کسر فیش جعلی #{order_id}")
+            if rev_owner and str(target_uid) != str(rev_owner):
+                add_sales_wallet_balance(rev_owner, -int(order["total_toman"]), note=f"کسر فیش جعلی #{order_id}", exclude_order_id=order_id)
             disabled_cnt = 0
             with orders_lock:
                 recent_subs = [
@@ -4378,6 +4417,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     pass
             action_note = f"مبلغ شارژ کسر شد (تراز: {rem_b:,} ت) | اکانت غیرفعال‌شده: {disabled_cnt}"
         elif order.get("panel_username"):
+            if rev_owner and str(target_uid) != str(rev_owner) and order.get("pay_method") in ("card", "usdt", "card_miniapp", "usdt_miniapp"):
+                add_sales_wallet_balance(rev_owner, -int(order.get("total_toman") or 0), note=f"کسر فیش جعلی #{order_id}", exclude_order_id=order_id)
             try:
                 panel_request(env, f"/api/user/{urllib.parse.quote(order['panel_username'])}", method="PUT", body={"status": "disabled"})
                 action_note = f"اکانت <code>{html.escape(order['panel_username'])}</code> غیرفعال شد"
@@ -4629,7 +4670,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         else:
             for code, item in list(coupons.items())[-12:]:
                 used_cnt = len(item.get("used_by", []))
-                lines.append(f"• <code>{html.escape(code)}</code> — {item['pct']}٪ (مصرف: {used_cnt}/{item['max_uses']})")
+                pct_v = item.get("pct") if item.get("pct") is not None else item.get("percent", 0)
+                max_v = item.get("max_uses", "∞")
+                lines.append(f"• <code>{html.escape(code)}</code> — {pct_v}٪ (مصرف: {used_cnt}/{max_v})")
                 kb_rows.append([{"text": f"🗑 حذف {code}", "callback_data": f"adm_coupon_del:{code}"}])
         kb_rows.append([{"text": "🔙 بازگشت به پنل", "callback_data": "adm_refresh"}])
         edit_message(token, chat_id, msg_id, "\n".join(lines), reply_markup={"inline_keyboard": kb_rows})

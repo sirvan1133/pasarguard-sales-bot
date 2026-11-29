@@ -986,14 +986,14 @@
         renderResellerCard(d.reseller, d.user);
         state.isReseller = Boolean(d.reseller?.is_reseller);
         const maxM = Number(d.reseller?.max_months || 12);
-        document.querySelectorAll('#monthPills .opt-pill').forEach(el => {
+        document.querySelectorAll('#monthGrid .opt-pill').forEach(el => {
           const m = Number(el.dataset.m || 1);
           el.style.display = m <= maxM ? '' : 'none';
         });
         const cmInp = document.getElementById('customMonths');
         if (cmInp) cmInp.max = String(maxM);
-        if (state.selectedMonths > maxM) {
-          state.selectedMonths = 1;
+        if (state.months > maxM) {
+          state.months = 1;
           selectMonth(1);
         }
         renderSubs();
