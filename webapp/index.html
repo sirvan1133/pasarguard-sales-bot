@@ -714,7 +714,7 @@
         </div>
         <div class="btn-row">
           <div style="flex:1"><label>🎯 سقف گیگ هر اکانت نماینده:</label><input id="adm_reseller_max_gb_per_acc" type="number" /></div>
-          <div style="flex:1"><label>🗓 سقف ماه اعتبار نماینده:</label><input id="adm_reseller_max_months" type="number" min="0" max="12" /></div>
+          <div style="flex:1" data-master-only><label>🗓 سقف ماه اعتبار نماینده:</label><input id="adm_reseller_max_months" type="number" min="0" max="12" /></div>
         </div>
         <div class="muted" style="font-size:11px;margin-top:2px">حداکثر حجم (0 = نامحدود) و حداکثر مدت اعتبار به ماه برای نماینده (0 = ۱۲ ماه).</div>
 
@@ -728,6 +728,7 @@
         </div>
         <label>🤖 توکن ربات بکاپ (اختیاری):</label>
         <input id="adm_backup_bot_token" dir="ltr" placeholder="123456:ABC..." />
+        <div data-master-only>
         <label>🌐 آدرس پنل (PasarGuard):</label>
         <input id="adm_panel_url" dir="ltr" placeholder="https://..." />
         <div class="btn-row">
@@ -737,6 +738,7 @@
         <label>👥 آیدی گروه پنل:</label>
         <input id="adm_group_id" type="number" dir="ltr" />
         <div class="muted" style="font-size:11px;margin-top:2px">آیدی گروه پیش‌فرض در پنل PasarGuard که کاربران جدید در آن ساخته می‌شوند (معمولاً 1).</div>
+        </div>
         <label>📝 متن پیام تعمیر:</label>
         <input id="adm_maintenance_msg" />
         <label>📣 متن بنر اطلاعیه بالای داشبورد (خالی = مخفی):</label>
@@ -809,7 +811,7 @@
         </div>
       </div>
 
-      <div class="card">
+      <div class="card" data-master-only>
         <div class="card-title"><span>🗄 بکاپ، بازیابی و آپدیت ربات</span></div>
         <div class="btn-row" style="margin-bottom:8px">
           <button class="btn btn-primary" onclick="admBackupNow()">🗄 بکاپ فوری</button>
@@ -1788,6 +1790,7 @@
       if (arcEl) arcEl.innerText = ((adm.resellers || []).length).toLocaleString();
       if (ircEl) ircEl.innerText = ((adm.inactive_resellers || []).length).toLocaleString();
       document.getElementById('admRestoreApprBtn').style.display = adm.approved_is_reset ? 'inline-flex' : 'none';
+      document.querySelectorAll("[data-master-only]").forEach(el => { el.hidden = !!adm.is_tenant; });
       const s = adm.settings || {};
       const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','reseller_max_months','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'];
       numIds.forEach(k => {

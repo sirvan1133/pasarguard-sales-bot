@@ -132,17 +132,31 @@ def is_tenant_bot(env: dict[str, str] | None = None) -> bool:
     return bool(e.get("ROOT_DIR") or e.get("PARENT_DIR"))
 
 
+TENANT_LOCKED_SETTINGS = frozenset({
+    "panel_url", "panel_user", "panel_pass", "group_id", "trial_sub_domain",
+    "backup_enabled", "backup_interval_hours", "backup_bot_token", "backup_chat_id",
+    "reseller_max_months",
+})
+
+
 def get_panel_config(env: dict[str, str]) -> dict:
-    """Always read PasarGuard credentials from ROOT_DIR for tenant sub-bots."""
+    """Use the root panel location and a dedicated operator for each tenant."""
     root_s = env.get("ROOT_DIR")
-    if root_s:
+    if is_tenant_bot(env):
+        panel_user = str(env.get("PANEL_USER") or "").strip()
+        panel_pass = str(env.get("PANEL_PASS") or "")
+        if not root_s or not panel_user or not panel_pass.strip():
+            raise RuntimeError("حساب اختصاصی پنل نماینده تنظیم نشده است")
         root_dir = Path(root_s)
         root_env = load_env_file(root_dir / ".env")
         root_saved = load_json(root_dir / "settings.json")
+        root_user = str(root_saved.get("panel_user") or root_env.get("PANEL_USER") or "").strip()
+        if panel_user.casefold() == root_user.casefold():
+            raise RuntimeError("ربات نماینده باید حساب مستقل پنل داشته باشد")
         return {
             "panel_url": str(root_saved.get("panel_url") or root_env.get("PANEL_URL", "")),
-            "panel_user": str(env.get("PANEL_USER") or root_saved.get("panel_user") or root_env.get("PANEL_USER", "")),
-            "panel_pass": str(env.get("PANEL_PASS") or root_saved.get("panel_pass") or root_env.get("PANEL_PASS", "")),
+            "panel_user": panel_user,
+            "panel_pass": panel_pass,
             "group_id": int(root_saved.get("group_id") or root_env.get("GROUP_ID", "1") or 1),
         }
     cfg = get_settings(env)
@@ -620,8 +634,9 @@ def verify_bsc_usdt_tx(
 def panel_get_token(env: dict[str, str], force_refresh: bool = False) -> str:
     now = time.time()
     pcfg = get_panel_config(env)
+    identity = (pcfg["panel_url"], pcfg["panel_user"], pcfg["panel_pass"])
     with panel_lock:
-        if not force_refresh and panel_token_cache["token"] and now - panel_token_cache["ts"] < 1800:
+        if not force_refresh and panel_token_cache.get("identity") == identity and panel_token_cache["token"] and now - panel_token_cache["ts"] < 1800:
             return panel_token_cache["token"]
         base = pcfg["panel_url"].rstrip("/")
         if not base or "your-panel-domain" in base:
@@ -636,6 +651,7 @@ def panel_get_token(env: dict[str, str], force_refresh: bool = False) -> str:
         with urllib.request.urlopen(req, timeout=12) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         tok = data["access_token"]
+        panel_token_cache["identity"] = identity
         panel_token_cache["token"] = tok
         panel_token_cache["ts"] = now
         return tok
@@ -1477,7 +1493,7 @@ def get_reseller_price_per_gb(user_id: int, env: dict[str, str]) -> int:
 def get_reseller_max_months(env: dict[str, str], user_id: int | None = None) -> int:
     """Return max allowed validity months (1..12) for resellers or white-label tenant bots."""
     if is_tenant_bot(env):
-        parent_cfg = load_json(DATA_DIR.parent.parent / "settings.json")
+        parent_cfg = load_json(Path(env.get("PARENT_DIR") or DATA_DIR.parent.parent) / "settings.json")
         raw = int(parent_cfg.get("reseller_max_months", 3) if "reseller_max_months" in parent_cfg else 3)
         return 12 if raw <= 0 else max(1, min(12, raw))
     if user_id and get_reseller(user_id):
@@ -1615,12 +1631,8 @@ def provision_tenant_bot(env: dict[str, str], owner_uid: int, bot_token: str) ->
             parent_u = tg_api(env["BOT_TOKEN"], "getMe", timeout=8).get("result", {}).get("username", "")
         except Exception:
             parent_u = ""
-    panel_admin_lines = ""
-    try:
-        p_adm_user, p_adm_pass = _ensure_tenant_panel_admin(env, owner_uid, sub_uname)
-        panel_admin_lines = f"PANEL_USER={p_adm_user}\nPANEL_PASS={p_adm_pass}\n"
-    except Exception as e:
-        log.warning("Could not create dedicated panel admin for tenant %s: %s", owner_uid, e)
+    p_adm_user, p_adm_pass = _ensure_tenant_panel_admin(env, owner_uid, sub_uname)
+    panel_admin_lines = f"PANEL_USER={p_adm_user}\nPANEL_PASS={p_adm_pass}\n"
     env_content = (
         f"BOT_TOKEN={tok}\n"
         f"ADMIN_IDS={owner_uid}\n"
@@ -2094,11 +2106,11 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
         [{"text": "🔍 مدیریت کاربر", "callback_data": "adm_find_user"}, {"text": "👛 شارژ دستی کیف‌پول", "callback_data": "adm_wallet"}],
         [{"text": "💼 مدیریت نمایندگان", "callback_data": "adm_resellers"}, {"text": "💵 قیمت گیگ نماینده", "callback_data": "adm_set:reseller_price_per_gb"}],
         [{"text": "📦 حداقل گیگ نمایندگی", "callback_data": "adm_set:reseller_min_gb"}, {"text": "🎯 سقف گیگ اکانت نماینده", "callback_data": "adm_set:reseller_max_gb_per_acc"}],
-        [{"text": "🗓 سقف ماه اعتبار نماینده", "callback_data": "adm_set:reseller_max_months"}],
         [{"text": "📢 پیام همگانی", "callback_data": "adm_broadcast"}],
     ])
     if not tenant:
         kb_rows.extend([
+            [{"text": "🗓 سقف ماه اعتبار نماینده", "callback_data": "adm_set:reseller_max_months"}],
             [{"text": "🗄 بکاپ فوری", "callback_data": "adm_backup"}, {"text": "♻️ بازیابی بکاپ (Restore)", "callback_data": "adm_restore"}],
             [{"text": "🔄 آپدیت ربات از گیت‌هاب", "callback_data": "adm_update_bot"}, {"text": "🗄 روشن/خاموش بکاپ", "callback_data": "adm_toggle_backup"}],
             [{"text": "⏱ بازه بکاپ (ساعت)", "callback_data": "adm_set:backup_interval_hours"}, {"text": "🤖 توکن ربات بکاپ", "callback_data": "adm_set:backup_bot_token"}],
@@ -3462,6 +3474,9 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
         if step == "await_admin_setting" and user_id in get_admin_ids(env):
             user_states.pop(user_id, None)
             key = st["key"]
+            if is_tenant_bot(env) and key in TENANT_LOCKED_SETTINGS:
+                send_message(token, chat_id, "این تنظیم در ربات مادر مدیریت می‌شود.", env=env, user_id=user_id)
+                return
             try:
                 if key in ("base_price_per_gb", "bulk_threshold_gb", "trial_gb", "trial_hours", "trial_cooldown_days", "reminder_days", "group_id", "max_pending_orders", "reseller_price_per_gb", "reseller_min_gb", "pending_alert_minutes", "backup_interval_hours"):
                     val = int(t.replace(",", "").strip())
@@ -4460,7 +4475,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         return
 
     if data == "adm_reset_sales_ask":
-        if user_id not in get_admin_ids(env):
+        if user_id not in get_admin_ids(env) or is_tenant_bot(env):
             return
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         kb = {
@@ -4473,7 +4488,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         return
 
     if data == "adm_reset_sales":
-        if user_id not in get_admin_ids(env):
+        if user_id not in get_admin_ids(env) or is_tenant_bot(env):
             return
         cur_cfg = load_json(SETTINGS_PATH)
         cur_cfg["prev_sales_reset_at"] = int(cur_cfg.get("sales_reset_at") or 0)
@@ -4484,7 +4499,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         return
 
     if data == "adm_restore_sales":
-        if user_id not in get_admin_ids(env):
+        if user_id not in get_admin_ids(env) or is_tenant_bot(env):
             return
         cur_cfg = load_json(SETTINGS_PATH)
         cur_cfg["sales_reset_at"] = int(cur_cfg.get("prev_sales_reset_at") or 0)
@@ -5072,7 +5087,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
             return
         key = data.split(":", 1)[1]
-        if is_tenant_bot(env) and key in ("panel_url", "panel_user", "panel_pass", "group_id", "backup_interval_hours", "backup_bot_token", "backup_chat_id"):
+        if is_tenant_bot(env) and key in TENANT_LOCKED_SETTINGS:
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "این بخش در ربات نماینده قفل است", "show_alert": True})
             return
         labels = {

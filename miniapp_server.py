@@ -27,6 +27,10 @@ DEMO_ENV_PATH = Path("/opt/sales-bot-demo/.env")
 LISTEN_HOST = os.environ.get("MINIAPP_HOST", "127.0.0.1")
 LISTEN_PORT = int(os.environ.get("MINIAPP_PORT", "8765"))
 DEMO_GREETED_UIDS: set[int] = set()
+INIT_DATA_MAX_AGE_SECONDS = 24 * 60 * 60
+TENANT_BLOCKED_ADMIN_ACTIONS = frozenset({
+    "backup_now", "restore_backup", "update_bot", "reset_sales", "restore_sales",
+})
 
 
 def load_demo_token(env: dict[str, str]) -> str:
@@ -45,7 +49,7 @@ def verify_tg_init_data(init_data: str, bot_token: str) -> dict | None:
         return None
     parsed = urllib.parse.parse_qs(init_data, keep_blank_values=True)
     hash_list = parsed.pop("hash", None)
-    if not hash_list:
+    if not hash_list or len(hash_list) != 1 or any(len(v) != 1 for v in parsed.values()):
         return None
     recv_hash = hash_list[0]
     pairs = sorted((k, v[0]) for k, v in parsed.items())
@@ -56,7 +60,11 @@ def verify_tg_init_data(init_data: str, bot_token: str) -> dict | None:
         return None
     user_raw = parsed.get("user", ["{}"])[0]
     try:
-        return json.loads(user_raw)
+        age = time.time() - int(parsed.get("auth_date", ["0"])[0])
+        if not -60 <= age <= INIT_DATA_MAX_AGE_SECONDS:
+            return None
+        user = json.loads(user_raw)
+        return user if isinstance(user, dict) else None
     except Exception:
         return None
 
@@ -276,7 +284,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         u = verify_tg_init_data(init_data, env["BOT_TOKEN"])
         if u and u.get("id"):
             return u, False
-        demo_tok = load_demo_token(env)
+        demo_tok = "" if bot.is_tenant_bot(env) else load_demo_token(env)
         if demo_tok:
             u2 = verify_tg_init_data(init_data, demo_tok)
             if u2 and u2.get("id"):
@@ -670,6 +678,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "resellers": _build_resellers_summary(env, active_only=True),
                     "inactive_resellers": _build_resellers_summary(env, active_only=False),
                 }
+                if bot.is_tenant_bot(env):
+                    adm_data["is_tenant"] = True
+                    for key in bot.TENANT_LOCKED_SETTINGS:
+                        adm_data["settings"].pop(key, None)
             self._send_json(200, {
                 "user": {
                     "id": uid,
@@ -779,7 +791,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(400, {"error": "🧪 این ربات در حالت تست و نمایشی است و تغییر تنظیمات ادمین غیرفعال است."})
             if uid not in bot.get_admin_ids(env):
                 return self._send_json(403, {"error": "دسترسی ادمین ندارید"})
+            tenant = bot.is_tenant_bot(env)
+            if tenant and path.rsplit("/", 1)[-1] in TENANT_BLOCKED_ADMIN_ACTIONS:
+                return self._send_json(403, {"error": "این عملیات فقط در ربات مادر مجاز است"})
             if path == "/vpnapp/api/admin/save_settings":
+                if tenant:
+                    body = {key: value for key, value in body.items() if key not in bot.TENANT_LOCKED_SETTINGS}
                 cur_cfg = bot.load_json(bot.SETTINGS_PATH)
                 old_trial_dom = str(cur_cfg.get("trial_sub_domain") or "").strip()
                 int_fields = ("base_price_per_gb", "bulk_threshold_gb", "trial_gb", "trial_hours", "trial_cooldown_days", "reminder_days", "reminder_pct", "max_pending_orders", "pending_alert_minutes", "reseller_price_per_gb", "reseller_min_gb", "reseller_max_gb_per_acc", "reseller_max_months", "backup_interval_hours", "trusted_min_orders", "group_id")
