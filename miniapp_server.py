@@ -584,7 +584,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         m["time_text"] = fmt_ts(int(m.get("ts", 0)))
                 reset_at = int(cfg.get("sales_reset_at") or 0)
                 appr_reset_at = int(cfg.get("approved_reset_at") or 0)
-                totals = bot.admin_sales_totals(all_orders, cfg, bot.load_json(bot.RESELLERS_PATH))
+                totals, sales_tree = bot.admin_sales_report(bot.DATA_DIR, cfg)
                 user_total_tmn = totals["user_total_toman"]
                 res_total_tmn = totals["reseller_total_toman"]
                 user_appr_cnt = totals["user_approved_count"]
@@ -616,6 +616,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "total_toman": user_total_tmn + res_total_tmn,
                     "user_total_toman": user_total_tmn,
                     "reseller_total_toman": res_total_tmn,
+                    "sales_tree": sales_tree,
                     "sales_is_reset": reset_at > 0,
                     "approved_is_reset": appr_reset_at > 0,
                     "settings": {

@@ -853,6 +853,10 @@
         <div id="admOrdersList" class="muted">موردی نیست.</div>
       </div>
       <div class="card">
+        <details style="margin-bottom:12px">
+          <summary>📊 گزارش پلکانی فروش نماینده‌ها</summary>
+          <div id="admSalesTree" class="muted" aria-live="polite"></div>
+        </details>
         <div id="admFinanceReview" class="muted" style="margin-bottom:12px" hidden></div>
         <div class="card-title"><span>🚫 لغو و برگشت سفارش‌های تاییدشده</span></div>
         <div class="muted" style="font-size:11.5px;margin-bottom:8px;line-height:1.6">اگر سفارشی (مثل کارت‌به‌کارت) اشتباه تایید شده، با زدن «لغو سفارش» مبلغ آن از حسابداری و کیف پول درآمد کسر شده و سرویس یا شارژ مربوطه لغو می‌شود.</div>
@@ -1828,6 +1832,19 @@
       cBox.innerHTML = cKeys.length ? cKeys.map(k => `<div class="stat-box" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center"><span><strong>${k}</strong> (${cps[k].percent}٪)</span><button class="btn btn-danger btn-sm" onclick="admDelCoupon('${k}')">🗑</button></div>`).join('') : '<div class="muted">کد تخفیفی نیست.</div>';
       state.admActiveResellers = adm.resellers || [];
       state.admInactiveResellers = adm.inactive_resellers || [];
+      const salesTree = document.getElementById('admSalesTree');
+      salesTree.replaceChildren();
+      const salesRows = adm.sales_tree || [];
+      for (const row of salesRows) {
+        const line = document.createElement('div');
+        line.style.marginInlineStart = `${Math.min(8, row.depth) * 12}px`;
+        line.style.marginBlock = '6px';
+        const name = row.username ? '@' + row.username.replace(/^@/, '') + ' (' + row.user_id + ')' : row.user_id;
+        line.textContent = `${name} (${row.dedicated ? 'اختصاصی' : 'عادی'}) | فروش مستقیم ${Number(row.total_toman).toLocaleString()} ت · ${row.approved_count} سفارش`;
+        if (row.dedicated) line.textContent += ` | فروش شاخه ${Number(row.branch_total_toman).toLocaleString()} ت · ${row.branch_approved_count} سفارش`;
+        salesTree.append(line);
+      }
+      if (!salesRows.length) salesTree.textContent = 'نماینده‌ای در این شاخه ثبت نشده است.';
       const reviewBox = document.getElementById('admFinanceReview');
       const reviewRows = adm.finance_review_orders || [];
       reviewBox.hidden = !reviewRows.length;

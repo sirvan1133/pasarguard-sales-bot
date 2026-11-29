@@ -2125,6 +2125,65 @@ def admin_sales_totals(orders: dict, settings: dict, resellers: dict) -> dict[st
     return result
 
 
+def admin_sales_report(directory: Path, settings: dict) -> tuple[dict[str, int], list[dict]]:
+    """Report the current bot and the reseller branches stored beneath it."""
+    directory = directory.resolve()
+    rows = []
+
+    def visit(current: Path, depth: int) -> dict[str, int]:
+        orders = load_json(current / "orders.json")
+        resellers = load_json(current / "resellers.json")
+        totals = admin_sales_totals(orders, settings, resellers)
+        local_users = load_json(current / "users.json")
+        rows_by_owner = {}
+        orders_by_owner = {}
+        for key, order in orders.items():
+            owner = str(order.get("user_id") or "")
+            if owner in resellers or str(order.get("type") or "").startswith("reseller_"):
+                orders_by_owner.setdefault(owner, {})[key] = order
+        for owner in sorted(resellers.keys() | orders_by_owner.keys()):
+            if not owner.isascii() or not owner.isdecimal():
+                continue
+            own_orders = orders_by_owner.get(owner, {})
+            counts = admin_sales_totals(own_orders, settings, {owner: resellers.get(owner, {})})
+            row = {
+                "user_id": owner, "username": str(local_users.get(owner, {}).get("username") or ""),
+                "depth": depth, "dedicated": False,
+                "total_toman": counts["reseller_total_toman"],
+                "approved_count": counts["reseller_approved_count"],
+            }
+            rows_by_owner[owner] = row
+        children = current / "tenants"
+        if children.is_dir() and not children.is_symlink():
+            for child in sorted(children.iterdir()):
+                owner = child.name
+                if not owner.isascii() or not owner.isdecimal() or child.is_symlink() or not child.is_dir():
+                    continue
+                env = load_env_file(child / ".env")
+                parent = env.get("PARENT_DIR")
+                if not parent or Path(parent).resolve() != current or env.get("TENANT_OWNER_ID") != owner:
+                    continue
+                row = rows_by_owner.get(owner)
+                if row is None:
+                    row = {"user_id": owner, "username": "", "depth": depth, "total_toman": 0, "approved_count": 0}
+                    rows_by_owner[owner] = row
+                row["dedicated"] = True
+
+        for owner, row in rows_by_owner.items():
+            rows.append(row)
+            if row["dedicated"]:
+                child = visit(children / owner, depth + 1)
+                child_sales = child["user_total_toman"] + child["reseller_total_toman"]
+                child_count = child["user_approved_count"] + child["reseller_approved_count"]
+                row["branch_total_toman"] = child_sales
+                row["branch_approved_count"] = child_count
+                totals["reseller_total_toman"] += child_sales
+                totals["reseller_approved_count"] += child_count
+        return totals
+
+    return visit(directory, 0), rows
+
+
 def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: int | None = None) -> None:
     cfg = get_settings(env)
     orders = load_json(ORDERS_PATH)
@@ -2133,7 +2192,7 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
     pending = sum(1 for o in orders.values() if o.get("status") == "pending")
     approved = [o for o in orders.values() if o.get("status") == "approved"]
     bot_subs = len({o.get("panel_username") for o in approved if o.get("panel_username")})
-    totals = admin_sales_totals(orders, cfg, load_json(RESELLERS_PATH))
+    totals, _ = admin_sales_report(DATA_DIR, cfg)
     total_tmn = totals["user_total_toman"] + totals["reseller_total_toman"]
     approved_cnt = totals["user_approved_count"] + totals["reseller_approved_count"]
     tenant = is_tenant_bot(env)
@@ -2215,6 +2274,7 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
             "برای تغییر هر مورد روی دکمهٔ مربوطه بزنید:"
         )
     kb_rows = [
+        [{"text": "📊 گزارش پلکانی فروش نماینده‌ها", "callback_data": "adm_sales_tree"}],
         [{"text": "🔎 بررسی مالی سفارش‌های نیمه‌تمام", "callback_data": "adm_finance_review"}],
         [{"text": "💵 قیمت هر گیگ", "callback_data": "adm_set:base_price_per_gb"}, {"text": "🎯 آستانه عمده", "callback_data": "adm_set:bulk_threshold_gb"}],
         [{"text": "📉 سود زیر آستانه (٪)", "callback_data": "adm_set:pct_under_threshold"}, {"text": "📈 سود بالای آستانه (٪)", "callback_data": "adm_set:pct_over_threshold"}],
@@ -4618,6 +4678,26 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             )
         edit_message(token, chat_id, msg_id, txt)
         return
+
+    if data == "adm_sales_tree":
+        if user_id not in get_admin_ids(env):
+            return
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        _, rows = admin_sales_report(DATA_DIR, get_settings(env))
+        lines = []
+        for row in rows:
+            label = f"@{html.escape(row['username'].lstrip('@'))} ({row['user_id']})" if row["username"] else row["user_id"]
+            mode = "اختصاصی" if row["dedicated"] else "عادی"
+            line = f"{'↳ ' * row['depth']}<b>{label}</b> ({mode}) | فروش مستقیم {row['total_toman']:,} تومان | {row['approved_count']} سفارش"
+            if row["dedicated"]:
+                line += f" | فروش شاخه {row['branch_total_toman']:,} تومان | {row['branch_approved_count']} سفارش"
+            lines.append(line)
+        if not lines:
+            lines.append("نماینده‌ای در این شاخه ثبت نشده است.")
+        for start in range(0, len(lines), 10):
+            send_message(token, chat_id, "📊 <b>گزارش پلکانی فروش</b>\n\n" + "\n".join(lines[start:start + 10]))
+        return
+
 
     if data == "adm_finance_review":
         if user_id not in get_admin_ids(env):
