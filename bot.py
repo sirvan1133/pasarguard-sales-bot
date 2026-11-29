@@ -5110,9 +5110,10 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         ]
         if record.get("sub_bot_username"):
             lines.append(f"ربات اختصاصی: @{html.escape(record['sub_bot_username'])}\nکاربران ربات: {stats['sub_bot_users_count']:,}\nفروش ربات: {stats['sub_bot_sales_toman']:,} تومان")
-        rows = [[{"text": "⛔ غیرفعال‌سازی کاربران", "callback_data": f"adm_rst_ask:{uid}"}]]
-        if suspended:
-            rows.append([{"text": "✅ فعال‌سازی کاربران", "callback_data": f"adm_rst_on:{uid}"}])
+        rows = [
+            [{"text": "⛔ غیرفعال‌سازی کاربران", "callback_data": f"adm_rst_ask:{uid}"}],
+            [{"text": "✅ فعال‌سازی کاربران", "callback_data": f"adm_rst_on:{uid}"}],
+        ]
         if record.get("active"):
             rows.append([{"text": "لغو نمایندگی", "callback_data": f"adm_res_off:{uid}"}])
         rows.append([{"text": "بازگشت به نمایندگان", "callback_data": "adm_resellers"}])

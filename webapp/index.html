@@ -2021,7 +2021,7 @@
       const uid = String(r.user_id);
       if (!/^\d+$/.test(uid)) return '';
       return `<button class="btn btn-dark btn-sm" onclick="admResellerUsersStatus('${uid}', 'disabled')">⛔ غیرفعال‌سازی کاربران</button>
-        ${r.users_suspended ? `<button class="btn btn-success btn-sm" onclick="admResellerUsersStatus('${uid}', 'active')">✅ فعال‌سازی کاربران</button>` : ''}`;
+        <button class="btn btn-success btn-sm" onclick="admResellerUsersStatus('${uid}', 'active')">✅ فعال‌سازی کاربران</button>`;
     }
 
     function renderResellersTabs() {
