@@ -537,11 +537,13 @@
           <span class="muted">اکانت: </span><strong id="renewTargetName"></strong>
           <button class="btn btn-sm" style="margin-right:8px" onclick="clearRenewTarget()">لغو تمدید</button>
         </div>
-        <label for="couponInput">🎟 کد تخفیف</label>
-        <form class="btn-row" style="margin-bottom:12px" onsubmit="event.preventDefault(); calcPrice()">
-          <input id="couponInput" dir="ltr" placeholder="مثلاً OFF20" autocapitalize="characters" autocomplete="off" spellcheck="false" />
-          <button type="submit" class="btn btn-primary btn-sm">اعمال کد</button>
-        </form>
+        <div id="shopCouponEntry" hidden>
+          <label for="couponInput">🎟 کد تخفیف</label>
+          <form class="btn-row" style="margin-bottom:12px" onsubmit="event.preventDefault(); calcPrice()">
+            <input id="couponInput" dir="ltr" placeholder="مثلاً OFF20" autocapitalize="characters" autocomplete="off" spellcheck="false" />
+            <button type="submit" class="btn btn-primary btn-sm">اعمال کد</button>
+          </form>
+        </div>
         <div id="priceDiscountRow" style="display:none;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:12px">
           <span id="priceDiscLbl" style="color:#fbbf24">🎁 تخفیف:</span>
           <span><strong id="priceDiscVal" style="color:#fbbf24;margin-left:8px"></strong><s id="priceRaw" class="muted"></s></span>
@@ -1108,6 +1110,9 @@
         if (nbTxt) { nb.innerText = nbTxt; nb.style.display = 'block'; } else { nb.style.display = 'none'; }
         renderResellerCard(d.reseller, d.user);
         state.isReseller = Boolean(d.reseller?.is_reseller);
+        const couponEntry = document.getElementById('shopCouponEntry');
+        couponEntry.hidden = state.isReseller || Boolean(d.user.is_admin);
+        if (couponEntry.hidden) document.getElementById('couponInput').value = '';
         const maxM = Number(d.reseller?.max_months || 12);
         document.querySelectorAll('#monthGrid .opt-pill').forEach(el => {
           const m = Number(el.dataset.m || 1);

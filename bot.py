@@ -615,7 +615,13 @@ def finish_coupon(code: str, user_id: int, ref: str, *, used: bool) -> None:
         save_json(COUPONS_PATH, coupons)
 
 
+def can_use_coupon(user_id: int, env: dict[str, str] | None = None) -> bool:
+    return not get_reseller(user_id) and user_id not in get_admin_ids(env if env is not None else load_env())
+
+
 def validate_coupon(code: str, user_id: int) -> tuple[bool, str, float]:
+    if not can_use_coupon(user_id):
+        return False, "کد تخفیف فقط برای کاربران عادی قابل استفاده است.", 0.0
     c = code.strip().upper()
     with coupons_file_lock():
         coupons = load_json(COUPONS_PATH)
@@ -2501,6 +2507,9 @@ def show_invoice(
     inv_id: str | None = None,
 ) -> None:
     is_renew = bool(target_username)
+    coupon_allowed = can_use_coupon(chat_id, env)
+    if not coupon_allowed:
+        coupon_code, coupon_pct = "", 0.0
     qty = 1 if is_renew or not inv_id else int((get_invoice(inv_id) or {}).get("qty", 1))
     p = calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=coupon_pct, user_id=chat_id)
     if not inv_id:
@@ -2575,9 +2584,10 @@ def show_invoice(
         pay_rows.extend([
             [{"text": card_lbl, "callback_data": f"pay:card:{inv_id}"}],
             [{"text": "🪙 پرداخت تتر (BEP20 - تایید خودکار)", "callback_data": f"pay:usdt:{inv_id}"}],
-            [{"text": "🎟 اعمال کد تخفیف", "callback_data": f"coupon:{inv_id}"}],
-            [{"text": "🔙 تغییر مدت", "callback_data": f"{prefix}_gb:{gb}"}, {"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}],
         ])
+        if coupon_allowed:
+            pay_rows.append([{"text": "🎟 اعمال کد تخفیف", "callback_data": f"coupon:{inv_id}"}])
+        pay_rows.append([{"text": "🔙 تغییر مدت", "callback_data": f"{prefix}_gb:{gb}"}, {"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
     kb = {"inline_keyboard": pay_rows}
     if message_id is not None:
         edit_message(token, chat_id, message_id, txt, reply_markup=kb)
@@ -4701,6 +4711,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         return
 
     if data.startswith("coupon:"):
+        if not can_use_coupon(user_id, env):
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "کد تخفیف فقط برای کاربران عادی است.", "show_alert": True})
+            return
         inv_id = data.split(":", 1)[1]
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         user_states[user_id] = {"step": "await_coupon", "inv_id": inv_id}
@@ -4734,6 +4747,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             return
         coupon_code = inv.get("coupon_code", "")
         coupon_pct = float(inv.get("coupon_pct", 0.0) or 0.0)
+        if not can_use_coupon(user_id, env):
+            coupon_code, coupon_pct = "", 0.0
         p = calc_price(gb, months, env=env, is_renew=bool(target_username), coupon_pct=coupon_pct, user_id=user_id)
         qty = 1 if target_username else int(inv.get("qty", 1))
         if qty > 1 and method != "wallet":
