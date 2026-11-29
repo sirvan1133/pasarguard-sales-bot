@@ -264,7 +264,8 @@ def fetch_user_subs(env: dict[str, str], user_id: int) -> list[dict]:
 
 class MiniAppHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
-        log.info("%s - %s", self.address_string(), fmt % args)
+        path = urllib.parse.urlsplit(self.path).path
+        log.info("%s - %s %s", self.address_string(), self.command, path)
 
     def _send_json(self, code: int, obj: dict) -> None:
         raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -387,8 +388,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 "<body><div class='card'><h3>🚀 در حال باز کردن برنامه...</h3>"
                 "<p style='font-size:13px;color:#8b93b5'>اگر برنامه خودکار باز نشد روی دکمه زیر بزنید:</p>"
                 f"<a class='btn' href='{esc_t}'>📲 باز کردن در {html.escape(app)}</a>"
-                f"<button class='btn btn2' onclick=\"navigator.clipboard&&navigator.clipboard.writeText('{esc_u}');this.innerText='✅ کپی شد'\">📋 کپی لینک اشتراک</button>"
-                f"</div><script>setTimeout(function(){{window.location.href={json.dumps(target)};}},80);</script></body></html>"
+                f"<button class='btn btn2' id='copySub' data-sub='{esc_u}'>📋 کپی لینک اشتراک</button>"
+                "</div><script>const button=document.getElementById('copySub');"
+                "button.addEventListener('click',async()=>{if(!navigator.clipboard)return;"
+                "await navigator.clipboard.writeText(button.dataset.sub);button.textContent='✅ کپی شد';});"
+                "</script></body></html>"
             ).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -772,6 +776,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             blk_p, _ = bot.is_user_blocked(uid)
             if blk_p and path not in ("/vpnapp/api/tickets", "/vpnapp/api/tickets/reply"):
                 return self._send_json(403, {"error": "⛔ حساب شما مسدود شده است. برای رفع محدودیت به پشتیبانی تیکت ارسال کنید."})
+
+        if not is_demo and path in ("/vpnapp/api/buy_wallet", "/vpnapp/api/trial", "/vpnapp/api/create_order"):
+            if uid not in bot.get_admin_ids(env) and bot.get_settings(env).get("maintenance_mode"):
+                return self._send_json(503, {"error": "فروش موقتاً غیرفعال است"})
+            if not bot.check_force_join(token, env, uid, uid, notify=False):
+                return self._send_json(403, {"error": "عضویت در کانال برای خرید یا تست لازم است"})
 
         if path == "/vpnapp/api/send_menu":
             target_env = dict(env)
@@ -1204,6 +1214,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if not ok_lim:
                 return self._send_json(400, {"error": msg_lim})
             target_un = str(body.get("target_username") or "").strip()
+            if target_un and not bot.owns_subscription(bot.load_json(bot.ORDERS_PATH), uid, target_un):
+                return self._send_json(403, {"error": "اشتراک متعلق به این حساب نیست"})
             qty = 1 if target_un else max(1, min(20, int(body.get("qty") or 1)))
             coupon = str(body.get("coupon") or "").strip().upper()
             cpct = 0.0
@@ -1281,6 +1293,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if not ok_lim:
                 return self._send_json(400, {"error": msg_lim})
             target_un = str(body.get("target_username") or "").strip()
+            if target_un and not bot.owns_subscription(bot.load_json(bot.ORDERS_PATH), uid, target_un):
+                return self._send_json(403, {"error": "اشتراک متعلق به این حساب نیست"})
             coupon = str(body.get("coupon") or "").strip().upper()
             cpct = 0.0
             if coupon:
@@ -1315,8 +1329,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if (bot.get_reseller(uid) or bot.is_tenant_bot(env)) and months > max_m:
                 return self._send_json(400, {"error": f"حداکثر مدت مجاز برای نماینده {max_m} ماه است"})
             target_un = str(body.get("target_username") or "").strip()
+            if target_un and not bot.owns_subscription(bot.load_json(bot.ORDERS_PATH), uid, target_un):
+                return self._send_json(403, {"error": "اشتراک متعلق به این حساب نیست"})
             coupon = str(body.get("coupon") or "").strip().upper()
             method = str(body.get("method") or "card")
+            if method not in ("card", "usdt"):
+                return self._send_json(400, {"error": "روش پرداخت نامعتبر است"})
             note = str(body.get("note") or "").strip()[:1000]
             photo_b64 = str(body.get("photo_b64") or "").strip() if method == "card" else ""
             if method == "usdt" and not note:
@@ -1589,7 +1607,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(400, {"error": "نام کاربری سرویس نامعتبر است"})
             orders = bot.load_json(bot.ORDERS_PATH)
             matched = [o for o in orders.values() if o.get("panel_username") == uname]
-            owns = any(int(o.get("user_id") or 0) == uid for o in matched)
+            owns = bot.owns_subscription(orders, uid, uname)
             if not owns and uid not in bot.get_admin_ids(env):
                 return self._send_json(403, {"error": "دسترسی به این سرویس ندارید"})
             try:
@@ -1632,6 +1650,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             import base64, re
             amt = max(10000, int(body.get("amount") or 0))
             method = str(body.get("method") or "card")
+            if method not in ("card", "usdt"):
+                return self._send_json(400, {"error": "روش پرداخت نامعتبر است"})
             note = str(body.get("note") or "").strip()[:1000]
             photo_b64 = str(body.get("photo_b64") or "").strip() if method == "card" else ""
             if method == "usdt" and not note:
@@ -1639,7 +1659,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if method == "card" and not note and not photo_b64:
                 return self._send_json(400, {"error": "لطفاً عکس رسید یا کد پیگیری را وارد کنید"})
             cfg = bot.get_settings(env)
-            rate = _safe_usdt_rate()
+            try:
+                rate = bot.get_usdt_toman_rate()
+            except RuntimeError:
+                return self._send_json(503, {"error": "نرخ معتبر تتر در دسترس نیست"})
             usdt_amt = round(amt / rate, 2)
             if method == "usdt":
                 usdt_amt = max(0.01, usdt_amt)
@@ -1701,54 +1724,6 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 if "شبکه" not in reason_tx and "خطا" not in reason_tx:
                     return self._send_json(400, {"error": f"❌ {reason_tx}"})
                 return self._send_json(503, {"error": "تراکنش هنوز در شبکه تایید نشده است. لطفاً دوباره تلاش کنید."})
-            if method == "card" and bot.is_card_instant_eligible(env, uid, oid):
-                with bot.orders_lock:
-                    orders = bot.load_json(bot.ORDERS_PATH)
-                    orders[oid] = {
-                        "id": oid, "user_id": uid, "username": u.get("username", ""),
-                        "type": "topup", "gb": 0, "months": 0, "total_toman": pay_tmn,
-                        "usdt_amount": usdt_amt, "pay_method": "card",
-                        "status": "processing", "audit_status": "pending_review",
-                        "note": note, "created_at": int(time.time()),
-                    }
-                    bot.save_json(bot.ORDERS_PATH, orders)
-                try:
-                    bot.fulfill_approved_order(token, env, oid, orders[oid])
-                except Exception as e:
-                    with bot.orders_lock:
-                        o_cur = bot.load_json(bot.ORDERS_PATH)
-                        if oid in o_cur:
-                            o_cur[oid]["status"] = "pending"
-                            bot.save_json(bot.ORDERS_PATH, o_cur)
-                    return self._send_json(500, {"error": f"خطا در شارژ آنی: {e}"})
-                audit_cap = (
-                    f"⚡ <b>شارژ فوری کارت‌به‌کارت #{oid} (نیازمند بررسی واریز)</b>\n\n"
-                    f"👤 کاربر: <code>{uid}</code> (@{html.escape(u.get('username') or '-')})\n"
-                    f"💵 مبلغ یکتای واریزی: <b>{pay_tmn:,} تومان</b>"
-                )
-                if note:
-                    audit_cap += f"\n📝 کد/توضیح: <code>{html.escape(note)}</code>"
-                audit_kb = {
-                    "inline_keyboard": [[
-                        {"text": "✅ واریز تایید شد", "callback_data": f"adm_audit_ok:{oid}"},
-                        {"text": "🚫 فیش جعلی (قطع اکانت)", "callback_data": f"adm_audit_fake:{oid}"},
-                    ]]
-                }
-                tmp_p = _decode_b64_tmp_photo(photo_b64)
-                try:
-                    for adm_id in bot.get_admin_ids(env):
-                        try:
-                            if tmp_p is not None:
-                                bot.tg_send_photo(token, adm_id, tmp_p, caption=audit_cap, reply_markup=audit_kb)
-                            else:
-                                bot.send_message(token, adm_id, audit_cap, reply_markup=audit_kb)
-                        except Exception:
-                            pass
-                finally:
-                    if tmp_p is not None:
-                        tmp_p.unlink(missing_ok=True)
-                return self._send_json(200, {"ok": True, "auto_approved": True, "message": bot.wallet_topup_message(pay_tmn, bot.get_wallet_balance(uid))})
-
             with bot.orders_lock:
                 orders = bot.load_json(bot.ORDERS_PATH)
                 orders[oid] = {

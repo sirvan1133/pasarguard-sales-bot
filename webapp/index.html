@@ -1648,6 +1648,10 @@
 
     // TICKETS
     function toggleNewTicket(show) { document.getElementById('newTicketBox').style.display = show ? 'block' : 'none'; }
+    function ticketText(value) {
+      return String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    }
+
     function isTicketUnans(t) {
       if (!t || t.status === 'closed' || t.status === 'answered') return false;
       const msgs = t.messages || [];
@@ -1679,9 +1683,9 @@
           return `
             <div class="stat-box" style="margin-bottom:8px;cursor:pointer;${unans ? 'border-color:rgba(239,68,68,0.6);background:rgba(239,68,68,0.08)' : ''}" onclick="openTicket('${t.id}')">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-                <strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${unans ? '🔴 ' : ''}#${t.id} • ${t.subject}</strong> ${badgeForTicket(t.status, t)}
+                <strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${unans ? '🔴 ' : ''}#${t.id} • ${ticketText(t.subject)}</strong> ${badgeForTicket(t.status, t)}
               </div>
-              <div class="muted" style="margin-top:4px">کاربر: ${t.user_id}${t.username ? ' (@' + t.username + ')' : ''} • ${t.category || 'پشتیبانی'}</div>
+              <div class="muted" style="margin-top:4px">کاربر: ${t.user_id}${t.username ? ' (@' + ticketText(t.username) + ')' : ''} • ${ticketText(t.category || 'پشتیبانی')}</div>
             </div>`;
         }).join('');
         box.innerHTML = html;
@@ -1696,9 +1700,9 @@
         return `
         <div class="stat-box" style="margin-bottom:8px;cursor:pointer;${unans ? 'border-color:rgba(239,68,68,0.55)' : ''}" onclick="openTicket('${t.id}')">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-            <strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${unans ? '🔴 ' : ''}#${t.id} • ${t.subject}</strong> ${badgeForTicket(t.status, t)}
+            <strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${unans ? '🔴 ' : ''}#${t.id} • ${ticketText(t.subject)}</strong> ${badgeForTicket(t.status, t)}
           </div>
-          <div class="muted" style="margin-top:4px">${t.category} • ${t.updated_text}</div>
+          <div class="muted" style="margin-top:4px">${ticketText(t.category)} • ${ticketText(t.updated_text)}</div>
         </div>`;
       }).join('');
     }
@@ -1729,10 +1733,10 @@
       document.getElementById('ticketListView').style.display = 'none';
       document.getElementById('ticketChatView').style.display = 'block';
       document.getElementById('tkChatTitle').innerText = `#${t.id} • ${t.subject}`;
-      document.getElementById('tkChatStatus').innerHTML = `${badgeForTicket(t.status, t)} <span class="muted" style="margin-right:6px">${t.category || 'پشتیبانی'}${state.activeTicketIsAdmin ? ' • کاربر: ' + t.user_id : ''}</span>`;
+      document.getElementById('tkChatStatus').innerHTML = `${badgeForTicket(t.status, t)} <span class="muted" style="margin-right:6px">${ticketText(t.category || 'پشتیبانی')}${state.activeTicketIsAdmin ? ' • کاربر: ' + t.user_id : ''}</span>`;
       document.getElementById('tkMessages').innerHTML = (t.messages || []).map(m => `
         <div class="msg-bubble ${m.sender === 'admin' ? 'msg-admin' : 'msg-user'}">
-          <div>${m.text.replace(/\n/g, '<br>')}</div>
+          <div>${ticketText(m.text).replace(/\n/g, '<br>')}</div>
           <div class="msg-meta">${m.sender === 'admin' ? '👨‍💻 پشتیبانی' : (state.activeTicketIsAdmin ? '👤 کاربر' : '👤 شما')} • ${m.time_text || ''}</div>
         </div>`).join('');
       document.getElementById('tkReplyArea').style.display = t.status === 'closed' ? 'none' : 'block';
@@ -1869,7 +1873,7 @@
       const tks = [...(adm.open_tickets || [])].sort((a, b) => (isTicketUnans(a) ? 0 : 1) - (isTicketUnans(b) ? 0 : 1));
       tBox.innerHTML = tks.length ? tks.map(t => {
         const unans = isTicketUnans(t);
-        return `<div class="stat-box" style="margin-bottom:6px;cursor:pointer;${unans ? 'border-color:rgba(239,68,68,0.6);background:rgba(239,68,68,0.08)' : ''}" onclick="goTab('tickets'); openTicket('${t.id}')"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${unans ? '🔴 ' : ''}#${t.id} • ${t.subject}</strong>${badgeForTicket(t.status, t)}</div><div class="muted" style="margin-top:4px">کاربر: ${t.user_id}${t.username ? ' (@' + t.username + ')' : ''}</div></div>`;
+        return `<div class="stat-box" style="margin-bottom:6px;cursor:pointer;${unans ? 'border-color:rgba(239,68,68,0.6);background:rgba(239,68,68,0.08)' : ''}" onclick="goTab('tickets'); openTicket('${t.id}')"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${unans ? '🔴 ' : ''}#${t.id} • ${ticketText(t.subject)}</strong>${badgeForTicket(t.status, t)}</div><div class="muted" style="margin-top:4px">کاربر: ${t.user_id}${t.username ? ' (@' + ticketText(t.username) + ')' : ''}</div></div>`;
       }).join('') : '<div class="muted">تیکت بازی نیست.</div>';
       const cBox = document.getElementById('admCouponsList');
       const cps = adm.coupons || {};

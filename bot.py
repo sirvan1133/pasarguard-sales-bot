@@ -367,7 +367,7 @@ def get_usdt_toman_rate() -> int:
             rate_cache["rate"] = rate
             rate_cache["ts"] = now
             return rate
-        if rate_cache["rate"] > 0:
+        if rate_cache["rate"] > 0 and now - rate_cache["ts"] <= 3600:
             return int(rate_cache["rate"])
     raise RuntimeError("دریافت نرخ لحظه‌ای تتر ناموفق بود")
 
@@ -814,6 +814,17 @@ def create_panel_user(
     raise RuntimeError("ساخت نام کاربری یکتا در پنل ناموفق بود")
 
 
+def owns_subscription(orders: dict, user_id: int, username: str) -> bool:
+    return any(
+        str(order.get("user_id")) == str(user_id)
+        and order.get("status") == "approved"
+        and order.get("type") in ("buy", "reseller_buy", "trial", None)
+        and (order.get("panel_username") == username or
+             (isinstance(order.get("panel_usernames"), list) and username in order["panel_usernames"]))
+        for order in orders.values()
+    )
+
+
 def resolve_user_for_renew(env: dict[str, str], text: str) -> dict:
     if is_demo_mode(env):
         return {
@@ -856,7 +867,7 @@ def renew_panel_user(env: dict[str, str], target_username: str, gb: int, months:
     cur_limit = int(u.get("data_limit") or 0)
     cur_used = int(u.get("used_traffic") or 0)
     remaining = max(0, cur_limit - cur_used) if cur_limit > 0 else 0
-    new_limit = remaining + gb * 1024 * 1024 * 1024
+    new_limit = cur_used + remaining + gb * 1024 * 1024 * 1024
 
     now = int(time.time())
     cur_exp_raw = u.get("expire")
@@ -870,7 +881,6 @@ def renew_panel_user(env: dict[str, str], target_username: str, gb: int, months:
             cur_exp_ts = now
     new_expire = max(now, cur_exp_ts) + months * 30 * 86400
 
-    panel_request(env, f"/api/user/{urllib.parse.quote(target_username)}/reset", method="POST")
     return panel_request(
         env,
         f"/api/user/{urllib.parse.quote(target_username)}",
@@ -1056,7 +1066,7 @@ def adjust_wallet_balance_at(users_path: Path, user_id: int, delta: int, note: s
                 save_json(users_path, users)
                 return False, cur
         else:
-            if delta > 0 and int(u.get("grace_started_at") or 0) > 0:
+            if delta > 0 and new_bal >= 0 and int(u.get("grace_started_at") or 0) > 0:
                 u["grace_started_at"] = 0
 
         u["balance_toman"] = new_bal
@@ -1807,7 +1817,7 @@ def check_maintenance(token: str, env: dict[str, str], chat_id: int, user_id: in
     return False
 
 
-def check_force_join(token: str, env: dict[str, str], chat_id: int, user_id: int) -> bool:
+def check_force_join(token: str, env: dict[str, str], chat_id: int, user_id: int, *, notify: bool = True) -> bool:
     cfg = get_settings(env)
     if not cfg.get("force_join_enabled") or user_id in get_admin_ids(env):
         return True
@@ -1822,7 +1832,9 @@ def check_force_join(token: str, env: dict[str, str], chat_id: int, user_id: int
             return True
     except Exception as e:
         log.warning("Force join check failed for %s: %s", ch, e)
-        return True
+        return False
+    if not notify:
+        return False
     ch_url = f"https://t.me/{ch.lstrip('@')}" if ch.startswith("@") else "https://t.me"
     kb = {
         "inline_keyboard": [
@@ -1849,7 +1861,7 @@ def send_backup_zip(token: str, env: dict[str, str], targets: set[int] | None = 
             targets = {int(raw_cid)}
         else:
             targets = get_admin_ids(env)
-    files = [ENV_PATH, ORDERS_PATH, USERS_PATH, SETTINGS_PATH, COUPONS_PATH, REMINDERS_PATH, META_PATH, RESELLERS_PATH, LEDGER_PATH, DATA_DIR / "reseller-user-controls.json"]
+    files = [ENV_PATH, ORDERS_PATH, USERS_PATH, SETTINGS_PATH, COUPONS_PATH, REMINDERS_PATH, META_PATH, RESELLERS_PATH, LEDGER_PATH, TICKETS_PATH, INVOICES_PATH, DATA_DIR / "reseller-user-controls.json"]
     with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
         zip_path = Path(tmp.name)
     sent = 0
@@ -1891,6 +1903,12 @@ def send_backup_zip(token: str, env: dict[str, str], targets: set[int] | None = 
 
 def restore_from_backup_zip(zip_path: Path, data_dir: Path, bot_script: Path) -> tuple[int, int]:
     """Safely extract backup zip into data_dir and recreate/restart all tenant systemd services."""
+    def valid_tenant_path(parts: tuple[str, ...]) -> bool:
+        return len(parts) % 2 == 0 and all(
+            part == "tenants" if i % 2 == 0 else part.isascii() and part.isdecimal()
+            for i, part in enumerate(parts)
+        )
+
     allowed_ext = (".json", ".env")
     restored_files = 0
     with zipfile.ZipFile(zip_path, "r") as zf:
@@ -1898,10 +1916,12 @@ def restore_from_backup_zip(zip_path: Path, data_dir: Path, bot_script: Path) ->
             if info.is_dir():
                 continue
             rel = Path(info.filename)
-            if rel.is_absolute() or ".." in rel.parts or not info.filename.endswith(allowed_ext):
+            if (rel.is_absolute() or ".." in rel.parts or not valid_tenant_path(rel.parts[:-1])
+                    or not info.filename.endswith(allowed_ext)
+                    or any(ord(char) < 32 or ord(char) == 127 for char in info.filename)):
                 continue
             dest = (data_dir / rel).resolve()
-            if not str(dest).startswith(str(data_dir.resolve())):
+            if not dest.is_relative_to(data_dir.resolve()):
                 continue
             dest.parent.mkdir(parents=True, exist_ok=True)
             if dest.parent != data_dir:
@@ -1918,7 +1938,7 @@ def restore_from_backup_zip(zip_path: Path, data_dir: Path, bot_script: Path) ->
             t_dir = env_p.parent
             t_env = load_env_file(env_p)
             owner_s = t_env.get("TENANT_OWNER_ID")
-            if not owner_s or not owner_s.isdigit():
+            if not valid_tenant_path(t_dir.relative_to(data_dir).parts) or owner_s != t_dir.name:
                 continue
             # Ensure PARENT_DIR/ROOT_DIR match current server paths
             rel_parent = t_dir.parent.parent if t_dir.parent.name == "tenants" else data_dir
@@ -2612,6 +2632,9 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
             pass
         return f"wallet+{amt}"
 
+    target = order.get("target_username")
+    if target and not is_demo_mode(env) and not owns_subscription(load_json(ORDERS_PATH), order["user_id"], target):
+        raise ValueError("مالکیت اشتراک برای تمدید تأیید نشد")
     coupon_code = order.get("coupon_code", "")
     coupon_ref = order.get("coupon_ref") or order_id
     if not reserve_coupon(coupon_code, order["user_id"], coupon_ref, float(order.get("coupon_pct") or 0)):
@@ -2727,7 +2750,7 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
                 existing_keys = (existing.get("tx_key"), existing.get("tx_hash"))
                 duplicate = any(str(key or "").lower() == tx_key for key in existing_keys)
                 blocking_statuses = ("pending", "processing", "approved", "reverting", "reverted", "crediting")
-                if duplicate and existing.get("status") in blocking_statuses:
+                if duplicate and (pay_method == "usdt" or existing.get("status") in blocking_statuses):
                     send_message(
                         token,
                         m["chat"]["id"],
@@ -2763,7 +2786,7 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
     # Instant card-to-card activation with post-audit when enabled
     cfg = get_settings(env)
     card_mode = str(cfg.get("card_instant_mode", "all"))
-    if pay_method == "card" and card_mode in ("all", "trusted"):
+    if not is_topup and pay_method == "card" and card_mode in ("all", "trusted"):
         is_trusted = True
         if card_mode == "trusted":
             min_ok = max(1, int(cfg.get("trusted_min_orders", 1)))
@@ -3256,6 +3279,8 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             try:
                 u = resolve_user_for_renew(env, t)
                 uname = u["username"]
+                if not is_demo_mode(env) and not owns_subscription(load_json(ORDERS_PATH), user_id, uname):
+                    raise ValueError("اشتراک متعلق به این حساب نیست")
                 user_states[user_id] = {"step": "renew_selected", "target_username": uname}
                 send_message(
                     token,
@@ -3273,6 +3298,10 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 send_message(token, chat_id, "❌ لطفاً یک عدد معتبر بین ۱ تا ۱۰۰۰۰ بفرستید:", env=env, user_id=user_id)
                 return
             gb = int(t)
+            ok_lim, msg_lim = check_reseller_gb_limit(env, user_id, gb)
+            if not ok_lim:
+                send_message(token, chat_id, msg_lim, env=env, user_id=user_id)
+                return
             target_username = st.get("target_username", "")
             prefix = "ren" if target_username else "buy"
             user_states[user_id] = {"step": "renew_selected", "target_username": target_username} if target_username else {}
@@ -3316,7 +3345,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             amt = int(clean)
             rate = get_usdt_toman_rate()
             usdt_amt = round(amt / rate, 2)
-            card_lbl = "💳 شارژ کارت‌به‌کارت (فعال‌سازی آنی)" if cfg.get("card_instant_mode", "all") != "off" else "💳 شارژ کارت‌به‌کارت"
+            card_lbl = "💳 شارژ کارت‌به‌کارت"
             kb = {
                 "inline_keyboard": [
                     [{"text": card_lbl, "callback_data": f"topup_pay:card:{amt}"}],
@@ -3813,7 +3842,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             user_states.pop(user_id, None)
             uname = t.strip()
             orders = load_json(ORDERS_PATH)
-            owns = any(o.get("user_id") == user_id and o.get("panel_username") == uname for o in orders.values())
+            owns = owns_subscription(orders, user_id, uname)
             if not owns and user_id not in get_admin_ids(env):
                 send_message(token, chat_id, "❌ این نام کاربری متعلق به شما نیست یا پیدا نشد.", env=env, user_id=user_id)
                 return
@@ -4365,7 +4394,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             return
         un = data.split(":", 1)[1]
         orders = load_json(ORDERS_PATH)
-        owns = any(o.get("user_id") == user_id and o.get("panel_username") == un for o in orders.values())
+        owns = owns_subscription(orders, user_id, un)
         if not owns:
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "دسترسی ندارید", "show_alert": True})
             return
@@ -4511,9 +4540,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             "usdt_amount": usdt_amt,
         }
         if method == "card":
-            instant_note = "⚡ پس از واریز، <b>عکس فیش یا کد پیگیری</b> را همینجا بفرستید تا کیف پول شما <b>بلافاصله و خودکار</b> شارژ شود:" if cfg.get("card_instant_mode", "all") != "off" else "📸 پس از واریز، <b>عکس فیش یا کد پیگیری</b> را همینجا بفرستید:"
+            instant_note = "📸 پس از واریز، عکس فیش یا کد پیگیری را برای تأیید مدیریت بفرستید."
             txt = (
-                "💳 <b>شارژ کیف پول (کارت‌به‌کارت — آنی و خودکار)</b>\n\n"
+                "💳 <b>شارژ کیف پول (کارت‌به‌کارت — بررسی مدیریت)</b>\n\n"
                 f"شماره کارت: <code>{html.escape(str(cfg['card_number']))}</code>\n"
                 f"به نام: <b>{html.escape(str(cfg['card_owner']))}</b>\n"
                 f"مبلغ دقیق و یکتا: <code>{card_amt:,}</code> تومان\n"
@@ -4533,7 +4562,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
     if data.startswith("sub_status:") or data.startswith("sub_qr:") or data.startswith("sub_revoke:"):
         action, uname = data.split(":", 1)
         orders = load_json(ORDERS_PATH)
-        owns = any(o.get("user_id") == user_id and o.get("panel_username") == uname for o in orders.values())
+        owns = owns_subscription(orders, user_id, uname)
         if not owns and user_id not in get_admin_ids(env):
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "دسترسی ندارید", "show_alert": True})
             return
@@ -4620,6 +4649,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         gb = int(inv["gb"])
         months = int(inv["months"])
         target_username = inv.get("target_username", "")
+        if target_username and not is_demo_mode(env) and not owns_subscription(load_json(ORDERS_PATH), user_id, target_username):
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "اشتراک متعلق به این حساب نیست", "show_alert": True})
+            return
         coupon_code = inv.get("coupon_code", "")
         coupon_pct = float(inv.get("coupon_pct", 0.0) or 0.0)
         p = calc_price(gb, months, env=env, is_renew=bool(target_username), coupon_pct=coupon_pct, user_id=user_id)
