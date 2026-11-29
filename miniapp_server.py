@@ -575,7 +575,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 res_total_tmn = totals["reseller_total_toman"]
                 user_appr_cnt = totals["user_approved_count"]
                 res_appr_cnt = totals["reseller_approved_count"]
-                appr_recent = [
+                approved_orders = [
                     {
                         "id": o.get("id"),
                         "user_id": o.get("user_id"),
@@ -590,7 +590,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     }
                     for o in sorted(appr_list, key=lambda x: int(x.get("created_at") or 0), reverse=True)
                     if o.get("type") != "trial"
-                ][:30]
+                ]
                 recent_activity = sorted(
                     (order for order in all_orders.values()
                      if order.get("admin_id") and order.get("pay_method") in ("admin_manual", "admin_miniapp")),
@@ -599,7 +599,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 adm_data = {
                     "users_count": len(bot.load_json(bot.USERS_PATH)),
                     "pending_count": len(pend_list),
-                    "approved_orders": appr_recent,
+                    "approved_orders": approved_orders,
                     "finance_review_orders": bot.finance_review_orders(all_orders),
                     "approved_count": user_appr_cnt + res_appr_cnt,
                     "user_approved_count": user_appr_cnt,
