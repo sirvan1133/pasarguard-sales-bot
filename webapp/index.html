@@ -468,7 +468,9 @@
           <strong id="priceUsdt">0 USDT</strong>
         </div>
         <div id="priceUsdtRate" class="muted" style="font-size:11px;margin-bottom:12px;color:#fbbf24">💵 نرخ لحظه‌ای تتر: در حال دریافت... (بروزرسانی خودکار)</div>
-        <button id="btnBuyWallet" class="btn btn-success" style="margin-bottom:8px" onclick="payWallet()">👛 پرداخت آنی از کیف پول</button>
+        <div id="priceDurationFee" class="muted" style="display:none;margin-bottom:8px"></div>
+        <div id="walletPaymentHint" class="muted" aria-live="polite" style="margin-bottom:8px"></div>
+        <button id="btnBuyWallet" disabled class="btn btn-success" style="margin-bottom:8px" onclick="payWallet()">👛 پرداخت آنی از کیف پول</button>
         <div class="btn-row">
           <button id="btnPayCard" class="btn" onclick="openPayBox('card')">💳 کارت‌به‌کارت</button>
           <button id="btnPayUsdt" class="btn" onclick="openPayBox('usdt')">🪙 تتر (BEP20)</button>
@@ -1080,7 +1082,13 @@
       }
     }
 
+    let priceRequest = 0;
+    let walletPurchasePending = false;
+
     async function calcPrice() {
+      const request = ++priceRequest;
+      const btnW = document.getElementById('btnBuyWallet');
+      btnW.disabled = true;
       try {
         const coupon = document.getElementById('couponInput').value.trim();
         const isRen = !!state.renewTarget;
@@ -1088,6 +1096,7 @@
         if (qWrap) qWrap.style.display = isRen ? 'none' : 'block';
         const qty = isRen ? 1 : Math.max(1, Math.min(20, parseInt(state.qty || 1)));
         const p = await api('calc', 'POST', { gb: state.gb, months: state.months, is_renew: isRen, coupon, qty });
+        if (request !== priceRequest) return;
         state.lastPrice = p;
         document.getElementById('priceTmn').innerText = `${p.total_toman.toLocaleString()} تومان`;
         const dRow = document.getElementById('priceDiscountRow');
@@ -1108,15 +1117,27 @@
         document.getElementById('priceUsdt').innerText = `${p.usdt_amount} USDT`;
         const rEl = document.getElementById('priceUsdtRate');
         if (rEl && p.usdt_rate) rEl.innerText = `💵 نرخ لحظه‌ای تتر: ${Number(p.usdt_rate).toLocaleString()} تومان (بروزرسانی خودکار از بازار)`;
-        const btnW = document.getElementById('btnBuyWallet');
-        btnW.style.display = (state.user.balance >= p.total_toman) ? 'inline-flex' : 'none';
+        const durationFee = document.getElementById('priceDurationFee');
+        durationFee.style.display = p.is_reseller_rate ? 'none' : 'block';
+        durationFee.textContent = p.is_reseller_rate ? '' : `سود ماهانه (افزایش مدت): ${p.surcharge_pct}٪`;
+        const shortage = Math.max(0, Number(p.total_toman) - Number(p.wallet_balance ?? state.user.balance));
+        btnW.disabled = walletPurchasePending || shortage > 0;
+        document.getElementById('walletPaymentHint').textContent = shortage > 0
+          ? `برای پرداخت از کیف پول، ${shortage.toLocaleString()} تومان دیگر لازم است.`
+          : (qty > 1 ? 'پرداخت خرید گروهی از کیف پول انجام می‌شود.' : '');
         const payRow = document.getElementById('btnPayCard')?.parentElement;
         if (payRow) payRow.style.display = (qty > 1) ? 'none' : 'flex';
         if (qty > 1) closePayBox();
-      } catch (e) { showToast('⚠️ ' + e.message); }
+      } catch (e) {
+        if (request === priceRequest) showToast('⚠️ ' + e.message);
+      }
     }
 
     async function payWallet() {
+      const button = document.getElementById('btnBuyWallet');
+      if (walletPurchasePending || button.disabled) return;
+      walletPurchasePending = true;
+      button.disabled = true;
       try {
         const coupon = document.getElementById('couponInput').value.trim();
         const qty = state.renewTarget ? 1 : Math.max(1, Math.min(20, parseInt(state.qty || 1)));
@@ -1127,6 +1148,10 @@
         await loadBootstrap();
         goTab('subs');
       } catch (e) { showToast('❌ ' + e.message); }
+      finally {
+        walletPurchasePending = false;
+        await calcPrice();
+      }
     }
 
     function closePayBox() {

@@ -1853,6 +1853,36 @@ def send_qr_with_sub(token: str, chat_id: int, sub_url: str, caption: str, env: 
         tmp_path.unlink(missing_ok=True)
 
 
+def send_purchase_subscription(
+    token: str, chat_id: int, env: dict[str, str], user_id: int,
+    order_id: str, username: str, sub_url: str, gb: int, months: int,
+    price: dict, index: int = 1, total: int = 1, is_renewal: bool = False,
+) -> None:
+    title = "اشتراک تمدید شد" if is_renewal else "اشتراک آماده شد"
+    sequence = f" ({index}/{total})" if total > 1 else ""
+    duration_fee = ""
+    if not price["is_reseller_rate"]:
+        duration_fee = f"📈 سود ماهانه (افزایش مدت): <b>{price['surcharge_pct']}٪</b>\n"
+    caption = (
+        f"✅ <b>{title}{sequence}</b>\n"
+        f"🧾 سفارش: <code>{html.escape(order_id)}</code>\n"
+        f"🆔 نام کاربری: <code>{html.escape(username)}</code>\n"
+        f"📦 حجم بسته: <b>{gb} گیگابایت</b>\n"
+        f"⏳ مدت بسته: <b>{months} ماه</b>\n"
+        f"{duration_fee}"
+        f"💵 مبلغ بسته: <b>{price['total_toman']:,} تومان</b>\n"
+        f"🔗 لینک ساب:\n<code>{html.escape(sub_url)}</code>"
+    )
+    try:
+        send_qr_with_sub(token, chat_id, sub_url, caption, env, user_id)
+    except Exception:
+        log.warning("QR delivery failed for order %s", order_id, exc_info=True)
+        try:
+            send_message(token, chat_id, caption, env=env, user_id=user_id)
+        except Exception:
+            log.exception("Subscription delivery failed for order %s", order_id)
+
+
 def build_gb_keyboard(prefix: str = "buy", env: dict[str, str] | None = None) -> dict:
     gb_list = get_settings(env or load_env()).get("gb_options") or DEFAULT_GB_OPTIONS
     rows = [
@@ -2108,11 +2138,14 @@ def show_invoice(
     if disc_lines:
         disc_block = "\n".join(disc_lines) + f"\n💸 جمع قبل از تخفیف: <s>{p['raw_total_toman']:,}</s> تومان\n"
     prefix = "ren" if is_renew else "buy"
+    duration_fee = "" if p["is_reseller_rate"] else (
+        f"📈 سود ماهانه (افزایش مدت): <b>{p['surcharge_pct']}٪</b> (هر گیگ: <code>{p['per_gb']:,}</code> تومان)\n"
+    )
     txt = (
         f"{title}\n\n"
         f"📦 حجم: <b>{p['gb']} گیگابایت</b>\n"
         f"⏳ مدت اعتبار: <b>{p['months']} ماه</b> ({p['months'] * 30} روز)\n"
-        f"📈 افزایش مدت: <b>{p['surcharge_pct']}٪</b> (هر گیگ: <code>{p['per_gb']:,}</code> تومان)\n"
+        f"{duration_fee}"
         f"{disc_block}"
         f"💵 نرخ لحظه‌ای تتر: <code>{p['usdt_rate']:,}</code> تومان\n\n"
         f"💳 <b>مبلغ قابل پرداخت (تومان):</b> <code>{p['total_toman']:,}</code> تومان\n"
@@ -3878,8 +3911,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             return
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "⏳ در حال ساخت گروهی..."})
         edit_message(token, chat_id, msg_id, f"⏳ در حال ساخت {cnt} اکانت...")
-        panel_base = get_panel_config(env)["panel_url"].rstrip("/")
-        created_lines = []
+        unit_cost = cost // cnt
+        created_items = []
         created_ok = 0
         for _ in range(cnt):
             oid = secrets.token_hex(4).upper()
@@ -3894,21 +3927,27 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                         "id": oid, "type": "reseller_buy", "target_username": "",
                         "user_id": user_id, "tg_username": cb["from"].get("username") or "-",
                         "gb": gb, "months": months, "pay_method": "reseller_wallet",
-                        "tx_key": f"res:{oid}", "total_toman": gb * get_reseller_price_per_gb(user_id, env), "usdt_amount": 0, "usdt_rate": 0,
+                        "tx_key": f"res:{oid}", "total_toman": unit_cost, "usdt_amount": 0, "usdt_rate": 0,
                         "status": "approved", "created_at": int(time.time()), "panel_username": uname, "sub_url": full_sub,
                     }
                     save_json(ORDERS_PATH, orders)
                 created_ok += 1
-                created_lines.append(f"• <code>{html.escape(uname)}</code>\n<code>{html.escape(full_sub)}</code>")
+                created_items.append((oid, uname, full_sub))
             except Exception as e:
-                created_lines.append(f"• ❌ خطا: {html.escape(str(e))}")
+                log.exception("Bulk creation failed for order %s", oid)
         if created_ok < cnt:
             refund_upstream_chain(DATA_DIR, (cnt - created_ok) * gb)
-            refund = (cnt - created_ok) * gb * get_reseller_price_per_gb(user_id, env)
+            refund = (cnt - created_ok) * unit_cost
             _, new_bal = adjust_wallet_balance(user_id, refund)
         if created_ok > 0:
             record_reseller_sale(user_id, created_ok * gb, count=created_ok)
-        send_message(token, chat_id, f"✅ <b>{created_ok} از {cnt} اکانت ساخته شد</b> (موجودی: <b>{new_bal:,} ت</b>)\n\n" + "\n\n".join(created_lines), env=env, user_id=user_id)
+        send_message(token, chat_id, f"✅ <b>{created_ok} از {cnt} اکانت ساخته شد</b> (موجودی: <b>{new_bal:,} ت</b>)\n\n", env=env, user_id=user_id)
+        price = {"is_reseller_rate": True, "total_toman": unit_cost}
+        for index, (oid, uname, sub_url) in enumerate(created_items, 1):
+            send_purchase_subscription(
+                token, chat_id, env, user_id, oid, uname, sub_url, gb, months,
+                price, index=index, total=created_ok,
+            )
         return
 
     if data == "res_list":

@@ -1208,6 +1208,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 p["total_toman"] = int(p["total_toman"]) * qty
                 p["usdt_amount"] = round(float(p["usdt_amount"]) * qty, 2)
             p["qty"] = qty
+            p["wallet_balance"] = bot.get_wallet_balance(uid)
             return self._send_json(200, p)
 
         if path == "/vpnapp/api/buy_wallet":
@@ -1259,7 +1260,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             "panel_username": uname, "sub_url": sub_url, "created_at": int(time.time()),
                         }
                         bot.save_json(bot.ORDERS_PATH, orders)
-                    created_items.append((uname, sub_url))
+                    created_items.append((oid, uname, sub_url))
             except Exception as e:
                 rem_cnt = qty - len(created_items)
                 if rem_cnt > 0:
@@ -1274,18 +1275,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 bot.record_reseller_sale(uid, gb * ok_cnt, count=0 if target_un else ok_cnt)
             if ok_cnt > 0:
                 bot.grant_referral_reward(token, env, uid)
-            if ok_cnt == 1:
-                uname, sub_url = created_items[0]
-                try:
-                    bot.send_qr_with_sub(token, uid, sub_url, f"✅ <b>سرویس شما از مینی‌اپ آماده شد!</b>\n🆔 نام کاربری: <code>{html.escape(uname)}</code>\n🔗 لینک ساب:\n<code>{html.escape(sub_url)}</code>", env, uid)
-                except Exception:
-                    pass
-                return self._send_json(200, {"message": f"سرویس {uname} آماده شد", "balance": new_bal})
-            lines = "\n".join(f"• <code>{html.escape(un)}</code>\n<code>{html.escape(su)}</code>" for un, su in created_items)
-            try:
-                bot.send_message(token, uid, f"✅ <b>{ok_cnt} سرویس شما ({gb}GB / {months}M) آماده شد!</b>\n\n{lines}", env=env, user_id=uid)
-            except Exception:
-                pass
+            for index, (oid, uname, sub_url) in enumerate(created_items, 1):
+                bot.send_purchase_subscription(
+                    token, uid, env, uid, oid, uname, sub_url, gb, months,
+                    p, index=index, total=ok_cnt, is_renewal=bool(target_un),
+                )
             return self._send_json(200, {"message": f"{ok_cnt} سرویس با موفقیت ساخته شد", "balance": new_bal})
 
         if path == "/vpnapp/api/create_order":
