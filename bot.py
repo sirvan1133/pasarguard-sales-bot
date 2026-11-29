@@ -1330,8 +1330,8 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "") -
         otype = str(order.get("type") or "buy")
         is_renewal = otype in ("renew", "reseller_renew")
         uname = str(order.get("panel_username") or order.get("target_username") or "")
-        if is_renewal and not uname:
-            return False, "نام کاربری تمدید مشخص نیست و سفارش نیاز به بررسی دستی دارد"
+        if otype != "topup" and not uname:
+            return False, "نام کاربری اشتراک مشخص نیست و لغو نیاز به بررسی دستی دارد"
         if uname and otype != "topup" and any(
             other_id != order_id
             and other.get("status") == "approved"
@@ -1396,6 +1396,9 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "") -
                 else:
                     side_effect_started = True
                     panel_request(env, user_path, method="PUT", body={"status": "disabled"})
+                    user = panel_request(env, user_path)
+                    if user.get("status") != "disabled":
+                        raise RuntimeError("پنل غیرفعال شدن اشتراک را تأیید نکرد")
             if pm in ("wallet", "wallet_miniapp", "reseller_wallet", "reseller_miniapp") and amt > 0 and target_uid > 0:
                 side_effect_started = True
                 ok, _ = adjust_wallet_balance(target_uid, amt, note=f"بازگردانی سفارش #{order_id}")
