@@ -1356,13 +1356,19 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "") -
         if otype == "topup":
             if amt > 0 and target_uid > 0:
                 side_effect_started = True
-                ok, _ = adjust_wallet_balance_at(
+                ok, balance = adjust_wallet_balance_at(
                     USERS_PATH, target_uid, -amt,
-                    note=f"بازگردانی شارژ #{order_id}", allow_grace=True,
+                    note=f"بازگردانی شارژ #{order_id}",
                 )
                 if not ok:
-                    side_effect_started = False
-                    raise RuntimeError("کسر مبلغ شارژ از کیف پول انجام نشد")
+                    with orders_lock:
+                        orders = load_json(ORDERS_PATH)
+                        orders[order_id]["status"] = "approved"
+                        save_json(ORDERS_PATH, orders)
+                    return False, (
+                        f"موجودی کیف پول ({balance:,} تومان) برای لغو شارژ "
+                        f"{amt:,} تومانی کافی نیست"
+                    )
         else:
             if uname:
                 user_path = f"/api/user/{urllib.parse.quote(uname)}"
