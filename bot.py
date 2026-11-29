@@ -20,6 +20,7 @@ import uuid
 import zipfile
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 
 try:
@@ -59,7 +60,32 @@ BSC_RPC_URLS = [
     "https://bsc-rpc.publicnode.com",
 ]
 
-orders_lock = threading.Lock()
+class OrdersLock:
+    def __init__(self):
+        self.thread_lock = threading.Lock()
+
+    def __enter__(self):
+        self.thread_lock.acquire()
+        try:
+            self.lock_file = ORDERS_PATH.with_suffix(".lock").open("a+")
+            try:
+                if fcntl is not None:
+                    fcntl.flock(self.lock_file.fileno(), fcntl.LOCK_EX)
+            except BaseException:
+                self.lock_file.close()
+                raise
+        except BaseException:
+            self.thread_lock.release()
+            raise
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            self.lock_file.close()
+        finally:
+            self.thread_lock.release()
+
+
+orders_lock = OrdersLock()
 settings_lock = threading.Lock()
 users_lock = threading.Lock()
 coupons_lock = threading.Lock()
@@ -211,6 +237,17 @@ def load_json(path: Path) -> dict:
 
 
 def save_json(path: Path, data: dict) -> None:
+    if path == ORDERS_PATH:
+        fd, temporary_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as output:
+                json.dump(data, output, ensure_ascii=False, indent=2)
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary_name, path)
+        finally:
+            Path(temporary_name).unlink(missing_ok=True)
+        return
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     os.chmod(path, 0o600)
 
@@ -517,7 +554,9 @@ def consume_coupon(code: str, user_id: int) -> None:
             save_json(COUPONS_PATH, coupons)
 
 
-def verify_bsc_usdt_tx(tx_hash: str, expected_to: str, min_usdt: float) -> tuple[bool, str, float]:
+def verify_bsc_usdt_tx(
+    tx_hash: str, expected_to: str, min_usdt: float, *, strict: bool = False
+) -> tuple[bool, str, float]:
     """Verify a BSC BEP20 USDT transfer via public BSC JSON-RPC nodes."""
     to_norm = expected_to.strip().lower().removeprefix("0x")
     payload = json.dumps({
@@ -551,7 +590,7 @@ def verify_bsc_usdt_tx(tx_hash: str, expected_to: str, min_usdt: float) -> tuple
     if receipt.get("status") != "0x1":
         return False, "تراکنش در بلاک‌چین ناموفق (Failed) بوده است", 0.0
 
-    matched_amount = 0.0
+    matched_units = 0
     for lg in receipt.get("logs", []):
         addr = (lg.get("address") or "").lower()
         topics = lg.get("topics") or []
@@ -562,11 +601,18 @@ def verify_bsc_usdt_tx(tx_hash: str, expected_to: str, min_usdt: float) -> tuple
         to_topic = (topics[2] or "").lower().removeprefix("0x")[-40:]
         if to_topic == to_norm:
             raw_val = int(lg.get("data") or "0x0", 16)
-            matched_amount += raw_val / 1e18
+            matched_units += raw_val
 
-    if matched_amount <= 0:
+    if matched_units <= 0:
         return False, "انتقال USDT به آدرس ولت شما در این تراکنش پیدا نشد", 0.0
-    if matched_amount + 0.02 < min_usdt:
+    units_per_usdt = 10**18
+    matched_amount = matched_units / units_per_usdt
+    if strict:
+        numerator, denominator = Decimal(str(min_usdt)).as_integer_ratio()
+        underpaid = matched_units * denominator < numerator * units_per_usdt
+    else:
+        underpaid = matched_amount + 0.02 < min_usdt
+    if underpaid:
         return False, f"مبلغ واریزی ({matched_amount:.2f} USDT) کمتر از مبلغ فاکتور ({min_usdt} USDT) است", matched_amount
     return True, "تایید شده روی شبکه BSC", round(matched_amount, 4)
 
@@ -1000,7 +1046,8 @@ def _compute_sales_backfill_locked(uid: str, exclude_order_id: str = "") -> int:
     )
 
 
-def get_sales_wallet_balance(user_id: int) -> int:
+def get_sales_wallet_balance(user_id: int, *, initialize: bool = False) -> int:
+    # Credits initialize before approval so backfill only includes prior orders.
     uid = str(user_id)
     with users_file_lock(USERS_PATH):
         users = load_json(USERS_PATH)
@@ -1008,7 +1055,7 @@ def get_sales_wallet_balance(user_id: int) -> int:
         if "sales_balance_toman" in u:
             return int(u["sales_balance_toman"])
         total = _compute_sales_backfill_locked(uid)
-        if total > 0:
+        if total > 0 or initialize:
             u = users.setdefault(uid, {"first_seen": int(time.time()), "last_seen": int(time.time()), "username": ""})
             u["sales_balance_toman"] = total
             save_json(USERS_PATH, users)
@@ -1057,6 +1104,9 @@ def record_admin_wallet_revenue(
     now = int(time.time())
     users = load_json(USERS_PATH)
     tg_uname = (users.get(str(target_uid)) or {}).get("username") or "-"
+    rev_owner = get_revenue_owner_uid(env) or int(admin_uid or 0)
+    if rev_owner:
+        get_sales_wallet_balance(rev_owner, initialize=True)
     with orders_lock:
         orders = load_json(ORDERS_PATH)
         orders[oid] = {
@@ -1078,7 +1128,6 @@ def record_admin_wallet_revenue(
             "admin_id": int(admin_uid or 0),
         }
         save_json(ORDERS_PATH, orders)
-    rev_owner = get_revenue_owner_uid(env) or int(admin_uid or 0)
     if rev_owner:
         add_sales_wallet_balance(
             rev_owner,
@@ -1264,54 +1313,87 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "") -
         if not order or order.get("status") != "approved":
             return False, "سفارش تاییدشده با این کد پیدا نشد"
         order = dict(order)
+        otype = str(order.get("type") or "buy")
+        is_renewal = otype in ("renew", "reseller_renew")
+        uname = str(order.get("panel_username") or order.get("target_username") or "")
+        if is_renewal and not uname:
+            return False, "نام کاربری تمدید مشخص نیست و سفارش نیاز به بررسی دستی دارد"
+        if is_renewal and any(
+            other_id != order_id
+            and other.get("status") == "approved"
+            and str(other.get("panel_username") or other.get("target_username") or "") == uname
+            and int(other.get("created_at") or 0) >= int(order.get("created_at") or 0)
+            for other_id, other in orders.items()
+        ):
+            return False, "برای این اشتراک سفارش جدیدتری وجود دارد و لغو نیاز به بررسی دستی دارد"
+        orders[order_id]["status"] = "reverting"
+        save_json(ORDERS_PATH, orders)
 
     amt = int(order.get("total_toman") or 0)
     target_uid = int(order.get("user_id") or 0)
-    otype = str(order.get("type") or "buy")
     pm = str(order.get("pay_method") or "")
     gb = int(order.get("gb") or 0)
     months = int(order.get("months") or 0)
-    uname = str(order.get("panel_username") or "")
     rev_owner = get_revenue_owner_uid(env)
+    manual_credit = pm in ("admin_manual", "admin_miniapp")
+    if manual_credit and order.get("admin_id") and not is_tenant_bot(env):
+        rev_owner = int(order["admin_id"])
+    direct_payment = pm in ("card", "usdt", "card_miniapp", "usdt_miniapp")
+    reverse_revenue = (
+        amt > 0 and rev_owner
+        and (direct_payment or otype == "topup")
+        and (manual_credit or target_uid != rev_owner)
+    )
 
-    if otype == "topup":
-        if amt > 0 and target_uid > 0:
-            adjust_wallet_balance_at(USERS_PATH, target_uid, -amt, note=f"بازگردانی شارژ #{order_id}", allow_grace=True)
-        if amt > 0 and rev_owner and (pm in ("admin_manual", "admin_miniapp") or str(target_uid) != str(rev_owner)):
-            add_sales_wallet_balance(rev_owner, -amt, note=f"بازگردانی شارژ #{order_id}", exclude_order_id=order_id)
-    else:
-        if pm in ("card", "usdt", "card_miniapp", "usdt_miniapp") and amt > 0 and rev_owner and str(target_uid) != str(rev_owner):
-            add_sales_wallet_balance(rev_owner, -amt, note=f"بازگردانی سفارش #{order_id}", exclude_order_id=order_id)
-        elif pm in ("wallet", "wallet_miniapp", "reseller_wallet", "reseller_miniapp") and amt > 0 and target_uid > 0:
-            adjust_wallet_balance(target_uid, amt, note=f"بازگردانی سفارش #{order_id}")
-        if uname:
-            try:
-                if otype == "renew":
-                    pu = panel_request(env, f"/api/user/{urllib.parse.quote(uname)}")
-                    cur_lim = int(pu.get("data_limit") or 0)
-                    new_lim = max(0, cur_lim - gb * (1024 ** 3))
-                    now_ts = int(time.time())
-                    cur_exp = int(pu.get("expire") or now_ts)
-                    new_exp = max(now_ts, cur_exp - months * 30 * 86400)
-                    body_upd = {"data_limit": new_lim, "expire": new_exp}
-                    if new_lim <= 0:
-                        body_upd["status"] = "disabled"
-                    panel_request(env, f"/api/user/{urllib.parse.quote(uname)}", method="PUT", body=body_upd)
+    try:
+        if otype == "topup":
+            if amt > 0 and target_uid > 0:
+                ok, _ = adjust_wallet_balance_at(
+                    USERS_PATH, target_uid, -amt,
+                    note=f"بازگردانی شارژ #{order_id}", allow_grace=True,
+                )
+                if not ok:
+                    raise RuntimeError("کسر مبلغ شارژ از کیف پول انجام نشد")
+        else:
+            if uname:
+                user_path = f"/api/user/{urllib.parse.quote(uname)}"
+                if is_renewal:
+                    pu = panel_request(env, user_path)
+                    new_limit = int(pu.get("data_limit") or 0) - gb * 1024**3
+                    expire = pu.get("expire")
+                    if isinstance(expire, str):
+                        expire = datetime.fromisoformat(expire.replace("Z", "+00:00")).timestamp()
+                    if new_limit <= 0 or new_limit < int(pu.get("used_traffic") or 0) or not expire:
+                        raise RuntimeError("حجم یا انقضای فعلی اجازهٔ لغو خودکار تمدید را نمی‌دهد")
+                    panel_request(env, user_path, method="PUT", body={
+                        "data_limit": new_limit,
+                        "expire": int(expire) - months * 30 * 86400,
+                    })
                 else:
-                    panel_request(env, f"/api/user/{urllib.parse.quote(uname)}", method="PUT", body={"status": "disabled"})
-            except Exception:
-                pass
-        if gb > 0 and otype != "trial":
-            refund_upstream_chain(DATA_DIR, gb, note=f"بازگردانی سفارش #{order_id}")
-            if otype.startswith("reseller_") or get_reseller(target_uid):
-                record_reseller_sale(target_uid, -gb, count=-1 if otype != "renew" else 0)
+                    panel_request(env, user_path, method="PUT", body={"status": "disabled"})
+            if pm in ("wallet", "wallet_miniapp", "reseller_wallet", "reseller_miniapp") and amt > 0 and target_uid > 0:
+                ok, _ = adjust_wallet_balance(target_uid, amt, note=f"بازگردانی سفارش #{order_id}")
+                if not ok:
+                    raise RuntimeError("بازگشت وجه به کیف پول انجام نشد")
+            if gb > 0 and otype != "trial":
+                refund_upstream_chain(DATA_DIR, gb, note=f"بازگردانی سفارش #{order_id}")
+                if otype.startswith("reseller_") or get_reseller(target_uid):
+                    record_reseller_sale(target_uid, -gb, count=0 if is_renewal else -1)
+        if reverse_revenue:
+            with users_file_lock(USERS_PATH):
+                users = load_json(USERS_PATH)
+                initialized = "sales_balance_toman" in (users.get(str(rev_owner)) or {})
+            if initialized:
+                add_sales_wallet_balance(rev_owner, -amt, note=f"بازگردانی سفارش #{order_id}")
 
-    with orders_lock:
-        orders = load_json(ORDERS_PATH)
-        if order_id in orders:
+        with orders_lock:
+            orders = load_json(ORDERS_PATH)
             orders[order_id]["status"] = "reverted"
             orders[order_id]["reverted_at"] = int(time.time())
             save_json(ORDERS_PATH, orders)
+    except Exception:
+        log.exception("Order %s needs reconciliation after a failed reversal", order_id)
+        return False, f"لغو سفارش #{order_id} نیاز به بررسی دستی دارد"
 
     if token and target_uid > 0:
         try:
@@ -2107,6 +2189,7 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
         _, new_bal = adjust_wallet_balance(order["user_id"], amt, note=f"شارژ کیف پول #{order_id}")
         rev_owner = get_revenue_owner_uid(env)
         if rev_owner and str(order["user_id"]) != str(rev_owner):
+            get_sales_wallet_balance(rev_owner, initialize=True)
             add_sales_wallet_balance(rev_owner, amt, note=f"شارژ کاربر/زیردست {order['user_id']} (#{order_id})", exclude_order_id=order_id)
         try:
             send_message(
@@ -2155,6 +2238,15 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
         refund_upstream_chain(DATA_DIR, order_gb)
         raise
 
+    rev_owner = get_revenue_owner_uid(env)
+    credits_sales = (
+        rev_owner > 0
+        and order.get("pay_method") in ("card", "usdt", "card_miniapp", "usdt_miniapp")
+        and str(order["user_id"]) != str(rev_owner)
+    )
+    if credits_sales:
+        get_sales_wallet_balance(rev_owner, initialize=True)
+
     with orders_lock:
         orders = load_json(ORDERS_PATH)
         orders[order_id]["status"] = "approved"
@@ -2165,9 +2257,13 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
     if order.get("coupon_code"):
         consume_coupon(order["coupon_code"], order["user_id"])
 
-    rev_owner = get_revenue_owner_uid(env)
-    if rev_owner and order.get("pay_method") in ("card", "usdt", "card_miniapp", "usdt_miniapp") and str(order["user_id"]) != str(rev_owner):
-        add_sales_wallet_balance(rev_owner, int(order.get("total_toman") or 0), note=f"فروش مستقیم #{order_id} ({uname})")
+    if credits_sales:
+        add_sales_wallet_balance(
+            rev_owner,
+            int(order.get("total_toman") or 0),
+            note=f"فروش مستقیم #{order_id} ({uname})",
+            exclude_order_id=order_id,
+        )
 
     send_qr_with_sub(token, order["user_id"], full_sub, caption, env, order["user_id"])
     grant_referral_reward(token, env, order["user_id"])
@@ -2187,9 +2283,10 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
     is_renew = bool(target_username)
     tx_key = extract_tx_key(m)
     if is_topup:
-        rate = get_usdt_toman_rate()
+        rate = int(st.get("usdt_rate") or get_usdt_toman_rate())
         amt_tmn = int(st.get("card_toman") or st["topup_toman"])
-        p = {"total_toman": amt_tmn, "usdt_rate": rate, "usdt_amount": round(amt_tmn / rate, 2)}
+        usdt_amount = float(st.get("usdt_amount") or round(amt_tmn / rate, 2))
+        p = {"total_toman": amt_tmn, "usdt_rate": rate, "usdt_amount": usdt_amount}
     else:
         p = calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=coupon_pct, user_id=user_id)
         if pay_method == "card" and st.get("card_toman"):
@@ -2214,7 +2311,10 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
                 return
         if tx_key:
             for existing_id, existing in orders.items():
-                if existing.get("status") in ("pending", "processing", "approved") and existing.get("tx_key") == tx_key:
+                existing_keys = (existing.get("tx_key"), existing.get("tx_hash"))
+                duplicate = any(str(key or "").lower() == tx_key for key in existing_keys)
+                blocking_statuses = ("pending", "processing", "approved", "reverting", "reverted")
+                if duplicate and existing.get("status") in blocking_statuses:
                     send_message(
                         token,
                         m["chat"]["id"],
@@ -2298,16 +2398,18 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
             except Exception as e:
                 with orders_lock:
                     orders = load_json(ORDERS_PATH)
-                    if order_id in orders:
-                        orders[order_id]["status"] = "pending"
-                        save_json(ORDERS_PATH, orders)
+                    if orders.get(order_id, {}).get("status") != "processing":
+                        log.exception("Order %s failed after leaving processing", order_id)
+                        return
+                    orders[order_id]["status"] = "pending"
+                    save_json(ORDERS_PATH, orders)
                 auto_note = f"\n⚠️ خطا در فعال‌سازی فوری: {html.escape(str(e))}"
 
     # Automatic BSC BEP20 USDT verification when user submits a 0x... TxHash
     auto_note = ""
     if pay_method == "usdt" and re.fullmatch(r"0x[a-fA-F0-9]{64}", tx_key or ""):
         cfg = get_settings(env)
-        ok, verify_msg, paid_usdt = verify_bsc_usdt_tx(tx_key, cfg["usdt_bep20"], p["usdt_amount"])
+        ok, verify_msg, paid_usdt = verify_bsc_usdt_tx(tx_key, cfg["usdt_bep20"], p["usdt_amount"], strict=True)
         if ok:
             with orders_lock:
                 orders = load_json(ORDERS_PATH)
@@ -2332,9 +2434,11 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
             except Exception as e:
                 with orders_lock:
                     orders = load_json(ORDERS_PATH)
-                    if order_id in orders:
-                        orders[order_id]["status"] = "pending"
-                        save_json(ORDERS_PATH, orders)
+                    if orders.get(order_id, {}).get("status") != "processing":
+                        log.exception("Order %s failed after leaving processing", order_id)
+                        return
+                    orders[order_id]["status"] = "pending"
+                    save_json(ORDERS_PATH, orders)
                 auto_note = f"\n⚠️ خطا در ساخت خودکار پس از تایید BSC: {html.escape(str(e))}"
         else:
             auto_note = f"\n🔍 بررسی خودکار BSC: {html.escape(verify_msg)}"
@@ -3946,7 +4050,15 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             return
         card_amt = generate_unique_card_amount(amt) if method == "card" else amt
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
-        user_states[user_id] = {"step": "await_receipt", "is_topup": True, "topup_toman": amt, "card_toman": card_amt, "pay_method": method}
+        user_states[user_id] = {
+            "step": "await_receipt",
+            "is_topup": True,
+            "topup_toman": amt,
+            "card_toman": card_amt,
+            "pay_method": method,
+            "usdt_rate": rate,
+            "usdt_amount": usdt_amt,
+        }
         if method == "card":
             instant_note = "⚡ پس از واریز، <b>عکس فیش یا کد پیگیری</b> را همینجا بفرستید تا کیف پول شما <b>بلافاصله و خودکار</b> شارژ شود:" if cfg.get("card_instant_mode", "all") != "off" else "📸 پس از واریز، <b>عکس فیش یا کد پیگیری</b> را همینجا بفرستید:"
             txt = (
@@ -4085,14 +4197,18 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "✅ از کیف پول پرداخت شد"})
             try:
                 uname = fulfill_approved_order(token, env, order_id, order)
-                edit_message(token, chat_id, msg_id, f"✅ پرداخت از کیف پول انجام شد (موجودی باقیمانده: <b>{new_bal:,} تومان</b>). اشتراک <code>{html.escape(uname)}</code> ارسال شد.")
             except Exception as e:
-                adjust_wallet_balance(user_id, p["total_toman"])
                 with orders_lock:
                     orders = load_json(ORDERS_PATH)
+                    if orders.get(order_id, {}).get("status") != "processing":
+                        log.exception("Wallet order %s failed after leaving processing", order_id)
+                        return
                     orders.pop(order_id, None)
                     save_json(ORDERS_PATH, orders)
+                adjust_wallet_balance(user_id, p["total_toman"])
                 send_message(token, chat_id, f"❌ خطا در ساخت اشتراک (مبلغ به کیف پول برگشت خورد): {html.escape(str(e))}", env=env, user_id=user_id)
+                return
+            edit_message(token, chat_id, msg_id, f"✅ پرداخت از کیف پول انجام شد (موجودی باقیمانده: <b>{new_bal:,} تومان</b>). اشتراک <code>{html.escape(uname)}</code> ارسال شد.")
             return
         cfg = get_settings(env)
         if method == "card" and str(cfg["card_number"]).strip("0") == "":
@@ -4378,8 +4494,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         with orders_lock:
             orders = load_json(ORDERS_PATH)
             order = orders.get(order_id)
-            if not order:
-                tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "سفارش پیدا نشد", "show_alert": True})
+            if not order or order.get("status") != "approved" or order.get("audit_status") != "pending_review":
+                tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "این سفارش در انتظار بررسی رسید نیست", "show_alert": True})
                 return
             if act == "adm_audit_ok":
                 order["audit_status"] = "verified"
@@ -4842,9 +4958,11 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         except Exception as e:
             with orders_lock:
                 orders = load_json(ORDERS_PATH)
-                if order_id in orders:
-                    orders[order_id]["status"] = "pending"
-                    save_json(ORDERS_PATH, orders)
+                if orders.get(order_id, {}).get("status") != "processing":
+                    log.exception("Order %s failed after leaving processing", order_id)
+                    return
+                orders[order_id]["status"] = "pending"
+                save_json(ORDERS_PATH, orders)
             send_message(token, chat_id, f"❌ خطا در ساخت اشتراک <code>#{order_id}</code>: {html.escape(str(e))}")
 
 
