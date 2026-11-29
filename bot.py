@@ -2290,6 +2290,17 @@ def is_card_instant_eligible(env: dict[str, str], user_id: int, exclude_order_id
     return False
 
 
+def wallet_topup_message(amount: int, balance: int) -> str:
+    greeting = random.choice((
+        "از اعتماد شما سپاسگزاریم. شارژ کیف پولتان با موفقیت انجام شد.",
+        "کاربر گرامی، مبلغ شارژ به کیف پول شما اضافه شد. از همراهی‌تان متشکریم.",
+        "شارژ کیف پول شما با موفقیت ثبت شد. خوشحالیم که همراه ما هستید.",
+        "اعتبار کیف پول شما افزایش یافت. از اینکه ما را انتخاب کردید سپاسگزاریم.",
+        "مبلغ شارژ در کیف پول شما ثبت شد. از همراهی شما قدردانی می‌کنیم.",
+    ))
+    return f"{greeting}\nمبلغ شارژ {amount:,} تومان | موجودی فعلی {balance:,} تومان"
+
+
 def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order: dict) -> str:
     if order.get("type") == "topup":
         amt = int(order["total_toman"])
@@ -2306,9 +2317,7 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
             send_message(
                 token,
                 order["user_id"],
-                f"✅ <b>کیف پول شما شارژ شد!</b>\n\n"
-                f"💵 مبلغ اضافه‌شده: <b>{amt:,} تومان</b>\n"
-                f"👛 موجودی فعلی: <b>{new_bal:,} تومان</b>",
+                wallet_topup_message(amt, new_bal),
                 env=env,
                 user_id=order["user_id"],
             )
@@ -3161,7 +3170,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             send_message(token, chat_id, f"✅ موجودی کاربر <code>{t_uid}</code> به <b>{new_bal:,} تومان</b> تغییر یافت.", env=env, user_id=user_id)
             if delta > 0:
                 try:
-                    send_message(token, t_uid, f"🎁 کیف پول شما به مبلغ <b>{delta:,} تومان</b> توسط مدیریت شارژ شد.\n👛 موجودی فعلی: <b>{new_bal:,} تومان</b>", env=env, user_id=t_uid)
+                    send_message(token, t_uid, wallet_topup_message(delta, new_bal), env=env, user_id=t_uid)
                 except Exception:
                     pass
             show_admin_wallet_user(token, chat_id, env, t_uid)
@@ -3187,7 +3196,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 send_message(token, chat_id, f"✅ موجودی کاربر <code>{t_uid}</code> به <b>{new_bal:,} تومان</b> تغییر یافت.", env=env, user_id=user_id)
                 if delta > 0:
                     try:
-                        send_message(token, t_uid, f"🎁 کیف پول شما به مبلغ <b>{delta:,} تومان</b> توسط مدیریت شارژ شد.\n👛 موجودی فعلی: <b>{new_bal:,} تومان</b>", env=env, user_id=t_uid)
+                        send_message(token, t_uid, wallet_topup_message(delta, new_bal), env=env, user_id=t_uid)
                     except Exception:
                         pass
             except Exception as e:
@@ -4858,7 +4867,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             record_admin_wallet_revenue(env, t_uid, delta, admin_uid=user_id, source="admin_manual")
             if delta > 0:
                 try:
-                    send_message(token, t_uid, f"🎁 کیف پول شما به مبلغ <b>{delta:,} تومان</b> توسط مدیریت شارژ شد.\n👛 موجودی فعلی: <b>{new_bal:,} تومان</b>", env=env, user_id=t_uid)
+                    send_message(token, t_uid, wallet_topup_message(delta, new_bal), env=env, user_id=t_uid)
                 except Exception:
                     pass
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "✅ انجام شد"})

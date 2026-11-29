@@ -857,7 +857,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         bot.send_message(
                             token,
                             t_uid,
-                            f"🎁 کیف پول شما به مبلغ <b>{delta:,} تومان</b> توسط مدیریت شارژ شد.\n👛 موجودی فعلی: <b>{new_b:,} تومان</b>",
+                            bot.wallet_topup_message(delta, new_b),
                             env=env,
                             user_id=t_uid,
                         )
@@ -1704,7 +1704,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         bot.save_json(bot.ORDERS_PATH, orders)
                     if rev_owner and str(uid) != str(rev_owner):
                         bot.add_sales_wallet_balance(rev_owner, amt, note=f"شارژ تتر مینی‌اپ {uid} (#{oid})", exclude_order_id=oid)
-                    return self._send_json(200, {"ok": True, "auto_approved": True, "message": f"✅ کیف پول شما {amt:,} تومان شارژ شد (موجودی: {new_b:,} ت)"})
+                    return self._send_json(200, {"ok": True, "auto_approved": True, "message": bot.wallet_topup_message(amt, new_b)})
                 if "شبکه" not in reason_tx and "خطا" not in reason_tx:
                     return self._send_json(400, {"error": f"❌ {reason_tx}"})
                 return self._send_json(503, {"error": "تراکنش هنوز در شبکه تایید نشده است. لطفاً دوباره تلاش کنید."})
@@ -1754,7 +1754,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 finally:
                     if tmp_p is not None:
                         tmp_p.unlink(missing_ok=True)
-                return self._send_json(200, {"ok": True, "auto_approved": True, "message": f"⚡ کیف پول شما فوری {pay_tmn:,} تومان شارژ شد!"})
+                return self._send_json(200, {"ok": True, "auto_approved": True, "message": bot.wallet_topup_message(pay_tmn, bot.get_wallet_balance(uid))})
 
             with bot.orders_lock:
                 orders = bot.load_json(bot.ORDERS_PATH)
