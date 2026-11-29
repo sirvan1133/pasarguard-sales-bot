@@ -2150,20 +2150,31 @@ def show_invoice(
         f"⏳ مدت اعتبار: <b>{p['months']} ماه</b> ({p['months'] * 30} روز)\n"
         f"{duration_fee}"
         f"{disc_block}"
-        f"💵 نرخ لحظه‌ای تتر: <code>{p['usdt_rate']:,}</code> تومان\n\n"
-        f"💳 <b>مبلغ قابل پرداخت (تومان):</b> <code>{p['total_toman']:,}</code> تومان\n"
-        f"🪙 <b>مبلغ قابل پرداخت (تتر BEP20):</b> <code>{p['usdt_amount']:.6f}</code> USDT\n\n"
-        "روش پرداخت را انتخاب کنید:"
     )
     total = p["total_toman"] * qty
-    if not is_renew:
-        txt += f"\n\nتعداد اشتراک: <b>{qty}</b> | جمع: <b>{total:,} تومان</b>"
-        if qty > 1:
-            txt += "\nپرداخت گروهی از کیف پول انجام می‌شود."
     bal = get_wallet_balance(chat_id)
+    if qty > 1:
+        txt += (
+            f"\nتعداد اشتراک: <b>{qty}</b>\n"
+            f"قیمت هر اشتراک: <b>{p['total_toman']:,} تومان</b>\n"
+            f"مبلغ قابل پرداخت: <b>{total:,} تومان</b>\n"
+            f"موجودی کیف پول: <b>{bal:,} تومان</b>\n"
+        )
+        if bal < total:
+            txt += f"کسری کیف پول: <b>{total - bal:,} تومان</b>\n"
+        txt += "پرداخت گروهی از کیف پول انجام می‌شود."
+    else:
+        txt += (
+            f"💵 نرخ لحظه‌ای تتر: <code>{p['usdt_rate']:,}</code> تومان\n\n"
+            f"💳 <b>مبلغ قابل پرداخت (تومان):</b> <code>{total:,}</code> تومان\n"
+            f"🪙 <b>مبلغ قابل پرداخت (تتر BEP20):</b> <code>{p['usdt_amount']:.6f}</code> USDT\n\n"
+            "روش پرداخت را انتخاب کنید:"
+        )
     pay_rows = []
     if bal >= total:
         pay_rows.append([{"text": f"👛 پرداخت آنی از کیف پول (موجودی: {bal:,} ت)", "callback_data": f"pay:wallet:{inv_id}", "style": "success"}])
+    elif qty > 1:
+        pay_rows.append([{"text": "➕ شارژ کیف پول", "callback_data": "wallet_topup"}])
     if not is_renew:
         pay_rows.append([
             {"text": f"{n} عدد", "callback_data": f"shopqty:{inv_id}:{n}"}
