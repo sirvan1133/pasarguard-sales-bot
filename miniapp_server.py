@@ -207,6 +207,7 @@ def fetch_user_subs(env: dict[str, str], user_id: int) -> list[dict]:
         item = {
             "username": un,
             "sub_url": sub_u,
+            "renewed_by_link": bool(o.get("renewed_by_link")),
             "limit_gb": int(o.get("gb", 0)),
             "used_gb": 0.0,
             "rem_gb": float(o.get("gb", 0)),
@@ -1192,7 +1193,27 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if not ok_lim:
                 return self._send_json(400, {"error": msg_lim})
             target_un = str(body.get("target_username") or "").strip()
-            if target_un and not bot.owns_subscription(bot.load_json(bot.ORDERS_PATH), uid, target_un):
+            renew_link = str(body.get("renew_link") or "").strip()
+            if renew_link:
+                try:
+                    supplied = urllib.parse.urlsplit(renew_link)
+                    if supplied.scheme not in ("https", "http") or not supplied.hostname or "/sub/" not in supplied.path or len(renew_link) > 2048:
+                        raise ValueError
+                    panel_user = bot.resolve_user_for_renew(env, supplied.path)
+                    current_path = urllib.parse.urlsplit(panel_user.get("subscription_url") or "").path
+                    if not current_path or supplied.path != current_path:
+                        raise ValueError
+                    target_un = panel_user["username"]
+                except Exception:
+                    return self._send_json(400, {"error": "لینک فعال اشتراک این پنل را وارد کنید"})
+                orders = bot.load_json(bot.ORDERS_PATH)
+                if any(str(order.get("user_id")) != str(uid)
+                       and order.get("status") == "approved"
+                       and (order.get("panel_username") == target_un
+                            or target_un in (order.get("panel_usernames") or []))
+                       for order in orders.values()):
+                    return self._send_json(403, {"error": "این اشتراک به حساب دیگری متصل است"})
+            elif target_un and not bot.owns_subscription(bot.load_json(bot.ORDERS_PATH), uid, target_un):
                 return self._send_json(403, {"error": "اشتراک متعلق به این حساب نیست"})
             qty = 1 if target_un else max(1, min(20, int(body.get("qty") or 1)))
             coupon = str(body.get("coupon") or "").strip().upper()
@@ -1237,6 +1258,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             "total_toman": unit_cost, "usdt_amount": p["usdt_amount"],
                             "pay_method": "wallet_miniapp", "status": "approved", "upstream_rates": upstream_rates,
                             "panel_username": uname, "sub_url": sub_url, "created_at": int(time.time()),
+                            "renewed_by_link": bool(renew_link),
                         }
                         bot.save_json(bot.ORDERS_PATH, orders)
                     created_items.append((oid, uname, sub_url))

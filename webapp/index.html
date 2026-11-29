@@ -589,6 +589,10 @@
           <span>📲 سرویس‌های من</span>
           <button class="btn btn-sm" onclick="loadBootstrap()">🔄 بروزرسانی</button>
         </div>
+        <form onsubmit="event.preventDefault(); startLinkRenew()" class="btn-row">
+          <input id="renewLinkInput" type="url" dir="ltr" placeholder="https://…/sub/…" required>
+          <button class="btn btn-sm" type="submit">🔄 تمدید با لینک دیگر</button>
+        </form>
         <div id="subsList"><div class="muted">در حال دریافت...</div></div>
       </div>
     </div>
@@ -1256,7 +1260,7 @@
           ? `برای پرداخت از کیف پول، ${shortage.toLocaleString()} تومان دیگر لازم است.`
           : (qty > 1 ? 'پرداخت خرید گروهی از کیف پول انجام می‌شود.' : '');
         const payRow = document.getElementById('btnPayCard')?.parentElement;
-        if (payRow) payRow.style.display = (qty > 1) ? 'none' : 'flex';
+        if (payRow) payRow.style.display = (qty > 1 || state.renewLink) ? 'none' : 'flex';
         if (qty > 1) closePayBox();
       } catch (e) {
         if (request === priceRequest) showToast('⚠️ ' + (e instanceof TypeError
@@ -1280,7 +1284,7 @@
       try {
         const coupon = document.getElementById('couponInput').value.trim();
         const qty = state.renewTarget ? 1 : Math.max(1, Math.min(20, parseInt(state.qty || 1)));
-        const res = await api('buy_wallet', 'POST', { gb: state.gb, months: state.months, target_username: state.renewTarget, coupon, qty });
+        const res = await api('buy_wallet', 'POST', { gb: state.gb, months: state.months, target_username: state.renewLink ? '' : state.renewTarget, renew_link: state.renewLink, coupon, qty });
         showToast('✅ ' + res.message);
         selectQty(1);
         clearRenewTarget();
@@ -1561,7 +1565,18 @@
       } catch (e) { showToast('❌ ' + e.message); }
     }
 
-    function startRenew(uname) {
+    function startLinkRenew() {
+      const input = document.getElementById('renewLinkInput');
+      const link = input.value.trim();
+      if (!link) return;
+      startRenew('تمدید با لینک اشتراک (کیف پول)', link);
+      input.value = '';
+    }
+    function startRenew(uname, link = '') {
+      const linkedSub = state.subs.find(sub => sub.username === uname && sub.renewed_by_link);
+      if (linkedSub) link = linkedSub.sub_url;
+      closePayBox();
+      state.renewLink = link;
       state.renewTarget = uname;
       document.getElementById('renewBadge').style.display = 'inline-block';
       document.getElementById('renewTargetRow').style.display = 'block';
@@ -1569,6 +1584,7 @@
       goTab('shop'); calcPrice();
     }
     function clearRenewTarget() {
+      state.renewLink = '';
       state.renewTarget = '';
       document.getElementById('renewBadge').style.display = 'none';
       document.getElementById('renewTargetRow').style.display = 'none';
