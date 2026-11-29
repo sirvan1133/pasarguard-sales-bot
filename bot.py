@@ -2313,11 +2313,7 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
         [{"text": "⏰ هشدار سفارش معوق", "callback_data": "adm_set:pending_alert_minutes"}],
         [{"text": f"🎛 حالت منو: { {'both': 'کیبورد + شیشه‌ای', 'inline': 'فقط شیشه‌ای', 'keyboard': 'فقط کیبوردی'}.get(get_user_menu_mode(0, env), 'فقط شیشه‌ای') }", "callback_data": "menu_mode"}],
     ])
-    if not tenant:
-        row_adm = [{"text": "🔄 بروزرسانی پنل", "callback_data": "adm_refresh"}, {"text": "🗑 ریست فروش کل", "callback_data": "adm_reset_sales_ask"}]
-        if int(cfg.get("sales_reset_at") or 0) > 0:
-            row_adm.append({"text": "↩️ بازگردانی فروش", "callback_data": "adm_restore_sales"})
-        kb_rows.append(row_adm)
+    kb_rows.append([{"text": "🔄 بروزرسانی پنل", "callback_data": "adm_refresh"}])
     kb_rows.append([{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
     kb = {"inline_keyboard": kb_rows}
     if message_id is not None:
