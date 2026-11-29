@@ -385,6 +385,7 @@
     .approved-order .btn { flex: none; padding: 5px 7px; font-size: 10px; }
     .report-ref { color: #93c5fd; }
     .report-money { color: #86efac; }
+    .report-branch { color: #fcd34d; }
     .report-meta { color: #cbd5e1; }
     .report-cancelled { color: #fda4af; }
     .profile-photo-card {
@@ -2031,9 +2032,9 @@
         line.className = 'stat-box report-entry';
         line.style.marginInlineStart = `${Math.min(4, row.depth) * 6}px`;
         const name = row.username ? '@' + row.username.replace(/^@/, '') + ' (' + row.user_id + ')' : row.user_id;
-        appendReportText(line, 'strong', `${name} · ${row.dedicated ? 'اختصاصی' : 'عادی'}`);
-        appendReportText(line, 'span', `فروش مستقیم ${Number(row.total_toman).toLocaleString('fa-IR')} تومان · ${row.approved_count} سفارش`);
-        if (row.dedicated) appendReportText(line, 'span', `فروش شاخه ${Number(row.branch_total_toman).toLocaleString('fa-IR')} تومان · ${row.branch_approved_count} سفارش`);
+        appendReportText(line, 'strong', `${name} · ${row.dedicated ? 'اختصاصی' : 'عادی'}`, 'report-ref');
+        appendReportText(line, 'span', `فروش مستقیم ${Number(row.total_toman).toLocaleString('fa-IR')} تومان · ${row.approved_count} سفارش`, 'report-money');
+        if (row.dedicated) appendReportText(line, 'span', `فروش شاخه ${Number(row.branch_total_toman).toLocaleString('fa-IR')} تومان · ${row.branch_approved_count} سفارش`, 'report-branch');
         salesTree.append(line);
       }
       if (!salesRows.length) salesTree.textContent = 'نماینده‌ای در این شاخه ثبت نشده است.';
