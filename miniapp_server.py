@@ -964,7 +964,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     pct = 0
                 if not code or not 0 < pct <= 95:
                     return self._send_json(400, {"error": "کد تخفیف یا درصد (۱ تا ۹۵) نامعتبر است"})
-                with bot.coupons_lock:
+                with bot.coupons_file_lock():
                     cps = bot.load_json(bot.COUPONS_PATH)
                     cps[code] = {
                         "code": code,
@@ -980,7 +980,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(200, {"message": f"🎟 کد تخفیف {code} ({pct}٪) ثبت شد"})
             if path == "/vpnapp/api/admin/coupon_del":
                 code = str(body.get("code") or "").strip().upper()
-                with bot.coupons_lock:
+                with bot.coupons_file_lock():
                     cps = bot.load_json(bot.COUPONS_PATH)
                     if code in cps:
                         del cps[code]
@@ -1063,7 +1063,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 if t_uid <= 0:
                     return self._send_json(400, {"error": "آیدی کاربر نامعتبر است"})
                 if mode == "silent":
-                    with bot.users_lock:
+                    with bot.users_file_lock(bot.USERS_PATH):
                         users = bot.load_json(bot.USERS_PATH)
                         u_rec = users.setdefault(str(t_uid), {"user_id": t_uid})
                         new_sb = not bool(u_rec.get("silent_block", False))
@@ -1072,7 +1072,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     return self._send_json(200, {"silent_block": new_sb, "message": "👻 مسدودیت بی‌صدا (شبح) فعال شد — هیچ پیامی به کاربر نرفت" if new_sb else "🔓 مسدودیت بی‌صدا برداشته شد"})
                 blk, _ = bot.is_user_blocked(t_uid)
                 new_blk = not blk
-                with bot.users_lock:
+                with bot.users_file_lock(bot.USERS_PATH):
                     users = bot.load_json(bot.USERS_PATH)
                     u_rec = users.setdefault(str(t_uid), {"user_id": t_uid})
                     u_rec["blocked"] = new_blk
@@ -1248,12 +1248,17 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             p = bot.calc_price(gb, months, env=env, is_renew=bool(target_un), coupon_pct=cpct, user_id=uid)
             unit_cost = int(p["total_toman"])
             total_cost = unit_cost * qty
+            coupon_ref = secrets.token_hex(12)
+            if not bot.reserve_coupon(coupon, uid, coupon_ref, cpct):
+                return self._send_json(409, {"error": "کد تخفیف دیگر قابل استفاده نیست"})
             ok_ded, new_bal = bot.adjust_wallet_balance(uid, -total_cost, f"خرید/تمدید {qty}×({gb}GB/{months}M) از مینی‌اپ")
             if not ok_ded:
+                bot.finish_coupon(coupon, uid, coupon_ref, used=False)
                 return self._send_json(400, {"error": "موجودی کیف پول کافی نیست"})
             upstream_rates = []
             ok_up, err_up = bot.charge_upstream_chain(bot.DATA_DIR, gb * qty, note=f"خرید مینی‌اپ {uid} ({qty}×{gb}GB)", rates=upstream_rates)
             if not ok_up:
+                bot.finish_coupon(coupon, uid, coupon_ref, used=False)
                 bot.adjust_wallet_balance(uid, total_cost, "برگشت وجه خطای موجودی بالادست")
                 return self._send_json(400, {"error": err_up})
             created_items = []
@@ -1285,10 +1290,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     bot.refund_upstream_chain(bot.DATA_DIR, gb * rem_cnt, note="برگشت خطای پنل", rates=upstream_rates)
                     _, new_bal = bot.adjust_wallet_balance(uid, unit_cost * rem_cnt, "برگشت وجه خطای ساخت از مینی‌اپ")
                 if not created_items:
+                    bot.finish_coupon(coupon, uid, coupon_ref, used=False)
                     return self._send_json(500, {"error": f"خطا در پنل: {e}"})
             ok_cnt = len(created_items)
-            if coupon and ok_cnt > 0:
-                bot.consume_coupon(coupon, uid)
+            bot.finish_coupon(coupon, uid, coupon_ref, used=ok_cnt > 0)
             if bot.get_reseller(uid) and ok_cnt > 0:
                 bot.record_reseller_sale(uid, gb * ok_cnt, count=0 if target_un else ok_cnt)
             if ok_cnt > 0:
@@ -1409,9 +1414,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             "created_at": int(time.time()),
                         }
                         bot.save_json(bot.ORDERS_PATH, orders)
+                    if not bot.reserve_coupon(coupon, uid, oid, cpct):
+                        return self._send_json(409, {"error": "کد تخفیف دیگر قابل استفاده نیست؛ وضعیت پرداخت نیاز به بررسی دارد"})
                     upstream_rates = []
                     ok_up, err_up = bot.charge_upstream_chain(bot.DATA_DIR, gb, note=f"فروش تتر مینی‌اپ {uid} ({gb}GB)", rates=upstream_rates)
                     if not ok_up:
+                        bot.finish_coupon(coupon, uid, oid, used=False)
                         with bot.orders_lock:
                             orders = bot.load_json(bot.ORDERS_PATH)
                             orders.pop(oid, None)
@@ -1433,8 +1441,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         bot.save_json(bot.ORDERS_PATH, orders)
                     if rev_owner and str(uid) != str(rev_owner):
                         bot.add_sales_wallet_balance(rev_owner, int(p["total_toman"]), note=f"فروش تتر مینی‌اپ #{oid} ({uname})", exclude_order_id=oid)
-                    if coupon:
-                        bot.consume_coupon(coupon, uid)
+                    bot.finish_coupon(coupon, uid, oid, used=True)
                     if bot.get_reseller(uid):
                         bot.record_reseller_sale(uid, gb, count=0 if target_un else 1)
                     bot.grant_referral_reward(token, env, uid)
@@ -1642,10 +1649,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             amt = int(body.get("amount") or 0)
             if target_id <= 0 or target_id == uid or amt < 10000:
                 return self._send_json(400, {"error": "آیدی یا مبلغ نامعتبر است (حداقل ۱۰,۰۰۰ تومان)"})
-            ok, new_bal = bot.adjust_wallet_balance(uid, -amt, f"انتقال به {target_id} از مینی‌اپ")
+            ok, new_bal, _ = bot.transfer_wallet_balance(uid, target_id, amt)
             if not ok:
                 return self._send_json(400, {"error": "موجودی کافی نیست"})
-            bot.adjust_wallet_balance(target_id, amt, f"دریافت انتقال از {uid}")
             try:
                 bot.send_message(token, target_id, f"💸 مبلغ <b>{amt:,} تومان</b> از کاربر <code>{uid}</code> به کیف پول شما واریز شد.")
             except Exception:

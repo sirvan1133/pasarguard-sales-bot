@@ -88,7 +88,7 @@ class OrdersLock:
 orders_lock = OrdersLock()
 settings_lock = threading.Lock()
 users_lock = threading.Lock()
-coupons_lock = threading.Lock()
+_coupons_lock = threading.Lock()
 resellers_lock = threading.Lock()
 rate_lock = threading.Lock()
 rate_cache: dict = {"ts": 0.0, "rate": 0}
@@ -251,19 +251,30 @@ def load_json(path: Path) -> dict:
 
 
 def save_json(path: Path, data: dict) -> None:
-    if path == ORDERS_PATH:
-        fd, temporary_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as output:
-                json.dump(data, output, ensure_ascii=False, indent=2)
-                output.flush()
-                os.fsync(output.fileno())
-            os.replace(temporary_name, path)
-        finally:
-            Path(temporary_name).unlink(missing_ok=True)
+    fd, temporary_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as output:
+            json.dump(data, output, ensure_ascii=False, indent=2)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary_name, path)
+    finally:
+        Path(temporary_name).unlink(missing_ok=True)
+
+
+def recover_wallet_write(users_path: Path) -> None:
+    journal = users_path.with_suffix(".wallet-pending")
+    if not journal.exists():
         return
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.chmod(path, 0o600)
+    pending = json.loads(journal.read_text(encoding="utf-8"))
+    save_json(users_path, pending["users"])
+    save_json(users_path.parent / "ledger.json", pending["ledger"])
+    journal.unlink()
+
+
+def save_wallet_write(users_path: Path, users: dict, ledger: dict) -> None:
+    save_json(users_path.with_suffix(".wallet-pending"), {"users": users, "ledger": ledger})
+    recover_wallet_write(users_path)
 
 
 @contextmanager
@@ -276,6 +287,7 @@ def users_file_lock(users_path: Path = USERS_PATH):
         try:
             if fcntl is not None:
                 fcntl.flock(lock_fp.fileno(), fcntl.LOCK_EX)
+            recover_wallet_write(users_path)
             yield
         finally:
             if fcntl is not None:
@@ -523,7 +535,7 @@ def claim_invoice(inv_id: str) -> dict | None:
 
 def create_coupon(code: str, pct: float, max_uses: int = 1, owner_uid: int | None = None) -> dict:
     c = code.strip().upper()
-    with coupons_lock:
+    with coupons_file_lock():
         coupons = load_json(COUPONS_PATH)
         coupons[c] = {
             "code": c,
@@ -537,15 +549,61 @@ def create_coupon(code: str, pct: float, max_uses: int = 1, owner_uid: int | Non
         return coupons[c]
 
 
+@contextmanager
+def coupons_file_lock():
+    with _coupons_lock, COUPONS_PATH.with_suffix(".lock").open("a+") as lock:
+        if fcntl is not None:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        yield
+
+
+def reserve_coupon(code: str, user_id: int, ref: str, expected_pct: float) -> bool:
+    if not code:
+        return True
+    with coupons_file_lock():
+        coupons = load_json(COUPONS_PATH)
+        item = coupons.get(code.strip().upper())
+        if not item or item.get("active") is False:
+            return False
+        reservations = item.setdefault("reservations", {})
+        if reservations.get(ref) == user_id:
+            return True
+        used = item.get("used_by", [])
+        pct = item.get("pct") if item.get("pct") is not None else item.get("percent", 0)
+        if float(pct or 0) != expected_pct or user_id in used or user_id in reservations.values():
+            return False
+        if item.get("owner_uid") is not None and int(item["owner_uid"]) != user_id:
+            return False
+        if "max_uses" in item and len(used) + len(reservations) >= int(item["max_uses"]):
+            return False
+        reservations[ref] = user_id
+        save_json(COUPONS_PATH, coupons)
+        return True
+
+
+def finish_coupon(code: str, user_id: int, ref: str, *, used: bool) -> None:
+    if not code:
+        return
+    with coupons_file_lock():
+        coupons = load_json(COUPONS_PATH)
+        item = coupons.get(code.strip().upper(), {})
+        if item.get("reservations", {}).get(ref) != user_id:
+            return
+        if used and user_id not in item.get("used_by", []):
+            item.setdefault("used_by", []).append(user_id)
+        del item["reservations"][ref]
+        save_json(COUPONS_PATH, coupons)
+
+
 def validate_coupon(code: str, user_id: int) -> tuple[bool, str, float]:
     c = code.strip().upper()
-    with coupons_lock:
+    with coupons_file_lock():
         coupons = load_json(COUPONS_PATH)
         item = coupons.get(c)
         if not item:
             return False, "❌ کد تخفیف نامعتبر است.", 0.0
         used_by = item.get("used_by", [])
-        if "max_uses" in item and len(used_by) >= int(item.get("max_uses", 1)):
+        if "max_uses" in item and len(used_by) + len(item.get("reservations", {})) >= int(item["max_uses"]):
             return False, "❌ ظرفیت استفاده از این کد تخفیف تکمیل شده است.", 0.0
         if user_id in used_by:
             return False, "❌ شما قبلاً از این کد تخفیف استفاده کرده‌اید.", 0.0
@@ -554,18 +612,6 @@ def validate_coupon(code: str, user_id: int) -> tuple[bool, str, float]:
             return False, "❌ این کد تخفیف اختصاصی است و متعلق به حساب شما نیست.", 0.0
         pct_val = item.get("pct") if item.get("pct") is not None else item.get("percent", 0.0)
         return True, "", float(pct_val or 0.0)
-
-
-def consume_coupon(code: str, user_id: int) -> None:
-    if not code:
-        return
-    c = code.strip().upper()
-    with coupons_lock:
-        coupons = load_json(COUPONS_PATH)
-        item = coupons.get(c)
-        if item and user_id not in item.get("used_by", []):
-            item.setdefault("used_by", []).append(user_id)
-            save_json(COUPONS_PATH, coupons)
 
 
 def verify_bsc_usdt_tx(
@@ -956,7 +1002,7 @@ def resolve_tg_user_id(target: str) -> int | None:
 
 
 def get_wallet_balance(user_id: int) -> int:
-    with users_lock:
+    with users_file_lock(USERS_PATH):
         return int(load_json(USERS_PATH).get(str(user_id), {}).get("balance_toman", 0))
 
 
@@ -993,14 +1039,13 @@ def adjust_wallet_balance_at(users_path: Path, user_id: int, delta: int, note: s
             if now - last_alert >= 12 * 3600:
                 u["low_bal_alert_ts"] = now
                 notify_low = True
-        save_json(users_path, users)
 
         ledger_path = users_path.parent / "ledger.json"
         ledger = load_json(ledger_path)
         entries = ledger.get(uid, [])
         entries.append({"ts": now, "delta": int(delta), "balance": new_bal, "note": note or ("شارژ" if delta > 0 else "برداشت")})
-        ledger[uid] = entries[-50:]
-        save_json(ledger_path, ledger)
+        ledger[uid] = entries
+        save_wallet_write(users_path, users, ledger)
 
     if notify_grace_start or notify_grace_expired or notify_low:
         try:
@@ -1039,6 +1084,34 @@ def adjust_wallet_balance_at(users_path: Path, user_id: int, delta: int, note: s
 
 def adjust_wallet_balance(user_id: int, delta: int, note: str = "") -> tuple[bool, int]:
     return adjust_wallet_balance_at(USERS_PATH, user_id, delta, note=note)
+
+
+def transfer_wallet_balance(sender_id: int, recipient_id: int, amount: int) -> tuple[bool, int, int]:
+    if sender_id == recipient_id or amount <= 0:
+        raise ValueError("Invalid wallet transfer")
+    sender, recipient = str(sender_id), str(recipient_id)
+    now = int(time.time())
+    with users_file_lock(USERS_PATH):
+        users = load_json(USERS_PATH)
+        origin = users.get(sender, {})
+        before = int(origin.get("balance_toman", 0))
+        if before < amount:
+            return False, before, 0
+        destination = users.setdefault(recipient, {"first_seen": now, "last_seen": now, "username": ""})
+        origin["balance_toman"] = before - amount
+        destination["balance_toman"] = int(destination.get("balance_toman", 0)) + amount
+        if destination["balance_toman"] >= 0 and destination.get("grace_started_at"):
+            destination["grace_started_at"] = 0
+        ledger = load_json(LEDGER_PATH)
+        for key, record, delta, note in (
+            (sender, origin, -amount, f"انتقال به {recipient}"),
+            (recipient, destination, amount, f"دریافت انتقال از {sender}"),
+        ):
+            ledger.setdefault(key, []).append({
+                "ts": now, "delta": delta, "balance": record["balance_toman"], "note": note,
+            })
+        save_wallet_write(USERS_PATH, users, ledger)
+        return True, origin["balance_toman"], destination["balance_toman"]
 
 
 def get_upstream_balance(env: dict[str, str]) -> int | None:
@@ -1097,12 +1170,11 @@ def add_sales_wallet_balance(owner_uid: int, delta: int, note: str = "", exclude
             cur_bal = _compute_sales_backfill_locked(uid, exclude_order_id=exclude_order_id)
         new_bal = cur_bal + int(delta)
         u["sales_balance_toman"] = new_bal
-        save_json(USERS_PATH, users)
         ledger = load_json(LEDGER_PATH)
         entries = ledger.get(f"sales_{uid}", [])
         entries.append({"ts": now, "delta": int(delta), "balance": new_bal, "note": note or "درآمد فروش"})
-        ledger[f"sales_{uid}"] = entries[-50:]
-        save_json(LEDGER_PATH, ledger)
+        ledger[f"sales_{uid}"] = entries
+        save_wallet_write(USERS_PATH, users, ledger)
     return new_bal
 
 
@@ -1216,7 +1288,7 @@ def is_user_blocked(user_id: int) -> tuple[bool, int]:
     """Returns (blocked, remaining_seconds; 0 means permanent/manual block)."""
     uid = str(user_id)
     now = int(time.time())
-    with users_lock:
+    with users_file_lock(USERS_PATH):
         users = load_json(USERS_PATH)
         u = users.get(uid)
         if not u or not u.get("blocked"):
@@ -1290,15 +1362,6 @@ def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -
         return False, "اکانت یافت نشد یا قبلاً حذف شده است", 0, 0
     if any(missing_upstream_rates(DATA_DIR, o.get("upstream_rates")) for _, o in matched):
         return False, "نرخ عمدهٔ زمان خرید برای یکی از سفارش‌ها ثبت نشده است", 0, 0
-    try:
-        pu = panel_request(env, f"/api/user/{urllib.parse.quote(un)}")
-        used = int(pu.get("used_traffic") or 0)
-        if used > 1024 * 1024 * 1024:
-            return False, "بیش از ۱ گیگابایت مصرف شده و قابل حذف و برگشت وجه نیست", 0, 0
-        panel_request(env, f"/api/user/{urllib.parse.quote(un)}", method="DELETE")
-    except Exception as e:
-        return False, f"خطا در حذف از پنل: {e}", 0, 0
-
     refund_amt = sum(int(o.get("total_toman") or 0) for _, o in matched)
     refund_gb = sum(int(o.get("gb") or 0) for _, o in matched)
     direct_amt = sum(
@@ -1310,13 +1373,25 @@ def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -
     reverse_sales = rev_owner > 0 and user_id != rev_owner
     if reverse_sales:
         get_sales_wallet_balance(rev_owner, initialize=True)
-    with orders_lock:
-        orders = load_json(ORDERS_PATH)
-        for oid, _ in matched:
-            if oid in orders:
-                orders[oid]["status"] = "refunded"
-        save_json(ORDERS_PATH, orders)
-    _, new_bal = adjust_wallet_balance(user_id, refund_amt, note=f"حذف و برگشت وجه {un}")
+    try:
+        pu = panel_request(env, f"/api/user/{urllib.parse.quote(un)}")
+        used = int(pu.get("used_traffic") or 0)
+        if used > 1024 * 1024 * 1024:
+            return False, "بیش از ۱ گیگابایت مصرف شده و قابل حذف و برگشت وجه نیست", 0, 0
+        with orders_lock:
+            orders = load_json(ORDERS_PATH)
+            if any(orders.get(oid, {}).get("status") != "approved" for oid, _ in matched):
+                return False, "وضعیت سفارش تغییر کرده است", 0, 0
+            for oid, _ in matched:
+                orders[oid]["status"] = "reverting"
+            save_json(ORDERS_PATH, orders)
+        panel_request(env, f"/api/user/{urllib.parse.quote(un)}", method="DELETE")
+    except Exception as e:
+        return False, f"خطا در حذف از پنل: {e}", 0, 0
+
+    ok, new_bal = adjust_wallet_balance(user_id, refund_amt, note=f"حذف و برگشت وجه {un}")
+    if not ok:
+        return False, "برگشت وجه نیاز به بررسی دستی دارد", 0, new_bal
     if reverse_sales:
         add_sales_wallet_balance(rev_owner, -direct_amt, note=f"برگشت حذف اکانت نماینده ({un})")
     for _, order in matched:
@@ -1331,6 +1406,12 @@ def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -
             cur_ts = [int(ts) for ts in r_data[str(user_id)].get("del_timestamps", []) if now_ts - int(ts) < 86400]
             r_data[str(user_id)]["del_timestamps"] = cur_ts + [now_ts]
             save_json(RESELLERS_PATH, r_data)
+    with orders_lock:
+        orders = load_json(ORDERS_PATH)
+        for oid, _ in matched:
+            if oid in orders:
+                orders[oid]["status"] = "refunded"
+        save_json(ORDERS_PATH, orders)
     return True, f"✅ اکانت {un} حذف شد و مبلغ {refund_amt:,} تومان به کیف پول شما برگشت", refund_amt, new_bal
 
 
@@ -2248,7 +2329,7 @@ def extract_tx_key(m: dict) -> str:
 
 def grant_referral_reward(token: str, env: dict[str, str], buyer_id: int) -> None:
     uid = str(buyer_id)
-    with users_lock:
+    with users_file_lock(USERS_PATH):
         users = load_json(USERS_PATH)
         u = users.get(uid)
         if not u or u.get("referral_rewarded") or not u.get("referred_by"):
@@ -2318,13 +2399,19 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
         amt = int(order["total_toman"])
         with orders_lock:
             orders = load_json(ORDERS_PATH)
-            orders[order_id]["status"] = "approved"
+            if orders[order_id]["status"] != "processing":
+                raise RuntimeError("Order is not processing")
+            orders[order_id]["status"] = "crediting"
             save_json(ORDERS_PATH, orders)
         _, new_bal = adjust_wallet_balance(order["user_id"], amt, note=f"شارژ کیف پول #{order_id}")
         rev_owner = get_revenue_owner_uid(env)
         if rev_owner and str(order["user_id"]) != str(rev_owner):
             get_sales_wallet_balance(rev_owner, initialize=True)
             add_sales_wallet_balance(rev_owner, amt, note=f"شارژ کاربر/زیردست {order['user_id']} (#{order_id})", exclude_order_id=order_id)
+        with orders_lock:
+            orders = load_json(ORDERS_PATH)
+            orders[order_id]["status"] = "approved"
+            save_json(ORDERS_PATH, orders)
         try:
             send_message(
                 token,
@@ -2337,11 +2424,16 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
             pass
         return f"wallet+{amt}"
 
+    coupon_code = order.get("coupon_code", "")
+    coupon_ref = order.get("coupon_ref") or order_id
+    if not reserve_coupon(coupon_code, order["user_id"], coupon_ref, float(order.get("coupon_pct") or 0)):
+        raise RuntimeError("ظرفیت کد تخفیف تکمیل شده یا درصد آن تغییر کرده است")
     panel_base = get_panel_config(env)["panel_url"].rstrip("/")
     order_gb = int(order.get("gb") or 0)
     upstream_rates = []
     ok_up, err_up = charge_upstream_chain(DATA_DIR, order_gb, rates=upstream_rates)
     if not ok_up:
+        finish_coupon(coupon_code, order["user_id"], coupon_ref, used=False)
         raise RuntimeError(err_up)
     try:
         if order.get("type") == "renew" and order.get("target_username"):
@@ -2388,8 +2480,7 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
         orders[order_id]["sub_url"] = full_sub
         save_json(ORDERS_PATH, orders)
 
-    if order.get("coupon_code"):
-        consume_coupon(order["coupon_code"], order["user_id"])
+    finish_coupon(coupon_code, order["user_id"], coupon_ref, used=True)
 
     if credits_sales:
         add_sales_wallet_balance(
@@ -2447,7 +2538,7 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
             for existing_id, existing in orders.items():
                 existing_keys = (existing.get("tx_key"), existing.get("tx_hash"))
                 duplicate = any(str(key or "").lower() == tx_key for key in existing_keys)
-                blocking_statuses = ("pending", "processing", "approved", "reverting", "reverted")
+                blocking_statuses = ("pending", "processing", "approved", "reverting", "reverted", "crediting")
                 if duplicate and existing.get("status") in blocking_statuses:
                     send_message(
                         token,
@@ -2788,7 +2879,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
         cooldown_days = int(cfg.get("trial_cooldown_days", 7))
         cooldown_sec = cooldown_days * 86400
         now = int(time.time())
-        with users_lock:
+        with users_file_lock(USERS_PATH):
             users = load_json(USERS_PATH)
             u_rec = users.get(str(user_id), {})
             prev_trial_at = int(u_rec.get("last_trial_at") or (u_rec.get("last_seen", 0) if u_rec.get("trial_used") else 0))
@@ -2814,7 +2905,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
         upstream_rates = []
         ok_up, err_up = charge_upstream_chain(DATA_DIR, trial_gb, rates=upstream_rates)
         if not ok_up:
-            with users_lock:
+            with users_file_lock(USERS_PATH):
                 users = load_json(USERS_PATH)
                 if str(user_id) in users:
                     users[str(user_id)]["last_trial_at"] = prev_trial_at
@@ -2846,7 +2937,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             send_qr_with_sub(token, chat_id, full_sub, caption, env, user_id)
         except Exception as e:
             refund_upstream_chain(DATA_DIR, trial_gb, rates=upstream_rates)
-            with users_lock:
+            with users_file_lock(USERS_PATH):
                 users = load_json(USERS_PATH)
                 if str(user_id) in users:
                     users[str(user_id)]["last_trial_at"] = prev_trial_at
@@ -2869,7 +2960,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             except Exception:
                 bot_u = ""
         ref_link = f"https://t.me/{bot_u}?start=ref_{user_id}" if bot_u else "نام کاربری ربات در دسترس نیست"
-        with users_lock:
+        with users_file_lock(USERS_PATH):
             cnt = int(load_json(USERS_PATH).get(str(user_id), {}).get("referrals_count", 0))
         send_message(
             token,
@@ -3065,12 +3156,11 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             if t_uid == user_id or amt < 10000:
                 send_message(token, chat_id, "❌ مقصد نباید خودتان باشد و حداقل مبلغ انتقال <b>۱۰,۰۰۰ تومان</b> است. دوباره بفرستید:", env=env, user_id=user_id)
                 return
-            ok_bal, new_bal = adjust_wallet_balance(user_id, -amt, note=f"انتقال به {t_uid}")
+            ok_bal, new_bal, rec_bal = transfer_wallet_balance(user_id, t_uid, amt)
             if not ok_bal:
                 send_message(token, chat_id, f"❌ موجودی کیف پول کافی نیست (موجودی: <b>{new_bal:,} تومان</b>). مبلغ دیگری بفرستید:", env=env, user_id=user_id)
                 return
             user_states.pop(user_id, None)
-            _, rec_bal = adjust_wallet_balance(t_uid, amt, note=f"دریافت از {user_id}")
             send_message(token, chat_id, f"✅ مبلغ <b>{amt:,} تومان</b> به کاربر <code>{t_uid}</code> منتقل شد.\n👛 موجودی فعلی شما: <b>{new_bal:,} تومان</b>", env=env, user_id=user_id)
             try:
                 send_message(token, t_uid, f"💸 مبلغ <b>{amt:,} تومان</b> از طرف کاربر <code>{user_id}</code> به کیف پول شما منتقل شد.\n👛 موجودی فعلی: <b>{rec_bal:,} تومان</b>", env=env, user_id=t_uid)
@@ -3903,11 +3993,15 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 }
                 save_json(ORDERS_PATH, orders)
             record_reseller_sale(user_id, gb, count=0)
-            send_qr_with_sub(token, chat_id, full_sub, f"✅ <b>تمدید نماینده انجام شد!</b>\n🆔 <code>{html.escape(renew_u)}</code> (+{gb}GB / +{months} ماه)\n👛 موجودی: <b>{new_bal:,} ت</b>\n<code>{html.escape(full_sub)}</code>", env, user_id)
         except Exception as e:
             refund_upstream_chain(DATA_DIR, gb, rates=upstream_rates)
             adjust_wallet_balance(user_id, cost)
             send_message(token, chat_id, f"❌ خطا در تمدید (مبلغ برگشت خورد): {html.escape(str(e))}", env=env, user_id=user_id)
+        else:
+            try:
+                send_qr_with_sub(token, chat_id, full_sub, f"✅ <b>تمدید نماینده انجام شد!</b>\n🆔 <code>{html.escape(renew_u)}</code> (+{gb}GB / +{months} ماه)\n👛 موجودی: <b>{new_bal:,} ت</b>\n<code>{html.escape(full_sub)}</code>", env, user_id)
+            except Exception:
+                log.exception("Reseller order notification failed")
         return
 
     if data.startswith("res_do_single:"):
@@ -3950,12 +4044,16 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 }
                 save_json(ORDERS_PATH, orders)
             record_reseller_sale(user_id, gb, count=1)
-            edit_message(token, chat_id, msg_id, f"✅ اکانت <code>{html.escape(uname)}</code> ساخته شد (موجودی: <b>{new_bal:,} ت</b>).")
-            send_qr_with_sub(token, chat_id, full_sub, f"🎉 <b>اکانت نماینده آماده است!</b>\n🆔 <code>{html.escape(uname)}</code>\n📦 {gb}GB / {months} ماه\n\n<code>{html.escape(full_sub)}</code>", env, user_id)
         except Exception as e:
             refund_upstream_chain(DATA_DIR, gb, rates=upstream_rates)
             adjust_wallet_balance(user_id, cost)
             send_message(token, chat_id, f"❌ خطا در ساخت (مبلغ برگشت خورد): {html.escape(str(e))}", env=env, user_id=user_id)
+        else:
+            try:
+                edit_message(token, chat_id, msg_id, f"✅ اکانت <code>{html.escape(uname)}</code> ساخته شد (موجودی: <b>{new_bal:,} ت</b>).")
+                send_qr_with_sub(token, chat_id, full_sub, f"🎉 <b>اکانت نماینده آماده است!</b>\n🆔 <code>{html.escape(uname)}</code>\n📦 {gb}GB / {months} ماه\n\n<code>{html.escape(full_sub)}</code>", env, user_id)
+            except Exception:
+                log.exception("Reseller order notification failed")
         return
 
     if data == "res_bulk":
@@ -4330,10 +4428,15 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             if not claimed:
                 tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "این پیش‌فاکتور قبلاً پرداخت شده یا منقضی شده است", "show_alert": True})
                 return
+            if not reserve_coupon(coupon_code, user_id, inv_id, coupon_pct):
+                update_invoice(inv_id, {"paid": False})
+                tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "کد تخفیف دیگر قابل استفاده نیست", "show_alert": True})
+                return
             if qty > 1:
                 unit_cost = p["total_toman"]
                 ok, _ = adjust_wallet_balance(user_id, -qty * unit_cost, note=f"خرید گروهی #{inv_id}")
                 if not ok:
+                    finish_coupon(coupon_code, user_id, inv_id, used=False)
                     update_invoice(inv_id, {"paid": False})
                     tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "موجودی کیف پول کافی نیست", "show_alert": True})
                     return
@@ -4367,9 +4470,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                                                gb, months, p)
                 if created < qty:
                     adjust_wallet_balance(user_id, (qty - created) * unit_cost, note=f"برگشت خرید گروهی #{inv_id}")
+                finish_coupon(coupon_code, user_id, inv_id, used=bool(created))
                 if created:
-                    if coupon_code:
-                        consume_coupon(coupon_code, user_id)
                     if get_reseller(user_id):
                         record_reseller_sale(user_id, created * gb, count=created)
                     grant_referral_reward(token, env, user_id)
@@ -4377,6 +4479,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 return
             ok_bal, new_bal = adjust_wallet_balance(user_id, -p["total_toman"], note=f"پرداخت فاکتور {gb}GB/{months}M")
             if not ok_bal:
+                finish_coupon(coupon_code, user_id, inv_id, used=False)
                 update_invoice(inv_id, {"paid": False})
                 tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "موجودی کیف پول کافی نیست", "show_alert": True})
                 return
@@ -4391,6 +4494,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 "months": months,
                 "pay_method": "wallet",
                 "coupon_code": coupon_code,
+                "coupon_ref": inv_id,
                 "coupon_pct": coupon_pct,
                 "tx_key": f"wallet:{order_id}",
                 "total_toman": p["total_toman"],
@@ -4723,7 +4827,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             save_json(ORDERS_PATH, orders)
 
         target_uid = order["user_id"]
-        with users_lock:
+        with users_file_lock(USERS_PATH):
             users = load_json(USERS_PATH)
             u_rec = users.setdefault(str(target_uid), {"first_seen": int(time.time()), "last_seen": int(time.time())})
             fake_count = int(u_rec.get("fake_count") or 0) + 1
@@ -4809,7 +4913,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             return
         t_uid = int(data.split(":", 1)[1])
         blk, _ = is_user_blocked(t_uid)
-        with users_lock:
+        with users_file_lock(USERS_PATH):
             users = load_json(USERS_PATH)
             u_rec = users.setdefault(str(t_uid), {"first_seen": int(time.time()), "last_seen": int(time.time())})
             u_rec["blocked"] = not blk
@@ -4997,7 +5101,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
             return
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
-        with coupons_lock:
+        with coupons_file_lock():
             coupons = load_json(COUPONS_PATH)
         lines = ["🎟 <b>مدیریت کدهای تخفیف:</b>\n"]
         kb_rows = [[{"text": "➕ ساخت کد تخفیف جدید", "callback_data": "adm_coupon_add"}]]
@@ -5034,7 +5138,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
             return
         code = data.split(":", 1)[1]
-        with coupons_lock:
+        with coupons_file_lock():
             coupons = load_json(COUPONS_PATH)
             coupons.pop(code, None)
             save_json(COUPONS_PATH, coupons)
@@ -5069,7 +5173,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         msg_text = st["text"]
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "⏳ در حال ارسال..."})
         edit_message(token, chat_id, msg_id, "⏳ در حال ارسال پیام همگانی...")
-        with users_lock:
+        with users_file_lock(USERS_PATH):
             all_uids = [int(k) for k in load_json(USERS_PATH).keys() if k.isdigit()]
         sent_ok, sent_fail = 0, 0
         for uid in all_uids:
