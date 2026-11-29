@@ -853,6 +853,7 @@
         <div id="admOrdersList" class="muted">موردی نیست.</div>
       </div>
       <div class="card">
+        <div id="admFinanceReview" class="muted" style="margin-bottom:12px" hidden></div>
         <div class="card-title"><span>🚫 لغو و برگشت سفارش‌های تاییدشده</span></div>
         <div class="muted" style="font-size:11.5px;margin-bottom:8px;line-height:1.6">اگر سفارشی (مثل کارت‌به‌کارت) اشتباه تایید شده، با زدن «لغو سفارش» مبلغ آن از حسابداری و کیف پول درآمد کسر شده و سرویس یا شارژ مربوطه لغو می‌شود.</div>
         <input id="admApprSearch" type="text" placeholder="🔍 جستجو با کد سفارش یا آیدی کاربر..." oninput="renderApprOrders()" style="margin-bottom:8px" />
@@ -1827,6 +1828,20 @@
       cBox.innerHTML = cKeys.length ? cKeys.map(k => `<div class="stat-box" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center"><span><strong>${k}</strong> (${cps[k].percent}٪)</span><button class="btn btn-danger btn-sm" onclick="admDelCoupon('${k}')">🗑</button></div>`).join('') : '<div class="muted">کد تخفیفی نیست.</div>';
       state.admActiveResellers = adm.resellers || [];
       state.admInactiveResellers = adm.inactive_resellers || [];
+      const reviewBox = document.getElementById('admFinanceReview');
+      const reviewRows = adm.finance_review_orders || [];
+      reviewBox.hidden = !reviewRows.length;
+      reviewBox.replaceChildren();
+      if (reviewRows.length) {
+        const heading = document.createElement('strong');
+        heading.textContent = '🔎 سفارش‌های مالی نیازمند بررسی';
+        reviewBox.append(heading);
+        for (const row of reviewRows) {
+          const item = document.createElement('div');
+          item.textContent = `#${row.id} | کاربر ${row.user_id} | ${Number(row.total_toman).toLocaleString()} تومان | ${row.reason}${row.tx_hash ? ' | ' + row.tx_hash : ''}`;
+          reviewBox.append(item);
+        }
+      }
       state.admApprovedOrders = adm.approved_orders || [];
       if (!state.admResTab) state.admResTab = 'active';
       renderResellersTabs();

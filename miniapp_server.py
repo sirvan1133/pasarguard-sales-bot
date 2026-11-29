@@ -622,6 +622,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "users_count": len(bot.load_json(bot.USERS_PATH)),
                     "pending_count": len(pend_list),
                     "approved_orders": appr_recent,
+                    "finance_review_orders": bot.finance_review_orders(all_orders),
                     "approved_count": len(appr_ords),
                     "user_approved_count": user_appr_cnt,
                     "reseller_approved_count": res_appr_cnt,
@@ -1415,16 +1416,20 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         }
                         bot.save_json(bot.ORDERS_PATH, orders)
                     if not bot.reserve_coupon(coupon, uid, oid, cpct):
-                        return self._send_json(409, {"error": "کد تخفیف دیگر قابل استفاده نیست؛ وضعیت پرداخت نیاز به بررسی دارد"})
+                        with bot.orders_lock:
+                            orders = bot.load_json(bot.ORDERS_PATH)
+                            orders[oid]["review_reason"] = "تتر تأیید شد؛ ظرفیت کد تخفیف در دسترس نیست"
+                            bot.save_json(bot.ORDERS_PATH, orders)
+                        return self._send_json(409, {"error": f"پرداخت سفارش #{oid} ثبت شد و نیاز به بررسی مدیریت دارد"})
                     upstream_rates = []
                     ok_up, err_up = bot.charge_upstream_chain(bot.DATA_DIR, gb, note=f"فروش تتر مینی‌اپ {uid} ({gb}GB)", rates=upstream_rates)
                     if not ok_up:
                         bot.finish_coupon(coupon, uid, oid, used=False)
                         with bot.orders_lock:
                             orders = bot.load_json(bot.ORDERS_PATH)
-                            orders.pop(oid, None)
+                            orders[oid]["review_reason"] = "تتر تأیید شد؛ موجودی بالادست کافی نیست"
                             bot.save_json(bot.ORDERS_PATH, orders)
-                        return self._send_json(400, {"error": err_up})
+                        return self._send_json(409, {"error": f"پرداخت سفارش #{oid} ثبت شد و نیاز به بررسی مدیریت دارد"})
                     try:
                         if target_un:
                             pu = bot.renew_panel_user(env, target_un, gb, months)

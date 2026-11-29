@@ -1667,13 +1667,14 @@ def _ensure_tenant_panel_admin(env: dict[str, str], owner_uid: int, sub_uname: s
     """Create or update a dedicated PasarGuard operator admin named after owner_uid."""
     uname = str(owner_uid)
     pwd = secrets.token_urlsafe(12)
-    try:
-        admins_res = panel_request(env, "/api/admins")
-        adm_list = admins_res if isinstance(admins_res, list) else (admins_res.get("admins") or [])
-        exists = any(str(a.get("username")) == uname for a in adm_list if isinstance(a, dict))
-    except Exception:
-        exists = False
-    if exists:
+    admins_res = panel_request(env, "/api/admins")
+    adm_list = admins_res if isinstance(admins_res, list) else admins_res.get("admins", [])
+    matches = [a for a in adm_list if isinstance(a, dict) and str(a.get("username")) == uname]
+    if matches:
+        account = matches[0]
+        if (len(matches) != 1 or str(account.get("role_id")) != "3"
+                or str(account.get("telegram_id")) != str(owner_uid)):
+            raise RuntimeError("حساب موجود پنل با نقش یا مالک نماینده تطبیق ندارد")
         panel_request(env, f"/api/admin/{urllib.parse.quote(uname)}", method="PUT", body={"password": pwd, "is_disabled": False})
     else:
         panel_request(
@@ -1828,13 +1829,27 @@ def send_backup_zip(token: str, env: dict[str, str], targets: set[int] | None = 
     sent = 0
     try:
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            def add_wallet_pair(directory: Path) -> None:
+                users_path = directory / "users.json"
+                with users_file_lock(users_path):
+                    for name in ("users.json", "ledger.json"):
+                        path = directory / name
+                        if path.exists():
+                            zf.write(path, arcname=str(path.relative_to(DATA_DIR)))
+
             for p in files:
-                if p.exists():
+                if p not in (USERS_PATH, LEDGER_PATH) and p.exists():
                     zf.write(p, arcname=p.name)
+            add_wallet_pair(DATA_DIR)
             if TENANTS_DIR.exists():
-                for pattern in ("*.json", ".env"):
-                    for tp in TENANTS_DIR.rglob(pattern):
-                        zf.write(tp, arcname=str(tp.relative_to(DATA_DIR)))
+                tenant_files = list(TENANTS_DIR.rglob("*.json"))
+                tenant_wallets = {p.parent for p in tenant_files if p.name in ("users.json", "ledger.json")}
+                tenant_wallets.update(p.parent for p in TENANTS_DIR.rglob("users.wallet-pending"))
+                for directory in sorted(tenant_wallets):
+                    add_wallet_pair(directory)
+                for p in tenant_files + list(TENANTS_DIR.rglob(".env")):
+                    if p.name not in ("users.json", "ledger.json"):
+                        zf.write(p, arcname=str(p.relative_to(DATA_DIR)))
         now_tehran = (datetime.now(timezone.utc) + timedelta(hours=3, minutes=30)).strftime("%Y-%m-%d %H:%M")
         caption = f"🗄 <b>بکاپ خودکار دیتابیس ربات</b>\n🕒 {now_tehran}"
         for adm_id in targets:
@@ -2076,6 +2091,21 @@ def show_admin_wallet_user(token: str, chat_id: int, env: dict[str, str], target
         send_message(token, chat_id, txt, reply_markup=kb)
 
 
+def finance_review_orders(orders: dict) -> list[dict]:
+    labels = {
+        "processing": "پرداخت یا تحویل نیمه‌تمام",
+        "crediting": "ثبت شارژ نیمه‌تمام",
+        "reverting": "برگشت وجه نیمه‌تمام",
+    }
+    return [
+        {"id": str(oid), "user_id": o.get("user_id"), "total_toman": int(o.get("total_toman") or 0),
+         "reason": o.get("review_reason") or labels[o["status"]],
+         "pay_method": str(o.get("pay_method") or ""), "tx_hash": str(o.get("tx_hash") or o.get("tx_key") or "")}
+        for oid, o in sorted(orders.items(), key=lambda pair: int(pair[1].get("created_at") or 0), reverse=True)
+        if o.get("status") in labels
+    ]
+
+
 def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: int | None = None) -> None:
     cfg = get_settings(env)
     orders = load_json(ORDERS_PATH)
@@ -2167,6 +2197,7 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
             "برای تغییر هر مورد روی دکمهٔ مربوطه بزنید:"
         )
     kb_rows = [
+        [{"text": "🔎 بررسی مالی سفارش‌های نیمه‌تمام", "callback_data": "adm_finance_review"}],
         [{"text": "💵 قیمت هر گیگ", "callback_data": "adm_set:base_price_per_gb"}, {"text": "🎯 آستانه عمده", "callback_data": "adm_set:bulk_threshold_gb"}],
         [{"text": "📉 سود زیر آستانه (٪)", "callback_data": "adm_set:pct_under_threshold"}, {"text": "📈 سود بالای آستانه (٪)", "callback_data": "adm_set:pct_over_threshold"}],
         [{"text": "🎁 تخفیف تمدید (٪)", "callback_data": "adm_set:renew_discount_pct"}, {"text": "🏷 تخفیف همگانی (٪)", "callback_data": "adm_set:global_discount_pct"}],
@@ -4568,6 +4599,21 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 "⚡ پس از انتقال، <b>فقط هش تراکنش (0x...) یا لینک تراکنش</b> را بفرستید تا بلافاصله تایید شود:"
             )
         edit_message(token, chat_id, msg_id, txt)
+        return
+
+    if data == "adm_finance_review":
+        if user_id not in get_admin_ids(env):
+            return
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        rows = finance_review_orders(load_json(ORDERS_PATH))
+        if not rows:
+            send_message(token, chat_id, "سفارش مالی نیمه‌تمامی وجود ندارد.")
+            return
+        for row in rows:
+            send_message(token, chat_id,
+                         f"🧾 <code>#{html.escape(row['id'])}</code> | کاربر {row['user_id']} | {row['total_toman']:,} تومان\n"
+                         f"{html.escape(row['reason'])}\n"
+                         f"<code>{html.escape(row['tx_hash'])}</code>")
         return
 
     if data == "adm_refresh":
