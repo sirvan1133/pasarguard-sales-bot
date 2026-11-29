@@ -1097,8 +1097,16 @@ def record_admin_wallet_revenue(
     admin_uid: int = 0,
     source: str = "admin_manual",
 ) -> None:
-    """Record a positive manual admin wallet top-up as approved revenue and sales-wallet income."""
-    if delta <= 0:
+    """Record manual top-ups and revenue deductions for reseller wallet adjustments."""
+    if delta < 0:
+        if get_reseller(target_uid):
+            rev_owner = get_revenue_owner_uid(env) or int(admin_uid or 0)
+            if rev_owner:
+                add_sales_wallet_balance(
+                    rev_owner, delta, note=f"کسر دستی کیف پول نماینده {target_uid}",
+                )
+        return
+    if delta == 0:
         return
     oid = secrets.token_hex(4).upper()
     now = int(time.time())
@@ -4819,8 +4827,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             if not ok:
                 tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "موجودی کافی برای کسر نیست", "show_alert": True})
                 return
+            record_admin_wallet_revenue(env, t_uid, delta, admin_uid=user_id, source="admin_manual")
             if delta > 0:
-                record_admin_wallet_revenue(env, t_uid, delta, admin_uid=user_id, source="admin_manual")
                 try:
                     send_message(token, t_uid, f"🎁 کیف پول شما به مبلغ <b>{delta:,} تومان</b> توسط مدیریت شارژ شد.\n👛 موجودی فعلی: <b>{new_bal:,} تومان</b>", env=env, user_id=t_uid)
                 except Exception:

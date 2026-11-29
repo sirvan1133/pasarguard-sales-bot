@@ -851,8 +851,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 ok, new_b = bot.adjust_wallet_balance(t_uid, delta, f"تنظیم دستی ادمین از مینی‌اپ")
                 if not ok:
                     return self._send_json(400, {"error": "خطا در تغییر موجودی"})
+                bot.record_admin_wallet_revenue(env, t_uid, delta, admin_uid=uid, source="admin_miniapp")
                 if delta > 0:
-                    bot.record_admin_wallet_revenue(env, t_uid, delta, admin_uid=uid, source="admin_miniapp")
                     try:
                         bot.send_message(
                             token,
