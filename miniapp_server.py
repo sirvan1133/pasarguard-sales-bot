@@ -75,6 +75,7 @@ def _build_resellers_summary(env: dict[str, str], active_only: bool = True) -> l
     users_map = bot.load_json(bot.USERS_PATH)
     orders_map = bot.load_json(bot.ORDERS_PATH)
     out = []
+    controls = bot.reseller_user_controls()
     for k, v in res_map.items():
         if bool(v.get("active")) != active_only:
             continue
@@ -112,6 +113,7 @@ def _build_resellers_summary(env: dict[str, str], active_only: bool = True) -> l
             "total_spent_toman": ord_tmn,
             "sub_bot_username": v.get("sub_bot_username") or "",
             "sub_bot_users_count": sub_users,
+            "users_suspended": bool(controls.get(k)),
             "sub_bot_sales_toman": sub_sales,
         })
     return out
@@ -1101,40 +1103,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 bot.set_reseller(t_uid, active=False)
                 return self._send_json(200, {"message": f"🗑 نماینده {t_uid} غیرفعال و حذف شد"})
             if path == "/vpnapp/api/admin/reseller_users_status":
-                t_uid = int(body.get("user_id") or 0)
-                target_st = "active" if str(body.get("status") or "disabled") == "active" else "disabled"
-                if t_uid <= 0:
-                    return self._send_json(400, {"error": "آیدی نامعتبر است"})
-                unames: set[str] = set()
-                for o in bot.load_json(bot.ORDERS_PATH).values():
-                    if str(o.get("user_id")) == str(t_uid) and o.get("status") == "approved":
-                        if o.get("panel_username"):
-                            unames.add(str(o["panel_username"]))
-                        if isinstance(o.get("panel_usernames"), list):
-                            for pu_n in o["panel_usernames"]:
-                                if pu_n:
-                                    unames.add(str(pu_n))
-                t_dir = bot.TENANTS_DIR / str(t_uid)
-                if t_dir.exists():
-                    for o in bot.load_json(t_dir / "orders.json").values():
-                        if o.get("status") == "approved" and o.get("panel_username"):
-                            unames.add(str(o["panel_username"]))
-                if not unames:
-                    return self._send_json(200, {"ok": True, "updated": 0, "failed": 0, "message": "هیچ اکانتی برای این نماینده پیدا نشد"})
-                ok_cnt, fail_cnt = 0, 0
-                for uname in sorted(unames):
-                    try:
-                        bot.panel_request(env, f"/api/user/{urllib.parse.quote(uname)}", method="PUT", body={"status": target_st})
-                        ok_cnt += 1
-                    except Exception:
-                        fail_cnt += 1
-                lbl = "فعال" if target_st == "active" else "غیرفعال"
-                return self._send_json(200, {
-                    "ok": True,
-                    "updated": ok_cnt,
-                    "failed": fail_cnt,
-                    "message": f"⛔ {ok_cnt} اکانت نماینده {t_uid} {lbl} شد" + (f" ({fail_cnt} خطا)" if fail_cnt else ""),
-                })
+                try:
+                    message = bot.set_reseller_users_status(env, int(body.get("user_id") or 0), str(body.get("status") or ""))
+                except ValueError as exc:
+                    return self._send_json(400, {"error": str(exc)})
+                return self._send_json(200, {"message": message})
             if path == "/vpnapp/api/admin/backup_now":
                 cnt = bot.send_backup_zip(token, env, targets={uid}, use_backup_bot=False)
                 return self._send_json(200, {"message": f"🗄 فایل بکاپ فوری به چت تلگرام شما ارسال شد ({cnt} ارسال)"})

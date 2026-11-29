@@ -1823,7 +1823,7 @@ def send_backup_zip(token: str, env: dict[str, str], targets: set[int] | None = 
             targets = {int(raw_cid)}
         else:
             targets = get_admin_ids(env)
-    files = [ENV_PATH, ORDERS_PATH, USERS_PATH, SETTINGS_PATH, COUPONS_PATH, REMINDERS_PATH, META_PATH, RESELLERS_PATH, LEDGER_PATH]
+    files = [ENV_PATH, ORDERS_PATH, USERS_PATH, SETTINGS_PATH, COUPONS_PATH, REMINDERS_PATH, META_PATH, RESELLERS_PATH, LEDGER_PATH, DATA_DIR / "reseller-user-controls.json"]
     with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
         zip_path = Path(tmp.name)
     sent = 0
@@ -2089,6 +2089,63 @@ def show_admin_wallet_user(token: str, chat_id: int, env: dict[str, str], target
         edit_message(token, chat_id, message_id, txt, reply_markup=kb)
     else:
         send_message(token, chat_id, txt, reply_markup=kb)
+
+
+def reseller_user_controls() -> dict:
+    return load_json(DATA_DIR / "reseller-user-controls.json")
+
+
+def set_reseller_users_status(env: dict, reseller_id: int, status: str) -> str:
+    key = str(reseller_id)
+    if status not in ("active", "disabled") or key not in load_json(RESELLERS_PATH):
+        raise ValueError("نماینده یا وضعیت معتبر نیست")
+    state_path = DATA_DIR / "reseller-user-controls.json"
+    with state_path.with_suffix(".lock").open("a+") as lock:
+        if fcntl is not None:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        state = reseller_user_controls()
+        tracked = state.setdefault(key, {})
+        usernames = set()
+
+        def collect(orders, owner=None):
+            for order in orders.values():
+                if order.get("status") != "approved" or (owner is not None and str(order.get("user_id")) != owner):
+                    continue
+                if order.get("panel_username"):
+                    usernames.add(str(order["panel_username"]))
+                if isinstance(order.get("panel_usernames"), list):
+                    usernames.update(str(name) for name in order["panel_usernames"] if name)
+
+        collect(load_json(ORDERS_PATH), key)
+        child = TENANTS_DIR / key
+        if child.is_dir() and not child.is_symlink():
+            collect(load_json(child / "orders.json"))
+        targets = sorted(usernames if status == "disabled" else tracked)
+        updated = failed = 0
+        for username in targets:
+            path = f"/api/user/{urllib.parse.quote(username, safe='')}"
+            if status == "active" and username not in usernames:
+                tracked.pop(username)
+                save_json(state_path, state)
+                continue
+            try:
+                actual = panel_request(env, path).get("status")
+                if status == "disabled" and actual in ("active", "on_hold"):
+                    panel_request(env, path, method="PUT", body={"status": "disabled"})
+                    tracked[username] = actual
+                elif status == "active":
+                    if actual == "disabled":
+                        panel_request(env, path, method="PUT", body={"status": tracked[username]})
+                    tracked.pop(username)
+                else:
+                    continue
+                save_json(state_path, state)
+                updated += 1
+            except Exception:
+                log.exception("Could not change reseller user status")
+                failed += 1
+        label = "غیرفعال‌سازی" if status == "disabled" else "بازگردانی وضعیت"
+        return f"{label} نماینده {key} | {updated} تغییر، {failed} خطا"
 
 
 def finance_review_orders(orders: dict) -> list[dict]:
@@ -4864,6 +4921,27 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         send_message(token, chat_id, rep, env=env, user_id=user_id)
         return
 
+    if data.startswith(("adm_rst_ask:", "adm_rst_off:", "adm_rst_on:")):
+        if user_id not in get_admin_ids(env):
+            return
+        action, reseller = data.split(":", 1)
+        if not reseller.isascii() or not reseller.isdecimal() or reseller not in load_json(RESELLERS_PATH):
+            return
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        if action == "adm_rst_ask":
+            edit_message(token, chat_id, msg_id, f"آیا کاربران نماینده <code>{reseller}</code> غیرفعال شوند؟",
+                         reply_markup={"inline_keyboard": [[
+                             {"text": "⛔ تأیید غیرفعال‌سازی", "callback_data": f"adm_rst_off:{reseller}"},
+                             {"text": "انصراف", "callback_data": "adm_resellers"},
+                         ]]})
+            return
+        result = set_reseller_users_status(env, int(reseller), "active" if action == "adm_rst_on" else "disabled")
+        edit_message(token, chat_id, msg_id, html.escape(result), reply_markup={"inline_keyboard": [[
+            {"text": "💼 مدیریت نمایندگان", "callback_data": "adm_resellers"},
+        ]]})
+        return
+
+
     if data == "adm_resellers":
         if user_id not in get_admin_ids(env):
             return
@@ -4881,6 +4959,12 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 ppg = r.get("price_per_gb") or get_settings(env)["reseller_price_per_gb"]
                 lines.append(f"• <code>{uid_s}</code> | تعرفه: {int(ppg):,} ت | کیف‌پول: {bal:,} ت | فروش: {r.get('total_gb_sold', 0)}GB")
                 kb_rows.append([{"text": f"🚫 لغو نمایندگی {uid_s}", "callback_data": f"adm_res_off:{uid_s}"}])
+        controls = reseller_user_controls()
+        for uid_s in res_all:
+            suspended = bool(controls.get(uid_s))
+            label = "✅ فعال‌سازی یوزرها" if suspended else "⛔ غیرفعال‌سازی یوزرها"
+            action = "adm_rst_on" if suspended else "adm_rst_ask"
+            kb_rows.append([{"text": f"{label} · {uid_s}", "callback_data": f"{action}:{uid_s}"}])
         kb_rows.append([{"text": "🔙 بازگشت به پنل", "callback_data": "adm_refresh"}])
         edit_message(token, chat_id, msg_id, "\n".join(lines), reply_markup={"inline_keyboard": kb_rows})
         return
