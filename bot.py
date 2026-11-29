@@ -2111,11 +2111,14 @@ def show_invoice(
     inv_id: str | None = None,
 ) -> None:
     is_renew = bool(target_username)
+    qty = 1 if is_renew or not inv_id else int((get_invoice(inv_id) or {}).get("qty", 1))
     p = calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=coupon_pct, user_id=chat_id)
     if not inv_id:
         rand_usdt = round(round(float(p["usdt_amount"]), 2) + random.randint(1001, 9999) / 1_000_000, 6)
         inv_id = save_invoice({
             "gb": gb,
+            "user_id": chat_id,
+            "qty": 1,
             "months": months,
             "target_username": target_username,
             "coupon_code": coupon_code,
@@ -2152,17 +2155,28 @@ def show_invoice(
         f"🪙 <b>مبلغ قابل پرداخت (تتر BEP20):</b> <code>{p['usdt_amount']:.6f}</code> USDT\n\n"
         "روش پرداخت را انتخاب کنید:"
     )
+    total = p["total_toman"] * qty
+    if not is_renew:
+        txt += f"\n\nتعداد اشتراک: <b>{qty}</b> | جمع: <b>{total:,} تومان</b>"
+        if qty > 1:
+            txt += "\nپرداخت گروهی از کیف پول انجام می‌شود."
     bal = get_wallet_balance(chat_id)
     pay_rows = []
-    if bal >= p["total_toman"]:
+    if bal >= total:
         pay_rows.append([{"text": f"👛 پرداخت آنی از کیف پول (موجودی: {bal:,} ت)", "callback_data": f"pay:wallet:{inv_id}", "style": "success"}])
-    card_lbl = "💳 پرداخت کارت‌به‌کارت (فعال‌سازی آنی)" if get_settings(env).get("card_instant_mode", "all") != "off" else "💳 پرداخت کارت‌به‌کارت"
-    pay_rows.extend([
-        [{"text": card_lbl, "callback_data": f"pay:card:{inv_id}"}],
-        [{"text": "🪙 پرداخت تتر (BEP20 - تایید خودکار)", "callback_data": f"pay:usdt:{inv_id}"}],
-        [{"text": "🎟 اعمال کد تخفیف", "callback_data": f"coupon:{inv_id}"}],
-        [{"text": "🔙 تغییر مدت", "callback_data": f"{prefix}_gb:{gb}"}, {"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}],
-    ])
+    if not is_renew:
+        pay_rows.append([
+            {"text": f"{n} عدد", "callback_data": f"shopqty:{inv_id}:{n}"}
+            for n in (1, 2, 5, 10, 20)
+        ])
+    if qty == 1:
+        card_lbl = "💳 پرداخت کارت‌به‌کارت (فعال‌سازی آنی)" if get_settings(env).get("card_instant_mode", "all") != "off" else "💳 پرداخت کارت‌به‌کارت"
+        pay_rows.extend([
+            [{"text": card_lbl, "callback_data": f"pay:card:{inv_id}"}],
+            [{"text": "🪙 پرداخت تتر (BEP20 - تایید خودکار)", "callback_data": f"pay:usdt:{inv_id}"}],
+            [{"text": "🎟 اعمال کد تخفیف", "callback_data": f"coupon:{inv_id}"}],
+            [{"text": "🔙 تغییر مدت", "callback_data": f"{prefix}_gb:{gb}"}, {"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}],
+        ])
     kb = {"inline_keyboard": pay_rows}
     if message_id is not None:
         edit_message(token, chat_id, message_id, txt, reply_markup=kb)
@@ -4213,10 +4227,23 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         send_message(token, chat_id, "🎟 کد تخفیف خود را وارد کنید:", env=env, user_id=user_id)
         return
 
+    if data.startswith("shopqty:"):
+        _, inv_id, qty_s = data.split(":", 2)
+        inv = get_invoice(inv_id)
+        if (not inv or inv.get("user_id") != user_id or inv.get("target_username")
+                or inv.get("paid") or qty_s not in {"1", "2", "5", "10", "20"}):
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "پیش‌فاکتور معتبر نیست", "show_alert": True})
+            return
+        update_invoice(inv_id, {"qty": int(qty_s)})
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        show_invoice(token, chat_id, inv["gb"], inv["months"], message_id=msg_id, env=env,
+                     coupon_code=inv.get("coupon_code", ""), coupon_pct=inv.get("coupon_pct", 0), inv_id=inv_id)
+        return
+
     if data.startswith("pay:"):
         _, method, inv_id = data.split(":", 2)
         inv = get_invoice(inv_id)
-        if not inv:
+        if not inv or inv.get("user_id", user_id) != user_id:
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "پیش‌فاکتور منقضی شده، دوباره انتخاب کنید", "show_alert": True})
             return
         gb = int(inv["gb"])
@@ -4225,10 +4252,58 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         coupon_code = inv.get("coupon_code", "")
         coupon_pct = float(inv.get("coupon_pct", 0.0) or 0.0)
         p = calc_price(gb, months, env=env, is_renew=bool(target_username), coupon_pct=coupon_pct, user_id=user_id)
+        qty = 1 if target_username else int(inv.get("qty", 1))
+        if qty > 1 and method != "wallet":
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "پرداخت گروهی فقط از کیف پول است", "show_alert": True})
+            return
         if method == "wallet":
             claimed = claim_invoice(inv_id)
             if not claimed:
                 tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "این پیش‌فاکتور قبلاً پرداخت شده یا منقضی شده است", "show_alert": True})
+                return
+            if qty > 1:
+                unit_cost = p["total_toman"]
+                ok, _ = adjust_wallet_balance(user_id, -qty * unit_cost, note=f"خرید گروهی #{inv_id}")
+                if not ok:
+                    update_invoice(inv_id, {"paid": False})
+                    tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "موجودی کیف پول کافی نیست", "show_alert": True})
+                    return
+                tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"در حال ساخت {qty} اشتراک"})
+                created = 0
+                for index in range(1, qty + 1):
+                    oid = secrets.token_hex(4).upper()
+                    ok_up, _ = charge_upstream_chain(DATA_DIR, gb)
+                    if not ok_up:
+                        break
+                    try:
+                        user = create_panel_user(env, oid, user_id, gb, months, "wallet")
+                    except Exception:
+                        refund_upstream_chain(DATA_DIR, gb)
+                        log.exception("Chat bulk order %s failed", oid)
+                        break
+                    username = user["username"]
+                    sub_url = normalize_sub_url(env, user.get("subscription_url") or "")
+                    with orders_lock:
+                        orders = load_json(ORDERS_PATH)
+                        orders[oid] = {
+                            "id": oid, "type": "buy", "user_id": user_id, "gb": gb,
+                            "months": months, "pay_method": "wallet", "total_toman": unit_cost,
+                            "status": "approved", "panel_username": username, "sub_url": sub_url,
+                            "created_at": int(time.time()),
+                        }
+                        save_json(ORDERS_PATH, orders)
+                    created += 1
+                    send_purchase_subscription(token, chat_id, env, user_id, oid, username, sub_url,
+                                               gb, months, p, index=index, total=qty)
+                if created < qty:
+                    adjust_wallet_balance(user_id, (qty - created) * unit_cost, note=f"برگشت خرید گروهی #{inv_id}")
+                if created:
+                    if coupon_code:
+                        consume_coupon(coupon_code, user_id)
+                    if get_reseller(user_id):
+                        record_reseller_sale(user_id, created * gb, count=created)
+                    grant_referral_reward(token, env, user_id)
+                edit_message(token, chat_id, msg_id, f"✅ {created} از {qty} اشتراک ساخته شد.")
                 return
             ok_bal, new_bal = adjust_wallet_balance(user_id, -p["total_toman"], note=f"پرداخت فاکتور {gb}GB/{months}M")
             if not ok_bal:
