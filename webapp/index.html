@@ -376,6 +376,9 @@
     #page-admin .reseller-management :is(.card-title, .reseller-card, .reseller-card .muted, .seg-btn) { font-size: 11px; }
     #page-admin .reseller-management .reseller-card { padding: 7px; gap: 4px; }
     .report-stack { display: grid; gap: 7px; }
+    .admin-report-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin-bottom: 10px; }
+    .admin-report-tabs .btn { width: 100%; min-width: 0; padding: 7px 3px; font-size: 11px; }
+    .admin-report-tabs .btn[aria-pressed="true"] { background: var(--grad); color: #fff; }
     .report-entry { padding: 8px 10px; margin: 0; font-size: 12px; line-height: 1.65; }
     .report-entry strong, .report-entry span { display: block; }
     .activity-item, .approved-order { padding: 7px 9px; border: 1px solid var(--card-border); border-radius: 10px; font-size: 11px; line-height: 1.5; }
@@ -955,15 +958,26 @@
         <div id="admOrdersList" class="muted">موردی نیست.</div>
       </div>
       <div class="card">
+        <div class="admin-report-tabs" role="group" aria-label="بخش‌های گزارش مدیریت">
+          <button type="button" class="btn btn-sm" aria-controls="report-sales" aria-pressed="true" onclick="showAdminReport(this)">📊 فروش نماینده‌ها</button>
+          <button type="button" class="btn btn-sm" aria-controls="report-activity" aria-pressed="false" onclick="showAdminReport(this)">🧾 فعالیت ادمین‌ها</button>
+          <button type="button" class="btn btn-sm" aria-controls="report-revert" aria-pressed="false" onclick="showAdminReport(this)">🚫 لغو سفارش‌ها</button>
+        </div>
+        <section id="report-sales">
         <div class="card-title"><span>📊 گزارش پلکانی فروش نماینده‌ها</span></div>
         <div id="admSalesTree" class="report-stack" aria-live="polite" style="margin-bottom:12px"></div>
+        </section>
+        <section id="report-activity" hidden>
         <div class="card-title"><span>🧾 فعالیت ثبت‌شدهٔ ادمین‌ها</span></div>
         <div id="admActivity" class="report-stack" style="margin-bottom:12px"></div>
+        </section>
+        <section id="report-revert" hidden>
         <div id="admFinanceReview" class="muted" style="margin-bottom:12px" hidden></div>
         <div class="card-title"><span>🚫 لغو و برگشت سفارش‌های تاییدشده</span></div>
         <div class="muted" style="font-size:11.5px;margin-bottom:8px;line-height:1.6">اگر سفارشی (مثل کارت‌به‌کارت) اشتباه تایید شده، با زدن «لغو سفارش» مبلغ آن از حسابداری و کیف پول درآمد کسر شده و سرویس یا شارژ مربوطه لغو می‌شود.</div>
         <input id="admApprSearch" type="text" placeholder="🔍 جستجو با کد سفارش یا آیدی کاربر..." oninput="renderApprOrders()" style="margin-bottom:8px" />
         <div id="admApprOrdersList" class="muted">موردی نیست.</div>
+        </section>
       </div>
       <div class="card">
         <div class="card-title"><span>🎫 تیکت‌های باز کاربران</span></div>
@@ -2074,6 +2088,14 @@
       if (!state.admResTab) state.admResTab = 'active';
       renderResellersTabs();
       renderApprOrders();
+    }
+
+    function showAdminReport(selected) {
+      for (const button of selected.parentElement.querySelectorAll('button')) {
+        const active = button === selected;
+        button.setAttribute('aria-pressed', String(active));
+        document.getElementById(button.getAttribute('aria-controls')).hidden = !active;
+      }
     }
 
     function renderApprOrders() {
