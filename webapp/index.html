@@ -865,6 +865,12 @@
           <input id="admCpPct" type="number" placeholder="درصد" style="max-width:90px" />
           <button class="btn btn-success btn-sm" onclick="admAddCoupon()">➕</button>
         </div>
+        <input id="admCpOwner" inputmode="numeric" dir="ltr" placeholder="آیدی عددی کاربر (اختیاری)" style="margin-bottom:8px" />
+        <div class="muted" style="margin-bottom:8px">با وارد کردن آیدی، کد فقط یک‌بار برای همان کاربر معتبر است. کد خالی باشد، خودکار ساخته می‌شود.</div>
+        <div id="admCpResult" class="btn-row" hidden style="margin-bottom:8px;display:none">
+          <strong id="admCpResultCode" dir="ltr"></strong>
+          <button class="btn btn-sm" onclick="copyText(document.getElementById('admCpResultCode').textContent)">کپی کد</button>
+        </div>
         <div id="admCouponsList" class="muted">موردی نیست.</div>
       </div>
 
@@ -1857,7 +1863,21 @@
       const cBox = document.getElementById('admCouponsList');
       const cps = adm.coupons || {};
       const cKeys = Object.keys(cps);
-      cBox.innerHTML = cKeys.length ? cKeys.map(k => `<div class="stat-box" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center"><span><strong>${k}</strong> (${cps[k].percent}٪)</span><button class="btn btn-danger btn-sm" onclick="admDelCoupon('${k}')">🗑</button></div>`).join('') : '<div class="muted">کد تخفیفی نیست.</div>';
+      cBox.replaceChildren();
+      if (!cKeys.length) cBox.textContent = 'کد تخفیفی نیست.';
+      for (const code of cKeys) {
+        const item = cps[code];
+        const row = document.createElement('div');
+        row.className = 'stat-box btn-row';
+        const label = document.createElement('span');
+        label.textContent = `${code} (${item.percent}٪)${item.owner_uid ? ' | آیدی ' + item.owner_uid : ''}`;
+        const del = document.createElement('button');
+        del.className = 'btn btn-danger btn-sm';
+        del.textContent = '🗑';
+        del.onclick = () => admDelCoupon(code);
+        row.append(label, del);
+        cBox.append(row);
+      }
       state.admActiveResellers = adm.resellers || [];
       state.admInactiveResellers = adm.inactive_resellers || [];
       const salesTree = document.getElementById('admSalesTree');
@@ -2029,9 +2049,15 @@
     async function admAddCoupon() {
       const code = document.getElementById('admCpCode').value.trim();
       const percent = parseFloat(document.getElementById('admCpPct').value);
-      if (!code || !percent) return showToast('کد و درصد را وارد کنید');
+      const owner_uid = document.getElementById('admCpOwner').value.trim();
+      if ((!code && !owner_uid) || !percent) return showToast('درصد و کد یا آیدی کاربر را وارد کنید');
       try {
-        const res = await api('admin/coupon_add', 'POST', { code, percent });
+        const res = await api('admin/coupon_add', 'POST', { code, percent, owner_uid });
+        const result = document.getElementById('admCpResult');
+        document.getElementById('admCpResultCode').textContent = res.code;
+        result.hidden = false;
+        result.style.display = 'flex';
+        document.getElementById('admCpOwner').value = '';
         document.getElementById('admCpCode').value = '';
         document.getElementById('admCpPct').value = '';
         showToast(res.message);

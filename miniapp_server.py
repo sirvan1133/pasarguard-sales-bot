@@ -957,22 +957,19 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     pct = float(body.get("percent") or 0)
                 except (TypeError, ValueError, OverflowError):
                     pct = 0
-                if not code or not 0 < pct <= 95:
-                    return self._send_json(400, {"error": "کد تخفیف یا درصد (۱ تا ۹۵) نامعتبر است"})
-                with bot.coupons_file_lock():
-                    cps = bot.load_json(bot.COUPONS_PATH)
-                    cps[code] = {
-                        "code": code,
-                        "pct": pct,
-                        "percent": pct,
-                        "max_uses": 9999,
-                        "used_by": [],
-                        "owner_uid": None,
-                        "active": True,
-                        "created_at": int(time.time()),
-                    }
-                    bot.save_json(bot.COUPONS_PATH, cps)
-                return self._send_json(200, {"message": f"🎟 کد تخفیف {code} ({pct}٪) ثبت شد"})
+                try:
+                    raw_owner = str(body.get("owner_uid") or "").strip()
+                    if raw_owner:
+                        if not raw_owner.isdecimal():
+                            raise ValueError("آیدی عددی کاربر نامعتبر است")
+                        item = bot.create_personal_coupon(int(raw_owner), pct, code)
+                    else:
+                        if not code or not 0 < pct <= 95:
+                            raise ValueError("کد تخفیف یا درصد نامعتبر است")
+                        item = bot.create_coupon(code, pct, max_uses=9999)
+                except (ValueError, OverflowError) as exc:
+                    return self._send_json(400, {"error": str(exc)})
+                return self._send_json(200, {"code": item["code"], "message": f"🎟 کد تخفیف {item['code']} ثبت شد"})
             if path == "/vpnapp/api/admin/coupon_del":
                 code = str(body.get("code") or "").strip().upper()
                 with bot.coupons_file_lock():

@@ -552,6 +552,8 @@ def create_coupon(code: str, pct: float, max_uses: int = 1, owner_uid: int | Non
     c = code.strip().upper()
     with coupons_file_lock():
         coupons = load_json(COUPONS_PATH)
+        if c in coupons:
+            raise ValueError("این کد از قبل وجود دارد")
         coupons[c] = {
             "code": c,
             "pct": float(pct),
@@ -562,6 +564,15 @@ def create_coupon(code: str, pct: float, max_uses: int = 1, owner_uid: int | Non
         }
         save_json(COUPONS_PATH, coupons)
         return coupons[c]
+
+
+def create_personal_coupon(owner_uid: int, pct: float, code: str = "") -> dict:
+    if owner_uid <= 0 or not 0 < pct <= 90:
+        raise ValueError("آیدی عددی معتبر و درصد بیشتر از صفر تا ۹۰ لازم است")
+    code = code.strip().upper() or f"OFF-{secrets.token_hex(4).upper()}"
+    if not re.fullmatch(r"[A-Z0-9_-]{2,24}", code):
+        raise ValueError("کد باید ۲ تا ۲۴ حرف انگلیسی، عدد، خط تیره یا زیرخط باشد")
+    return create_coupon(code, pct, max_uses=1, owner_uid=owner_uid)
 
 
 @contextmanager
@@ -3510,6 +3521,22 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             )
             return
 
+        if step == "await_personal_coupon" and user_id in get_admin_ids(env):
+            parts = t.split()
+            try:
+                if len(parts) not in (2, 3):
+                    raise ValueError("آیدی، درصد و در صورت تمایل کد دلخواه را بفرستید")
+                item = create_personal_coupon(int(parts[0]), float(parts[1]), parts[2] if len(parts) == 3 else "")
+            except (ValueError, OverflowError) as exc:
+                send_message(token, chat_id, html.escape(str(exc)), env=env, user_id=user_id)
+                return
+            user_states.pop(user_id, None)
+            send_message(token, chat_id,
+                         f"🎟 کد تک‌مصرف <code>{html.escape(item['code'])}</code> | {item['pct']:g}٪\n"
+                         f"مخصوص آیدی <code>{item['owner_uid']}</code>",
+                         env=env, user_id=user_id)
+            return
+
         if step == "await_admin_coupon" and user_id in get_admin_ids(env):
             parts = t.split()
             if len(parts) < 2:
@@ -5344,6 +5371,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             coupons = load_json(COUPONS_PATH)
         lines = ["🎟 <b>مدیریت کدهای تخفیف:</b>\n"]
         kb_rows = [[{"text": "➕ ساخت کد تخفیف جدید", "callback_data": "adm_coupon_add"}]]
+        kb_rows.append([{"text": "🎯 ساخت تخفیف اختصاصی کاربر", "callback_data": "adm_coupon_personal"}])
         if not coupons:
             lines.append("هنوز کد تخفیفی ساخته نشده است.")
         else:
@@ -5351,10 +5379,21 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 used_cnt = len(item.get("used_by", []))
                 pct_v = item.get("pct") if item.get("pct") is not None else item.get("percent", 0)
                 max_v = item.get("max_uses", "∞")
-                lines.append(f"• <code>{html.escape(code)}</code> — {pct_v}٪ (مصرف: {used_cnt}/{max_v})")
+                owner = item.get("owner_uid")
+                owner_label = f" | آیدی {html.escape(str(owner))}" if owner else ""
+                lines.append(f"• <code>{html.escape(code)}</code> — {pct_v}٪ (مصرف: {used_cnt}/{max_v}){owner_label}")
                 kb_rows.append([{"text": f"🗑 حذف {code}", "callback_data": f"adm_coupon_del:{code}"}])
         kb_rows.append([{"text": "🔙 بازگشت به پنل", "callback_data": "adm_refresh"}])
         edit_message(token, chat_id, msg_id, "\n".join(lines), reply_markup={"inline_keyboard": kb_rows})
+        return
+
+    if data == "adm_coupon_personal":
+        if user_id not in get_admin_ids(env):
+            return
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        user_states[user_id] = {"step": "await_personal_coupon"}
+        send_message(token, chat_id, "آیدی عددی و درصد تخفیف را بفرستید\nمثال <code>123456789 20</code>\n"
+                     "برای تعیین کد دلخواه، آن را در انتها اضافه کنید.", env=env, user_id=user_id)
         return
 
     if data == "adm_coupon_add":
