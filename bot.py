@@ -4077,7 +4077,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             dt = time.strftime("%Y-%m-%d %H:%M", time.localtime(int(o.get("created_at") or 0)))
             st_lbl = st_map.get(o.get("status"), str(o.get("status") or "-"))
             plan_s = "شارژ کیف پول" if o.get("type") == "topup" else f"{int(o.get('gb') or 0)}GB / {int(o.get('months') or 0)}M"
-            lines.append(f"• <code>#{o.get('id')}</code> | {plan_s} | <b>{int(o.get('total_toman') or 0):,} ت</b> | {st_lbl} | {dt}")
+            account = o.get("panel_username")
+            account_label = f" | نام کاربری اشتراک: <code>{html.escape(str(account))}</code>" if account else ""
+            lines.append(f"• <code>#{o.get('id')}</code> | {plan_s} | <b>{int(o.get('total_toman') or 0):,} ت</b> | {st_lbl} | {dt}{account_label}")
         send_message(token, chat_id, "🧾 <b>تاریخچه خرید و سفارش‌های شما (۱۵ مورد اخیر)</b>\n\n" + "\n".join(lines), env=env, user_id=user_id)
         return
 

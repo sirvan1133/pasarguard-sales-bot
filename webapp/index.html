@@ -1808,16 +1808,24 @@
         if (!q) return true;
         return String(o.id || '').toLowerCase().includes(q)
           || String(o.user_id || '').toLowerCase().includes(q)
-          || String(o.tg_username || '').toLowerCase().includes(q);
+          || String(o.tg_username || '').toLowerCase().includes(q)
+          || String(o.panel_username || '').toLowerCase().includes(q);
       });
       const shown = q ? filtered : filtered.slice(0, 5);
       let html = shown.length ? shown.map(o => {
         const typeLbl = o.type === 'topup' ? 'شارژ کیف‌پول' : (o.type === 'renew' ? 'تمدید' : 'خرید');
         const pmLbl = o.pay_method === 'card' ? 'کارت‌به‌کارت' : (o.pay_method === 'usdt' ? 'تتر' : o.pay_method);
+        const names = [
+          ['نام کاربری اشتراک', o.panel_username],
+          ['تلگرام', o.tg_username && o.tg_username !== '-' ? '@' + String(o.tg_username).replace(/^@/, '') : ''],
+        ].filter(([, name]) => name)
+          .map(([label, name]) => `<div class="muted">${label} <b dir="ltr">${String(name).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</b></div>`)
+          .join('');
         return `<div class="stat-box" style="margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
           <div>
             <div><strong dir="ltr">#${o.id}</strong> • <span class="muted">${typeLbl} (${pmLbl})</span></div>
             <div class="muted" style="font-size:11.5px;margin-top:2px">کاربر: <span dir="ltr">${o.user_id}</span> | مبلغ: <strong>${Number(o.total_toman || 0).toLocaleString()} ت</strong> | ${o.time_text || ''}</div>
+            ${names}
           </div>
           <button class="btn btn-danger btn-sm" onclick="admRevertOrder('${o.id}', ${Number(o.total_toman || 0)})">🚫 لغو سفارش</button>
         </div>`;
