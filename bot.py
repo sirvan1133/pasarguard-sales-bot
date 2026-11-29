@@ -956,7 +956,7 @@ def adjust_wallet_balance_at(users_path: Path, user_id: int, delta: int, note: s
         u = users.setdefault(uid, {"first_seen": now, "last_seen": now, "username": ""})
         cur = int(u.get("balance_toman", 0))
         new_bal = cur + delta
-        if new_bal < 0:
+        if new_bal < 0 and delta < 0:
             if not allow_grace:
                 return False, cur
             grace_start = int(u.get("grace_started_at") or 0)
@@ -1155,7 +1155,7 @@ def _resolve_wholesale_ppg(parent_dir: Path, owner_s: str, cur_env: dict[str, st
     return int(cur_env.get("WHOLESALE_PPG", "5000") or 5000)
 
 
-def charge_upstream_chain(data_dir: Path, gb: int, note: str = "") -> tuple[bool, str]:
+def charge_upstream_chain(data_dir: Path, gb: int, note: str = "", *, rates: list | None = None) -> tuple[bool, str]:
     """Recursively deduct wholesale GB cost up the parent tenant chain."""
     cur_env = load_env_file(data_dir / ".env")
     parent_s = cur_env.get("PARENT_DIR")
@@ -1165,26 +1165,35 @@ def charge_upstream_chain(data_dir: Path, gb: int, note: str = "") -> tuple[bool
     parent_dir = Path(parent_s)
     ppg = _resolve_wholesale_ppg(parent_dir, owner_s, cur_env)
     cost = int(gb) * ppg
-    ok_up, err_up = charge_upstream_chain(parent_dir, gb, note=note)
+    upstream_rates = [] if rates is None else rates
+    ok_up, err_up = charge_upstream_chain(parent_dir, gb, note=note, rates=upstream_rates)
     if not ok_up:
         return False, err_up
     ok_cur, cur_bal = adjust_wallet_balance_at(parent_dir / "users.json", int(owner_s), -cost, note=note or f"کسر عمده {gb}GB", allow_grace=True)
     if not ok_cur:
-        refund_upstream_chain(parent_dir, gb, note="برگشت خطای کسر")
+        refund_upstream_chain(parent_dir, gb, note="برگشت خطای کسر", rates=upstream_rates)
         return False, f"❌ موجودی نمایندگی کافی نیست و مهلت ۲۴ ساعته نیز به پایان رسیده است (تراز: {cur_bal:,} ت). لطفاً حساب نمایندگی خود را شارژ کنید."
+    upstream_rates.append({"wallet": str(parent_dir / "users.json"), "owner": int(owner_s), "ppg": ppg})
     return True, ""
 
 
-def refund_upstream_chain(data_dir: Path, gb: int, note: str = "") -> None:
-    cur_env = load_env_file(data_dir / ".env")
-    parent_s = cur_env.get("PARENT_DIR")
-    owner_s = cur_env.get("TENANT_OWNER_ID")
-    if not parent_s or not owner_s:
-        return
-    parent_dir = Path(parent_s)
-    ppg = _resolve_wholesale_ppg(parent_dir, owner_s, cur_env)
-    adjust_wallet_balance_at(parent_dir / "users.json", int(owner_s), int(gb) * ppg, note=note or f"برگشت عمده {gb}GB")
-    refund_upstream_chain(parent_dir, gb, note=note)
+def missing_upstream_rates(data_dir: Path, rates: list | None) -> bool:
+    if rates is not None:
+        return False
+    env = load_env_file(data_dir / ".env")
+    return bool(env.get("PARENT_DIR") and env.get("TENANT_OWNER_ID"))
+
+
+def refund_upstream_chain(data_dir: Path, gb: int, note: str = "", *, rates: list | None = None) -> None:
+    if missing_upstream_rates(data_dir, rates):
+        raise RuntimeError("نرخ عمدهٔ زمان خرید ثبت نشده است")
+    for entry in reversed(rates or []):
+        ok, _ = adjust_wallet_balance_at(
+            Path(entry["wallet"]), int(entry["owner"]), int(gb) * int(entry["ppg"]),
+            note=note or f"برگشت عمده {gb}GB",
+        )
+        if not ok:
+            raise RuntimeError("برگشت هزینهٔ عمده ثبت نشد")
 
 
 def is_user_blocked(user_id: int) -> tuple[bool, int]:
@@ -1263,6 +1272,8 @@ def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -
         ]
     if not matched:
         return False, "اکانت یافت نشد یا قبلاً حذف شده است", 0, 0
+    if any(missing_upstream_rates(DATA_DIR, o.get("upstream_rates")) for _, o in matched):
+        return False, "نرخ عمدهٔ زمان خرید برای یکی از سفارش‌ها ثبت نشده است", 0, 0
     try:
         pu = panel_request(env, f"/api/user/{urllib.parse.quote(un)}")
         used = int(pu.get("used_traffic") or 0)
@@ -1292,8 +1303,11 @@ def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -
     _, new_bal = adjust_wallet_balance(user_id, refund_amt, note=f"حذف و برگشت وجه {un}")
     if reverse_sales:
         add_sales_wallet_balance(rev_owner, -direct_amt, note=f"برگشت حذف اکانت نماینده ({un})")
-    if refund_gb > 0:
-        refund_upstream_chain(DATA_DIR, refund_gb, note=f"برگشت حذف نماینده ({un})")
+    for _, order in matched:
+        order_gb = int(order.get("gb") or 0)
+        if order_gb > 0:
+            refund_upstream_chain(DATA_DIR, order_gb, note=f"برگشت حذف نماینده ({un})",
+                                  rates=order.get("upstream_rates"))
     record_reseller_sale(user_id, -refund_gb, count=-1)
     with resellers_lock:
         r_data = load_json(RESELLERS_PATH)
@@ -1340,6 +1354,8 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "") -
             for other_id, other in orders.items()
         ):
             return False, "برای این اشتراک سفارش جدیدتری وجود دارد و لغو نیاز به بررسی دستی دارد"
+        if otype not in ("topup", "trial") and int(order.get("gb") or 0) > 0 and missing_upstream_rates(DATA_DIR, order.get("upstream_rates")):
+            return False, "نرخ عمدهٔ زمان خرید ثبت نشده و لغو نیاز به بررسی دستی دارد"
         orders[order_id]["status"] = "reverting"
         save_json(ORDERS_PATH, orders)
 
@@ -1406,7 +1422,7 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "") -
                     raise RuntimeError("بازگشت وجه به کیف پول انجام نشد")
             if gb > 0 and otype != "trial":
                 side_effect_started = True
-                refund_upstream_chain(DATA_DIR, gb, note=f"بازگردانی سفارش #{order_id}")
+                refund_upstream_chain(DATA_DIR, gb, note=f"بازگردانی سفارش #{order_id}", rates=order.get("upstream_rates"))
                 if otype.startswith("reseller_") or get_reseller(target_uid):
                     record_reseller_sale(target_uid, -gb, count=0 if is_renewal else -1)
         if reverse_revenue:
@@ -2302,7 +2318,8 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
 
     panel_base = get_panel_config(env)["panel_url"].rstrip("/")
     order_gb = int(order.get("gb") or 0)
-    ok_up, err_up = charge_upstream_chain(DATA_DIR, order_gb)
+    upstream_rates = []
+    ok_up, err_up = charge_upstream_chain(DATA_DIR, order_gb, rates=upstream_rates)
     if not ok_up:
         raise RuntimeError(err_up)
     try:
@@ -2330,7 +2347,7 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
                 f"🔗 <b>لینک سابسکریپشن (برای کپی لمس کنید):</b>\n<code>{html.escape(full_sub)}</code>"
             )
     except Exception:
-        refund_upstream_chain(DATA_DIR, order_gb)
+        refund_upstream_chain(DATA_DIR, order_gb, rates=upstream_rates)
         raise
 
     rev_owner = get_revenue_owner_uid(env)
@@ -2345,6 +2362,7 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
     with orders_lock:
         orders = load_json(ORDERS_PATH)
         orders[order_id]["status"] = "approved"
+        orders[order_id]["upstream_rates"] = upstream_rates
         orders[order_id]["panel_username"] = uname
         orders[order_id]["sub_url"] = full_sub
         save_json(ORDERS_PATH, orders)
@@ -2772,7 +2790,8 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             save_json(USERS_PATH, users)
         trial_gb = int(cfg.get("trial_gb", 1))
         trial_hours = int(cfg.get("trial_hours", 24))
-        ok_up, err_up = charge_upstream_chain(DATA_DIR, trial_gb)
+        upstream_rates = []
+        ok_up, err_up = charge_upstream_chain(DATA_DIR, trial_gb, rates=upstream_rates)
         if not ok_up:
             with users_lock:
                 users = load_json(USERS_PATH)
@@ -2805,7 +2824,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             )
             send_qr_with_sub(token, chat_id, full_sub, caption, env, user_id)
         except Exception as e:
-            refund_upstream_chain(DATA_DIR, trial_gb)
+            refund_upstream_chain(DATA_DIR, trial_gb, rates=upstream_rates)
             with users_lock:
                 users = load_json(USERS_PATH)
                 if str(user_id) in users:
@@ -3839,7 +3858,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"موجودی کافی نیست (نیاز: {cost:,} ت)", "show_alert": True})
             return
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "⏳ در حال تمدید..."})
-        ok_up, err_up = charge_upstream_chain(DATA_DIR, gb)
+        upstream_rates = []
+        ok_up, err_up = charge_upstream_chain(DATA_DIR, gb, rates=upstream_rates)
         if not ok_up:
             adjust_wallet_balance(user_id, cost)
             send_message(token, chat_id, err_up, env=env, user_id=user_id)
@@ -3854,14 +3874,14 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     "id": order_id, "type": "reseller_renew", "target_username": renew_u,
                     "user_id": user_id, "tg_username": cb["from"].get("username") or "-",
                     "gb": gb, "months": months, "pay_method": "reseller_wallet",
-                    "tx_key": f"res:{order_id}", "total_toman": cost, "usdt_amount": 0, "usdt_rate": 0,
+                    "upstream_rates": upstream_rates, "tx_key": f"res:{order_id}", "total_toman": cost, "usdt_amount": 0, "usdt_rate": 0,
                     "status": "approved", "created_at": int(time.time()), "panel_username": renew_u, "sub_url": full_sub,
                 }
                 save_json(ORDERS_PATH, orders)
             record_reseller_sale(user_id, gb, count=0)
             send_qr_with_sub(token, chat_id, full_sub, f"✅ <b>تمدید نماینده انجام شد!</b>\n🆔 <code>{html.escape(renew_u)}</code> (+{gb}GB / +{months} ماه)\n👛 موجودی: <b>{new_bal:,} ت</b>\n<code>{html.escape(full_sub)}</code>", env, user_id)
         except Exception as e:
-            refund_upstream_chain(DATA_DIR, gb)
+            refund_upstream_chain(DATA_DIR, gb, rates=upstream_rates)
             adjust_wallet_balance(user_id, cost)
             send_message(token, chat_id, f"❌ خطا در تمدید (مبلغ برگشت خورد): {html.escape(str(e))}", env=env, user_id=user_id)
         return
@@ -3881,7 +3901,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             update_invoice(inv_id, {"paid": False})
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "موجودی کافی نیست", "show_alert": True})
             return
-        ok_up, err_up = charge_upstream_chain(DATA_DIR, gb)
+        upstream_rates = []
+        ok_up, err_up = charge_upstream_chain(DATA_DIR, gb, rates=upstream_rates)
         if not ok_up:
             adjust_wallet_balance(user_id, cost)
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "موجودی بالادست کافی نیست", "show_alert": True})
@@ -3900,7 +3921,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     "id": order_id, "type": "reseller_buy", "target_username": "",
                     "user_id": user_id, "tg_username": cb["from"].get("username") or "-",
                     "gb": gb, "months": months, "pay_method": "reseller_wallet",
-                    "tx_key": f"res:{order_id}", "total_toman": cost, "usdt_amount": 0, "usdt_rate": 0,
+                    "upstream_rates": upstream_rates, "tx_key": f"res:{order_id}", "total_toman": cost, "usdt_amount": 0, "usdt_rate": 0,
                     "status": "approved", "created_at": int(time.time()), "panel_username": uname, "sub_url": full_sub,
                 }
                 save_json(ORDERS_PATH, orders)
@@ -3908,7 +3929,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             edit_message(token, chat_id, msg_id, f"✅ اکانت <code>{html.escape(uname)}</code> ساخته شد (موجودی: <b>{new_bal:,} ت</b>).")
             send_qr_with_sub(token, chat_id, full_sub, f"🎉 <b>اکانت نماینده آماده است!</b>\n🆔 <code>{html.escape(uname)}</code>\n📦 {gb}GB / {months} ماه\n\n<code>{html.escape(full_sub)}</code>", env, user_id)
         except Exception as e:
-            refund_upstream_chain(DATA_DIR, gb)
+            refund_upstream_chain(DATA_DIR, gb, rates=upstream_rates)
             adjust_wallet_balance(user_id, cost)
             send_message(token, chat_id, f"❌ خطا در ساخت (مبلغ برگشت خورد): {html.escape(str(e))}", env=env, user_id=user_id)
         return
@@ -3938,7 +3959,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             update_invoice(inv_id, {"paid": False})
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "موجودی کافی نیست", "show_alert": True})
             return
-        ok_up, err_up = charge_upstream_chain(DATA_DIR, cnt * gb)
+        upstream_rates = []
+        ok_up, err_up = charge_upstream_chain(DATA_DIR, cnt * gb, rates=upstream_rates)
         if not ok_up:
             adjust_wallet_balance(user_id, cost)
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "موجودی بالادست کافی نیست", "show_alert": True})
@@ -3962,7 +3984,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                         "id": oid, "type": "reseller_buy", "target_username": "",
                         "user_id": user_id, "tg_username": cb["from"].get("username") or "-",
                         "gb": gb, "months": months, "pay_method": "reseller_wallet",
-                        "tx_key": f"res:{oid}", "total_toman": unit_cost, "usdt_amount": 0, "usdt_rate": 0,
+                        "upstream_rates": upstream_rates, "tx_key": f"res:{oid}", "total_toman": unit_cost, "usdt_amount": 0, "usdt_rate": 0,
                         "status": "approved", "created_at": int(time.time()), "panel_username": uname, "sub_url": full_sub,
                     }
                     save_json(ORDERS_PATH, orders)
@@ -3971,7 +3993,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             except Exception as e:
                 log.exception("Bulk creation failed for order %s", oid)
         if created_ok < cnt:
-            refund_upstream_chain(DATA_DIR, (cnt - created_ok) * gb)
+            refund_upstream_chain(DATA_DIR, (cnt - created_ok) * gb, rates=upstream_rates)
             refund = (cnt - created_ok) * unit_cost
             _, new_bal = adjust_wallet_balance(user_id, refund)
         if created_ok > 0:
@@ -4295,13 +4317,14 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 created = 0
                 for _ in range(qty):
                     oid = secrets.token_hex(4).upper()
-                    ok_up, _ = charge_upstream_chain(DATA_DIR, gb)
+                    upstream_rates = []
+                    ok_up, _ = charge_upstream_chain(DATA_DIR, gb, rates=upstream_rates)
                     if not ok_up:
                         break
                     try:
                         user = create_panel_user(env, oid, user_id, gb, months, "wallet")
                     except Exception:
-                        refund_upstream_chain(DATA_DIR, gb)
+                        refund_upstream_chain(DATA_DIR, gb, rates=upstream_rates)
                         log.exception("Chat bulk order %s failed", oid)
                         break
                     username = user["username"]
@@ -4309,7 +4332,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     with orders_lock:
                         orders = load_json(ORDERS_PATH)
                         orders[oid] = {
-                            "id": oid, "type": "buy", "user_id": user_id, "gb": gb,
+                            "id": oid, "type": "buy", "user_id": user_id, "gb": gb, "upstream_rates": upstream_rates,
                             "months": months, "pay_method": "wallet", "total_toman": unit_cost,
                             "status": "approved", "panel_username": username, "sub_url": sub_url,
                             "created_at": int(time.time()),
@@ -4851,7 +4874,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             pu = panel_request(env, f"/api/user/{urllib.parse.quote(uname)}")
             if act == "adm_u_addgb":
                 add_gb = int(parts[2])
-                ok_up, err_up = charge_upstream_chain(DATA_DIR, add_gb, note=f"هدیه ادمین +{add_gb}GB ({uname})")
+                upstream_rates = []
+                ok_up, err_up = charge_upstream_chain(DATA_DIR, add_gb, note=f"هدیه ادمین +{add_gb}GB ({uname})", rates=upstream_rates)
                 if not ok_up:
                     tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "موجودی بالادست کافی نیست", "show_alert": True})
                     send_message(token, chat_id, err_up, env=env, user_id=user_id)
@@ -4861,7 +4885,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     new_lim = int(pu.get("data_limit") or 0) + add_b
                     panel_request(env, f"/api/user/{urllib.parse.quote(uname)}", method="PUT", body={"data_limit": new_lim})
                 except Exception:
-                    refund_upstream_chain(DATA_DIR, add_gb, note=f"برگشت خطای هدیه ({uname})")
+                    refund_upstream_chain(DATA_DIR, add_gb, note=f"برگشت خطای هدیه ({uname})", rates=upstream_rates)
                     raise
                 msg_ok = f"✅ +{parts[2]} گیگ به <code>{html.escape(uname)}</code> اضافه شد."
             elif act == "adm_u_adddays":

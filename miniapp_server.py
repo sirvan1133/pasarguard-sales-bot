@@ -1234,7 +1234,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             ok_ded, new_bal = bot.adjust_wallet_balance(uid, -total_cost, f"خرید/تمدید {qty}×({gb}GB/{months}M) از مینی‌اپ")
             if not ok_ded:
                 return self._send_json(400, {"error": "موجودی کیف پول کافی نیست"})
-            ok_up, err_up = bot.charge_upstream_chain(bot.DATA_DIR, gb * qty, note=f"خرید مینی‌اپ {uid} ({qty}×{gb}GB)")
+            upstream_rates = []
+            ok_up, err_up = bot.charge_upstream_chain(bot.DATA_DIR, gb * qty, note=f"خرید مینی‌اپ {uid} ({qty}×{gb}GB)", rates=upstream_rates)
             if not ok_up:
                 bot.adjust_wallet_balance(uid, total_cost, "برگشت وجه خطای موجودی بالادست")
                 return self._send_json(400, {"error": err_up})
@@ -1256,7 +1257,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             "id": oid, "user_id": uid, "username": u.get("username", ""),
                             "type": "renew" if target_un else "buy", "gb": gb, "months": months,
                             "total_toman": unit_cost, "usdt_amount": p["usdt_amount"],
-                            "pay_method": "wallet_miniapp", "status": "approved",
+                            "pay_method": "wallet_miniapp", "status": "approved", "upstream_rates": upstream_rates,
                             "panel_username": uname, "sub_url": sub_url, "created_at": int(time.time()),
                         }
                         bot.save_json(bot.ORDERS_PATH, orders)
@@ -1264,7 +1265,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             except Exception as e:
                 rem_cnt = qty - len(created_items)
                 if rem_cnt > 0:
-                    bot.refund_upstream_chain(bot.DATA_DIR, gb * rem_cnt, note="برگشت خطای پنل")
+                    bot.refund_upstream_chain(bot.DATA_DIR, gb * rem_cnt, note="برگشت خطای پنل", rates=upstream_rates)
                     _, new_bal = bot.adjust_wallet_balance(uid, unit_cost * rem_cnt, "برگشت وجه خطای ساخت از مینی‌اپ")
                 if not created_items:
                     return self._send_json(500, {"error": f"خطا در پنل: {e}"})
@@ -1391,7 +1392,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             "created_at": int(time.time()),
                         }
                         bot.save_json(bot.ORDERS_PATH, orders)
-                    ok_up, err_up = bot.charge_upstream_chain(bot.DATA_DIR, gb, note=f"فروش تتر مینی‌اپ {uid} ({gb}GB)")
+                    upstream_rates = []
+                    ok_up, err_up = bot.charge_upstream_chain(bot.DATA_DIR, gb, note=f"فروش تتر مینی‌اپ {uid} ({gb}GB)", rates=upstream_rates)
                     if not ok_up:
                         with bot.orders_lock:
                             orders = bot.load_json(bot.ORDERS_PATH)
@@ -1406,11 +1408,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             pu = bot.create_panel_user(env, oid, uid, gb, months, "usdt_miniapp")
                             uname, sub_url = pu["username"], bot.normalize_sub_url(env, pu.get("subscription_url") or "")
                     except Exception as e:
-                        bot.refund_upstream_chain(bot.DATA_DIR, gb, note=f"برگشت خطای تتر مینی‌اپ ({oid})")
+                        bot.refund_upstream_chain(bot.DATA_DIR, gb, note=f"برگشت خطای تتر مینی‌اپ ({oid})", rates=upstream_rates)
                         return self._send_json(500, {"error": f"تراکنش تایید شد اما خطای پنل رخ داد: {e}"})
                     with bot.orders_lock:
                         orders = bot.load_json(bot.ORDERS_PATH)
-                        orders[oid].update(status="approved", panel_username=uname, sub_url=sub_url)
+                        orders[oid].update(status="approved", panel_username=uname, sub_url=sub_url, upstream_rates=upstream_rates)
                         bot.save_json(bot.ORDERS_PATH, orders)
                     if rev_owner and str(uid) != str(rev_owner):
                         bot.add_sales_wallet_balance(rev_owner, int(p["total_toman"]), note=f"فروش تتر مینی‌اپ #{oid} ({uname})", exclude_order_id=oid)
