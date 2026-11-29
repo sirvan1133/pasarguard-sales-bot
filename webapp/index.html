@@ -2165,9 +2165,7 @@
 
       const actFiltered = actAll.filter(matchFn);
       const actShown = q ? actFiltered : actFiltered.slice(0, 5);
-      const rBox = document.getElementById('admResellersList');
-      if (rBox) {
-        let html = actShown.length ? actShown.map(r => {
+      const renderCard = (r, deleted = false) => {
           const safeU = String(r.username || '').replace(/[<>&"]/g, '');
           const safeSubU = String(r.sub_bot_username || '').replace(/[<>&"]/g, '');
           const uname = safeU ? ` (@${safeU})` : '';
@@ -2192,10 +2190,15 @@
             </div>
             <div class="reseller-actions">
               ${resellerUserActions(r)}
-              <button class="btn btn-danger btn-sm" onclick="admDelReseller(${Number(r.user_id)})">لغو نمایندگی</button>
+              ${deleted
+                ? `<button class="btn btn-success btn-sm" onclick="admRestoreReseller(${Number(r.user_id)}, '${r.custom_price_per_gb ? Number(r.custom_price_per_gb) : ''}')">♻️ بازگردانی</button>`
+                : `<button class="btn btn-danger btn-sm" onclick="admDelReseller(${Number(r.user_id)})">لغو نمایندگی</button>`}
             </div>
           </div>`;
-        }).join('') : `<div class="muted">${q ? 'نتیجه‌ای یافت نشد.' : 'نماینده‌ای ثبت نشده است.'}</div>`;
+      };
+      const rBox = document.getElementById('admResellersList');
+      if (rBox) {
+        let html = actShown.length ? actShown.map(r => renderCard(r)).join('') : `<div class="muted">${q ? 'نتیجه‌ای یافت نشد.' : 'نماینده‌ای ثبت نشده است.'}</div>`;
         if (!q && actFiltered.length > 5) {
           html += `<div class="muted" style="font-size:11.5px;text-align:center;margin-top:4px">نمایش ۵ نماینده از ${actFiltered.length} — برای مشاهده بقیه جستجو کنید</div>`;
         }
@@ -2206,20 +2209,7 @@
       const delShown = q ? delFiltered : delFiltered.slice(0, 5);
       const irBox = document.getElementById('admInactiveResellersList');
       if (irBox) {
-        let html = delShown.length ? delShown.map(r => {
-          const safeU = String(r.username || '').replace(/[<>&"]/g, '');
-          const uname = safeU ? ` (@${safeU})` : '';
-          const ppgArg = r.custom_price_per_gb ? Number(r.custom_price_per_gb) : '';
-          return `<div class="stat-box reseller-card">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
-              <div><strong dir="ltr">${r.user_id}</strong><span class="muted">${uname}</span><div class="muted"><strong class="reseller-value">${Number(r.accounts_created || 0).toLocaleString('fa-IR')}</strong> اکانت (<strong class="reseller-value">${Number(r.total_gb_sold || 0).toLocaleString('fa-IR')}</strong> گیگ)</div></div>
-              <div style="display:flex;gap:4px;flex-wrap:wrap">
-                ${resellerUserActions(r)}
-                <button class="btn btn-success btn-sm" onclick="admRestoreReseller(${r.user_id}, '${ppgArg}')">♻️ بازگردانی</button>
-              </div>
-            </div>
-          </div>`;
-        }).join('') : `<div class="muted">${q ? 'نتیجه‌ای یافت نشد.' : 'نماینده حذف‌شده‌ای وجود ندارد.'}</div>`;
+        let html = delShown.length ? delShown.map(r => renderCard(r, true)).join('') : `<div class="muted">${q ? 'نتیجه‌ای یافت نشد.' : 'نماینده حذف‌شده‌ای وجود ندارد.'}</div>`;
         if (!q && delFiltered.length > 5) {
           html += `<div class="muted" style="font-size:11.5px;text-align:center;margin-top:4px">نمایش ۵ مورد از ${delFiltered.length} — برای مشاهده بقیه جستجو کنید</div>`;
         }
