@@ -1188,6 +1188,13 @@ def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -
     """Delete a reseller panel user if usage < 5% and cleanly reverse all accounting entries."""
     if not get_reseller(user_id):
         return False, "دسترسی نمایندگی ندارید", 0, 0
+    now_ts = int(time.time())
+    with resellers_lock:
+        r_data = load_json(RESELLERS_PATH)
+        r_rec = r_data.get(str(user_id)) or {}
+        recent_dels = [int(ts) for ts in r_rec.get("del_timestamps", []) if now_ts - int(ts) < 86400]
+    if len(recent_dels) >= 2:
+        return False, "سقف مجاز حذف روزانه (حداکثر ۲ بار در ۲۴ ساعت) تکمیل شده است", 0, 0
     with orders_lock:
         orders = load_json(ORDERS_PATH)
         matched = [
@@ -1226,6 +1233,12 @@ def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -
     if refund_gb > 0:
         refund_upstream_chain(DATA_DIR, refund_gb, note=f"برگشت حذف نماینده ({un})")
     record_reseller_sale(user_id, -refund_gb, count=-1)
+    with resellers_lock:
+        r_data = load_json(RESELLERS_PATH)
+        if str(user_id) in r_data:
+            cur_ts = [int(ts) for ts in r_data[str(user_id)].get("del_timestamps", []) if now_ts - int(ts) < 86400]
+            r_data[str(user_id)]["del_timestamps"] = cur_ts + [now_ts]
+            save_json(RESELLERS_PATH, r_data)
     return True, f"✅ اکانت {un} حذف شد و مبلغ {refund_amt:,} تومان به کیف پول شما برگشت", refund_amt, new_bal
 
 
@@ -1719,15 +1732,11 @@ def send_qr_with_sub(token: str, chat_id: int, sub_url: str, caption: str, env: 
         if sub_url.startswith(("http://", "https://")) and miniapp_base.startswith(("http://", "https://")):
             go_base = f"{miniapp_base}/go"
             enc_u = urllib.parse.quote(sub_url, safe="")
-            rows.append([
-                {"text": "📲 افزودن به v2rayNG", "url": f"{go_base}?app=v2rayng&url={enc_u}"},
-                {"text": "🍏 افزودن به Streisand", "url": f"{go_base}?app=streisand&url={enc_u}"},
-            ])
-            rows.append([
-                {"text": "📦 افزودن به V2Box", "url": f"{go_base}?app=v2box&url={enc_u}"},
-                {"text": "📱 آموزش اتصال", "callback_data": "conn_guide"},
-            ])
-            rows.append([{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
+            rows.append([{"text": "🚀 افزودن به Hiddify", "url": f"{go_base}?app=hiddify&url={enc_u}"}])
+            rows.append([{"text": "📲 افزودن به v2rayNG", "url": f"{go_base}?app=v2rayng&url={enc_u}"}])
+            rows.append([{"text": "🍏 افزودن به Streisand", "url": f"{go_base}?app=streisand&url={enc_u}"}])
+            rows.append([{"text": "📦 افزودن به V2Box", "url": f"{go_base}?app=v2box&url={enc_u}"}])
+            rows.append([{"text": "📱 آموزش اتصال", "callback_data": "conn_guide"}, {"text": "🏠 بازگشت به منو", "callback_data": "home_back"}])
         else:
             rows.append([{"text": "📱 آموزش اتصال", "callback_data": "conn_guide"}, {"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
         kb = {"inline_keyboard": rows}

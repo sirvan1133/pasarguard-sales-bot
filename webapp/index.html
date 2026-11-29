@@ -1304,7 +1304,10 @@
             <div style="display:flex;justify-content:space-between;align-items:center">
               <strong>🆔 ${s.username}</strong> ${stBadge}
             </div>
-            <div class="muted" style="margin-top:6px">مصرف: ${s.used_gb} از ${s.limit_gb || '∞'} گیگ (${pct}٪) | انقضا: ${s.expire_text || '-'}</div>
+            <div class="muted" style="margin-top:6px;line-height:1.7">
+              <div>📦 مصرف: <strong>${s.used_gb}</strong> از <strong>${s.limit_gb || '∞'} GB</strong> (${pct}٪) | باقی‌مانده: <strong>${s.limit_gb ? (s.rem_gb ?? Math.max(0, (s.limit_gb - s.used_gb)).toFixed(2)) + ' GB' : '∞'}</strong></div>
+              <div>⏳ انقضا: <strong>${s.expire_text || '-'}</strong>${s.rem_days !== null && s.rem_days !== undefined ? ` (<strong>${s.rem_days} روز</strong> مانده)` : ''}</div>
+            </div>
             <div class="prog-wrap"><div class="prog-bar" style="width:${pct}%"></div></div>
             <div class="btn-row" style="margin-top:8px">
               <button class="btn btn-sm btn-primary" onclick="openQr('${s.sub_url}')">📱 QR و لینک</button>

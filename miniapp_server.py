@@ -207,6 +207,8 @@ def fetch_user_subs(env: dict[str, str], user_id: int) -> list[dict]:
             "sub_url": sub_u,
             "limit_gb": int(o.get("gb", 0)),
             "used_gb": 0.0,
+            "rem_gb": float(o.get("gb", 0)),
+            "rem_days": None,
             "status": "active",
             "expire_text": "-",
         }
@@ -217,11 +219,13 @@ def fetch_user_subs(env: dict[str, str], user_id: int) -> list[dict]:
             item["used_gb"] = round(used_b / (1024 ** 3), 2)
             if lim_b > 0:
                 item["limit_gb"] = round(lim_b / (1024 ** 3), 2)
+            item["rem_gb"] = round(max(0.0, float(item["limit_gb"]) - float(item["used_gb"])), 2)
             item["status"] = pu.get("status") or "active"
             exp = pu.get("expire")
             if exp:
                 if isinstance(exp, (int, float)):
                     item["expire_text"] = fmt_ts(int(exp))
+                    item["rem_days"] = max(0, (int(exp) - int(time.time()) + 86399) // 86400)
                 else:
                     item["expire_text"] = str(exp)[:10]
         except Exception:
