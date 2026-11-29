@@ -358,6 +358,10 @@
       border-top: 1px solid var(--card-border);
       padding-top: 5px;
     }
+    #page-admin .reseller-card .reseller-value {
+      color: #72e8c3;
+      font-weight: 800;
+    }
     .reseller-actions {
       display: flex;
       flex-wrap: wrap;
@@ -2090,23 +2094,23 @@
           const safeU = String(r.username || '').replace(/[<>&"]/g, '');
           const safeSubU = String(r.sub_bot_username || '').replace(/[<>&"]/g, '');
           const uname = safeU ? ` (@${safeU})` : '';
-          const rateTxt = r.custom_price_per_gb ? `${Number(r.custom_price_per_gb).toLocaleString()} ت (ویژه)` : `${Number(r.effective_price_per_gb || 0).toLocaleString()} ت (پیش‌فرض)`;
           const format = value => Number(value || 0).toLocaleString('fa-IR');
+          const rate = format(r.custom_price_per_gb || r.effective_price_per_gb);
           const subBotLine = safeSubU
-            ? `<div class="muted">ربات <b dir="ltr">@${safeSubU}</b> · ${format(r.sub_bot_users_count)} کاربر</div>
-               <div class="muted">فروش ربات <strong>${format(r.sub_bot_sales_toman)} تومان</strong></div>`
+            ? `<div class="muted">ربات <b dir="ltr">@${safeSubU}</b> · <strong class="reseller-value">${format(r.sub_bot_users_count)}</strong> کاربر</div>
+               <div class="muted">فروش ربات <strong class="reseller-value">${format(r.sub_bot_sales_toman)}</strong> تومان</div>`
             : '';
           return `<div class="stat-box reseller-card">
             <div><strong dir="ltr">${Number(r.user_id)}</strong><span class="muted">${uname}</span></div>
             <div class="reseller-section reseller-finance" aria-label="حساب مالی">
-              <div class="muted">موجودی <br><strong>${format(r.balance)} تومان</strong></div>
-              <div class="muted">کل شارژ تأییدشده <br><strong>${format(r.topup_toman)} تومان</strong></div>
-              <div class="muted">خرید اشتراک <br><strong>${format(r.total_spent_toman)} تومان</strong></div>
-              <div class="muted">تعرفه هر گیگ <br><strong>${rateTxt}</strong></div>
+              <div class="muted">موجودی <br><strong class="reseller-value">${format(r.balance)}</strong> تومان</div>
+              <div class="muted">کل شارژ تأییدشده <br><strong class="reseller-value">${format(r.topup_toman)}</strong> تومان</div>
+              <div class="muted">خرید اشتراک <br><strong class="reseller-value">${format(r.total_spent_toman)}</strong> تومان</div>
+              <div class="muted">تعرفه هر گیگ <br><strong class="reseller-value">${rate}</strong> ت (${r.custom_price_per_gb ? 'ویژه' : 'پیش‌فرض'})</div>
             </div>
             <div class="reseller-section" aria-label="کاربران و اشتراک‌ها">
-              <div class="muted">${format(r.accounts_created)} اشتراک ثبت‌شده · ${format(r.total_gb_sold)} گیگ خریداری‌شده</div>
-              ${r.users_suspended ? `<div class="muted">${format(r.suspended_count)} اشتراک تعلیق‌شده</div>` : ''}
+              <div class="muted"><strong class="reseller-value">${format(r.accounts_created)}</strong> اشتراک ثبت‌شده · <strong class="reseller-value">${format(r.total_gb_sold)}</strong> گیگ خریداری‌شده</div>
+              ${r.users_suspended ? `<div class="muted"><strong class="reseller-value">${format(r.suspended_count)}</strong> اشتراک تعلیق‌شده</div>` : ''}
               ${subBotLine}
             </div>
             <div class="reseller-actions">
@@ -2131,7 +2135,7 @@
           const ppgArg = r.custom_price_per_gb ? Number(r.custom_price_per_gb) : '';
           return `<div class="stat-box reseller-card">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
-              <div><strong dir="ltr">${r.user_id}</strong><span class="muted">${uname}</span><div class="muted" style="font-size:11px">${r.accounts_created || 0} اکانت (${r.total_gb_sold || 0} GB)</div></div>
+              <div><strong dir="ltr">${r.user_id}</strong><span class="muted">${uname}</span><div class="muted"><strong class="reseller-value">${Number(r.accounts_created || 0).toLocaleString('fa-IR')}</strong> اکانت (<strong class="reseller-value">${Number(r.total_gb_sold || 0).toLocaleString('fa-IR')}</strong> گیگ)</div></div>
               <div style="display:flex;gap:4px;flex-wrap:wrap">
                 ${resellerUserActions(r)}
                 <button class="btn btn-success btn-sm" onclick="admRestoreReseller(${r.user_id}, '${ppgArg}')">♻️ بازگردانی</button>
