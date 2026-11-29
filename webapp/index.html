@@ -1089,13 +1089,23 @@
       const request = ++priceRequest;
       const btnW = document.getElementById('btnBuyWallet');
       btnW.disabled = true;
+      state.lastPrice = null;
       try {
         const coupon = document.getElementById('couponInput').value.trim();
         const isRen = !!state.renewTarget;
         const qWrap = document.getElementById('shopQtyWrap');
         if (qWrap) qWrap.style.display = isRen ? 'none' : 'block';
         const qty = isRen ? 1 : Math.max(1, Math.min(20, parseInt(state.qty || 1)));
-        const p = await api('calc', 'POST', { gb: state.gb, months: state.months, is_renew: isRen, coupon, qty });
+        const quote = { gb: state.gb, months: state.months, is_renew: isRen, coupon, qty };
+        let p;
+        try {
+          p = await api('calc', 'POST', quote);
+        } catch (error) {
+          if (!(error instanceof TypeError) || request !== priceRequest) throw error;
+          await new Promise(resolve => setTimeout(resolve, 450));
+          if (request !== priceRequest) return;
+          p = await api('calc', 'POST', quote);
+        }
         if (request !== priceRequest) return;
         state.lastPrice = p;
         document.getElementById('priceTmn').innerText = `${p.total_toman.toLocaleString()} تومان`;
@@ -1129,7 +1139,8 @@
         if (payRow) payRow.style.display = (qty > 1) ? 'none' : 'flex';
         if (qty > 1) closePayBox();
       } catch (e) {
-        if (request === priceRequest) showToast('⚠️ ' + e.message);
+        if (request === priceRequest) showToast('⚠️ ' + (e instanceof TypeError
+          ? 'ارتباط برای دریافت قیمت قطع شد. دوباره روی اعمال بزنید.' : e.message));
       }
     }
 
@@ -1161,6 +1172,7 @@
     }
 
     function openPayBox(method) {
+      if (!state.lastPrice) { showToast('ابتدا قیمت به‌روز را دریافت کنید.'); return; }
       state.payMethod = method;
       document.getElementById('btnPayCard').classList.toggle('btn-primary', method === 'card');
       document.getElementById('btnPayUsdt').classList.toggle('btn-primary', method === 'usdt');
