@@ -1248,8 +1248,23 @@
       document.getElementById('btnPayUsdt').classList.remove('btn-primary');
     }
 
-    function openPayBox(method) {
+    async function openPayBox(method) {
       if (!state.lastPrice) { showToast('ابتدا قیمت به‌روز را دریافت کنید.'); return; }
+      const price = state.lastPrice;
+      const coupon = document.getElementById('couponInput').value.trim();
+      state.purchaseQuote = null;
+      let quote;
+      try {
+        quote = await api('payment_quote', 'POST', {
+          kind: 'buy', method, gb: state.gb, months: state.months,
+          target_username: state.renewTarget, coupon,
+        });
+      } catch (error) {
+        showToast(error.message);
+        return;
+      }
+      if (state.lastPrice !== price) return;
+      state.purchaseQuote = quote.quote_id;
       state.payMethod = method;
       document.getElementById('btnPayCard').classList.toggle('btn-primary', method === 'card');
       document.getElementById('btnPayUsdt').classList.toggle('btn-primary', method === 'usdt');
@@ -1264,9 +1279,7 @@
         photoWrap.style.display = 'block';
         const cnum = state.payment.card_number || 'ثبت نشده';
         const cown = state.payment.card_owner || '';
-        const baseTmn = state.lastPrice.total_toman || 0;
-        const randTmn = baseTmn > 0 ? Math.floor(101 + Math.random() * 899) : 0;
-        state.exactToman = baseTmn + randTmn;
+        state.exactToman = quote.card_toman;
         info.innerHTML = `
           <div>مبلغ دقیق و یکتا: <strong dir="ltr">${state.exactToman.toLocaleString()} تومان</strong></div>
           <div class="muted" style="font-size:11px;margin:2px 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را کارت‌به‌کارت کنید (ارقام انتهایی رندوم برای شناسایی دقیق فاکتور شما توسط مدیریت اضافه شده است).</div>
@@ -1281,15 +1294,13 @@
         document.getElementById('receiptNoteLbl').innerText = '🔗 هش (0x...) یا لینک تراکنش:';
         noteInp.placeholder = '0x... یا لینک تراکنش';
         photoWrap.style.display = 'none';
-        const baseU = Math.round((state.lastPrice.usdt_amount || 1) * 100) / 100;
-        const randTail = Math.floor(1001 + Math.random() * 8999) / 1000000;
-        state.exactUsdt = (baseU + randTail).toFixed(6);
-        const rate = state.lastPrice.usdt_rate || state.payment.usdt_rate || 0;
+        state.exactUsdt = quote.usdt_amount.toFixed(2);
+        const rate = quote.usdt_rate;
         const w = state.payment.usdt_bep20 || 'ثبت نشده';
         info.innerHTML = `
           <div>مبلغ دقیق و یکتا: <strong dir="ltr">${state.exactUsdt} USDT</strong></div>
           <div class="muted" style="font-size:11px;margin:2px 0;color:#fbbf24">💵 نرخ لحظه‌ای تتر: <strong>${Number(rate).toLocaleString()} تومان</strong> (بروزرسانی خودکار)</div>
-          <div class="muted" style="font-size:11px;margin:0 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را واریز کنید (ارقام انتهایی برای شناسایی دقیق تراکنش شما اضافه شده است).</div>
+          <div class="muted" style="font-size:11px;margin:0 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را واریز کنید.</div>
           <div style="word-break:break-all">آدرس ولت BEP20:<br><strong dir="ltr" style="font-size:12px">${w}</strong></div>
           <div class="btn-row" style="margin-top:10px">
             <button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${state.exactUsdt}')">📋 کپی مبلغ</button>
@@ -1356,7 +1367,7 @@
         const res = await api('submit_receipt', 'POST', {
           gb: state.gb, months: state.months, target_username: state.renewTarget,
           coupon, method: state.payMethod, note, photo_b64,
-          exact_usdt: state.exactUsdt || null, exact_toman: state.exactToman || null
+          quote_id: state.purchaseQuote
         });
         document.getElementById('receiptNote').value = '';
         if (fileInput) fileInput.value = '';
@@ -1595,7 +1606,9 @@
       document.getElementById('btnTopUsdt').classList.toggle('btn-primary', m === 'usdt');
       refreshTopupInfo();
     }
-    function refreshTopupInfo() {
+    let topupQuoteRequest = 0;
+    let topupQuote = null;
+    async function refreshTopupInfo() {
       const amt = parseNumInput(document.getElementById('topupAmt'));
       document.querySelectorAll('#topupPills .opt-pill').forEach(el => {
         el.classList.toggle('selected', parseInt(el.dataset.amt) === amt);
@@ -1604,23 +1617,38 @@
       const pWrap = document.getElementById('topupPhotoWrap');
       const nLbl = document.getElementById('topupNoteLbl');
       const nInp = document.getElementById('topupNote');
+      const request = ++topupQuoteRequest;
+      const method = topupMethod;
+      topupQuote = null;
+      if (amt < 10000) { info.textContent = 'حداقل شارژ ۱۰٬۰۰۰ تومان است.'; return; }
+      info.textContent = 'در حال دریافت مبلغ فاکتور…';
+      await new Promise(resolve => setTimeout(resolve, 350));
+      if (request !== topupQuoteRequest) return;
+      let quote;
+      try {
+        quote = await api('payment_quote', 'POST', { kind: 'topup', method, amount: amt });
+      } catch (error) {
+        if (request === topupQuoteRequest) info.textContent = error.message;
+        return;
+      }
+      if (request !== topupQuoteRequest) return;
+      topupQuote = quote.quote_id;
       if (topupMethod === 'card') {
         pWrap.style.display = 'block';
         nLbl.innerText = '📝 کد پیگیری یا توضیحات (اختیاری):';
         nInp.placeholder = 'کد پیگیری...';
         const cnum = state.payment.card_number || 'ثبت نشده';
         const cown = state.payment.card_owner || '';
-        topupExactToman = amt > 0 ? amt + Math.floor(101 + Math.random() * 899) : 0;
+        topupExactToman = quote.card_toman;
         info.innerHTML = `<div>مبلغ دقیق و یکتا: <strong dir="ltr">${topupExactToman.toLocaleString()} تومان</strong></div><div class="muted" style="font-size:11px;margin:2px 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را کارت‌به‌کارت کنید (ارقام انتهایی رندوم برای شناسایی دقیق فاکتور اضافه شده است).</div><div>کارت: <strong dir="ltr">${cnum}</strong> (${cown})</div><div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${topupExactToman}')">📋 کپی مبلغ دقیق</button><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${cnum}')">📋 کپی کارت</button></div>`;
       } else {
         pWrap.style.display = 'none';
         nLbl.innerText = '🔗 هش تراکنش (0x...):';
         nInp.placeholder = '0x...';
-        const rate = state.payment.usdt_rate || 88000;
-        const baseU = Math.round((amt / rate) * 100) / 100;
-        topupExactUsdt = (baseU + Math.floor(1001 + Math.random() * 8999) / 1000000).toFixed(6);
+        const rate = quote.usdt_rate;
+        topupExactUsdt = quote.usdt_amount.toFixed(2);
         const w = state.payment.usdt_bep20 || 'ثبت نشده';
-        info.innerHTML = `<div>مبلغ دقیق و یکتا: <strong dir="ltr">${topupExactUsdt} USDT</strong></div><div class="muted" style="font-size:11px;margin:2px 0;color:#fbbf24">💵 نرخ لحظه‌ای تتر: <strong>${Number(rate).toLocaleString()} تومان</strong> (بروزرسانی خودکار)</div><div class="muted" style="font-size:11px;margin:0 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را واریز کنید (ارقام انتهایی برای شناسایی دقیق تراکنش اضافه شده است).</div><div style="word-break:break-all">ولت BEP20: <strong dir="ltr" style="font-size:12px">${w}</strong></div><div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${topupExactUsdt}')">📋 کپی مبلغ دقیق</button><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${w}')">📋 کپی آدرس ولت</button></div>`;
+        info.innerHTML = `<div>مبلغ دقیق و یکتا: <strong dir="ltr">${topupExactUsdt} USDT</strong></div><div class="muted" style="font-size:11px;margin:2px 0;color:#fbbf24">💵 نرخ لحظه‌ای تتر: <strong>${Number(rate).toLocaleString()} تومان</strong> (بروزرسانی خودکار)</div><div class="muted" style="font-size:11px;margin:0 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را واریز کنید.</div><div style="word-break:break-all">ولت BEP20: <strong dir="ltr" style="font-size:12px">${w}</strong></div><div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${topupExactUsdt}')">📋 کپی مبلغ دقیق</button><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${w}')">📋 کپی آدرس ولت</button></div>`;
       }
     }
     async function submitTopup() {
@@ -1628,6 +1656,7 @@
       const note = document.getElementById('topupNote').value.trim();
       const fileInp = document.getElementById('topupFile');
       const file = fileInp?.files && fileInp.files[0];
+      if (!topupQuote) return showToast('ابتدا مبلغ فاکتور را دریافت کنید.');
       if (amt < 10000) return showToast('حداقل مبلغ شارژ ۱۰,۰۰۰ تومان است');
       if (topupMethod === 'usdt' && !note) return showToast('لطفاً هش تراکنش (0x...) را وارد کنید');
       if (topupMethod === 'card' && !note && !file) return showToast('عکس رسید یا کد پیگیری را وارد کنید');
@@ -1636,7 +1665,7 @@
       try {
         let photo_b64 = '';
         if (file && topupMethod === 'card') photo_b64 = await readFileAsDataUrl(file);
-        const res = await api('topup_submit', 'POST', { amount: amt, method: topupMethod, note, photo_b64, exact_usdt: topupExactUsdt, exact_toman: topupExactToman || null });
+        const res = await api('topup_submit', 'POST', { amount: amt, method: topupMethod, note, photo_b64, quote_id: topupQuote });
         document.getElementById('topupNote').value = '';
         if (fileInp) fileInp.value = '';
         document.getElementById('topupBox').style.display = 'none';

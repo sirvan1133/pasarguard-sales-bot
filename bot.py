@@ -485,40 +485,34 @@ def calc_price(
     }
 
 
-def generate_unique_card_amount(base_toman: int) -> int:
-    """Add a 3-digit random suffix (101..999) unique across the last 48 hours."""
-    cutoff = int(time.time()) - 48 * 3600
-    with orders_lock:
-        orders = load_json(ORDERS_PATH)
-        invs = load_json(INVOICES_PATH)
-        used = {
-            int(o.get("total_toman") or 0)
-            for o in orders.values()
-            if int(o.get("created_at") or 0) >= cutoff and o.get("pay_method") == "card"
-        }
-        used.update(
-            int(v.get("card_toman") or 0)
-            for v in invs.values()
-            if int(v.get("ts") or 0) >= cutoff and v.get("card_toman")
-        )
-    for _ in range(900):
-        candidate = base_toman + (101 + secrets.randbelow(899))
-        if candidate not in used:
-            return candidate
-    return base_toman + (101 + secrets.randbelow(899))
+PAYMENT_QUOTE_TTL = 48 * 3600
 
 
-def save_invoice(data: dict) -> str:
-    inv_id = secrets.token_hex(4).upper()
+def save_invoice(data: dict, *, card_base: int | None = None) -> str:
+    return save_payment_quote(data, card_base=card_base)[0]
+
+
+def save_payment_quote(data: dict, *, card_base: int | None = None) -> tuple[str, dict]:
+    now = int(time.time())
+    cutoff = now - PAYMENT_QUOTE_TTL
     with orders_lock:
         invs = load_json(INVOICES_PATH)
-        if len(invs) > 500:
-            oldest = sorted(invs.items(), key=lambda kv: kv[1].get("ts", 0))[:200]
-            for k, _ in oldest:
-                invs.pop(k, None)
-        invs[inv_id] = {**data, "ts": int(time.time())}
+        invs = {k: v for k, v in invs.items() if int(v.get("ts") or 0) >= cutoff}
+        inv_id = secrets.token_hex(12).upper()
+        while inv_id in invs:
+            inv_id = secrets.token_hex(12).upper()
+        invoice = {**data, "ts": now}
+        if card_base is not None:
+            used = {int(v.get("card_toman") or 0) for v in invs.values()}
+            used.update(int(o.get("total_toman") or 0) for o in load_json(ORDERS_PATH).values()
+                        if o.get("pay_method") in ("card", "card_miniapp") and int(o.get("created_at") or 0) >= cutoff)
+            available = [card_base + suffix for suffix in range(101, 1000) if card_base + suffix not in used]
+            if not available:
+                raise RuntimeError("مبلغ یکتای کارت در دسترس نیست. با پشتیبانی تماس بگیرید.")
+            invoice["card_toman"] = secrets.choice(available)
+        invs[inv_id] = invoice
         save_json(INVOICES_PATH, invs)
-    return inv_id
+        return inv_id, invoice
 
 
 def get_invoice(inv_id: str) -> dict | None:
@@ -541,7 +535,7 @@ def claim_invoice(inv_id: str) -> dict | None:
     with orders_lock:
         invs = load_json(INVOICES_PATH)
         inv = invs.get(inv_id)
-        if not inv or inv.get("paid"):
+        if not inv or inv.get("paid") or inv.get("cancelled"):
             return None
         inv["paid"] = True
         save_json(INVOICES_PATH, invs)
@@ -640,39 +634,43 @@ def validate_coupon(code: str, user_id: int) -> tuple[bool, str, float]:
         return True, "", float(pct_val or 0.0)
 
 
+def bsc_rpc(endpoint: str, method: str, params: list):
+    payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+    req = urllib.request.Request(endpoint, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=8) as response:
+        reply = json.load(response)
+    if "result" not in reply:
+        raise RuntimeError("BSC RPC returned no result")
+    return reply["result"]
+
+
 def verify_bsc_usdt_tx(
     tx_hash: str, expected_to: str, min_usdt: float, *, strict: bool = False
 ) -> tuple[bool, str, float]:
     """Verify a BSC BEP20 USDT transfer via public BSC JSON-RPC nodes."""
     to_norm = expected_to.strip().lower().removeprefix("0x")
-    payload = json.dumps({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "eth_getTransactionReceipt",
-        "params": [tx_hash],
-    }).encode("utf-8")
     receipt = None
-    rpc_ok = False
-    last_err = ""
+    rpc_used = None
     for rpc in BSC_RPC_URLS:
         try:
-            req = urllib.request.Request(
-                rpc,
-                data=payload,
-                headers={"Content-Type": "application/json", "User-Agent": "curl/8.5.0"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                res = json.loads(resp.read().decode("utf-8"))
-            if "result" in res:
-                rpc_ok = True
-                receipt = res.get("result")
+            receipt = bsc_rpc(rpc, "eth_getTransactionReceipt", [tx_hash])
+            if receipt:
+                rpc_used = rpc
                 break
-        except Exception as e:
-            last_err = str(e)
+        except (OSError, ValueError, RuntimeError):
+            continue
     if not receipt:
-        reason = "pending" if rpc_ok else (last_err or "rpc_error")
-        return False, f"تراکنش هنوز در شبکه یافت نشد یا در حال تایید است ({reason})", 0.0
+        return False, "تراکنش هنوز در شبکه یافت نشد؛ دوباره بررسی کنید", 0.0
+    try:
+        block_number = int(receipt["blockNumber"], 16)
+        latest = int(bsc_rpc(rpc_used, "eth_blockNumber", []), 16)
+        if latest - block_number + 1 < 12:
+            return False, "تراکنش هنوز به ۱۲ تأیید شبکه نرسیده است؛ دوباره بررسی کنید", 0.0
+        block = bsc_rpc(rpc_used, "eth_getBlockByNumber", [receipt["blockNumber"], False])
+        if not block or block.get("hash") != receipt.get("blockHash"):
+            return False, "بلاک تراکنش در شبکه تأیید نشد؛ دوباره بررسی کنید", 0.0
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        return False, "بررسی تأییدهای شبکه موقتاً ممکن نیست؛ دوباره تلاش کنید", 0.0
     if receipt.get("status") != "0x1":
         return False, "تراکنش در بلاک‌چین ناموفق (Failed) بوده است", 0.0
 
@@ -693,13 +691,10 @@ def verify_bsc_usdt_tx(
         return False, "انتقال USDT به آدرس ولت شما در این تراکنش پیدا نشد", 0.0
     units_per_usdt = 10**18
     matched_amount = matched_units / units_per_usdt
-    if strict:
-        numerator, denominator = Decimal(str(min_usdt)).as_integer_ratio()
-        underpaid = matched_units * denominator < numerator * units_per_usdt
-    else:
-        underpaid = matched_amount + 0.02 < min_usdt
-    if underpaid:
-        return False, f"مبلغ واریزی ({matched_amount:.2f} USDT) کمتر از مبلغ فاکتور ({min_usdt} USDT) است", matched_amount
+    numerator, denominator = Decimal(str(min_usdt)).as_integer_ratio()
+    if matched_units * denominator != numerator * units_per_usdt:
+        exact_paid = f"{matched_units // units_per_usdt}.{matched_units % units_per_usdt:018d}".rstrip("0").rstrip(".")
+        return False, f"مبلغ واریزی {exact_paid} USDT با مبلغ فاکتور {min_usdt} USDT برابر نیست. سفارش لغو شد؛ به پشتیبانی پیام بدهید.", matched_amount
     return True, "تایید شده روی شبکه BSC", round(matched_amount, 4)
 
 
@@ -1049,6 +1044,7 @@ def adjust_wallet_balance_at(users_path: Path, user_id: int, delta: int, note: s
     notify_low = False
     notify_grace_start = False
     notify_grace_expired = False
+    denied = False
     with users_file_lock(users_path):
         users = load_json(users_path)
         u = users.setdefault(uid, {"first_seen": now, "last_seen": now, "username": ""})
@@ -1062,26 +1058,30 @@ def adjust_wallet_balance_at(users_path: Path, user_id: int, delta: int, note: s
                 u["grace_started_at"] = now
                 notify_grace_start = True
             elif now - grace_start >= 86400:
-                notify_grace_expired = True
-                save_json(users_path, users)
-                return False, cur
+                notify_grace_expired = not bool(u.get("grace_expiry_notified"))
+                if notify_grace_expired:
+                    u["grace_expiry_notified"] = True
+                    save_json(users_path, users)
+                denied = True
         else:
             if delta > 0 and new_bal >= 0 and int(u.get("grace_started_at") or 0) > 0:
                 u["grace_started_at"] = 0
+                u.pop("grace_expiry_notified", None)
 
-        u["balance_toman"] = new_bal
-        if delta < 0 and users_path != USERS_PATH and 0 <= new_bal <= 200000:
-            last_alert = int(u.get("low_bal_alert_ts") or 0)
-            if now - last_alert >= 12 * 3600:
-                u["low_bal_alert_ts"] = now
-                notify_low = True
+        if not denied:
+            u["balance_toman"] = new_bal
+            if delta < 0 and users_path != USERS_PATH and 0 <= new_bal <= 200000:
+                last_alert = int(u.get("low_bal_alert_ts") or 0)
+                if now - last_alert >= 12 * 3600:
+                    u["low_bal_alert_ts"] = now
+                    notify_low = True
 
-        ledger_path = users_path.parent / "ledger.json"
-        ledger = load_json(ledger_path)
-        entries = ledger.get(uid, [])
-        entries.append({"ts": now, "delta": int(delta), "balance": new_bal, "note": note or ("شارژ" if delta > 0 else "برداشت")})
-        ledger[uid] = entries
-        save_wallet_write(users_path, users, ledger)
+            ledger_path = users_path.parent / "ledger.json"
+            ledger = load_json(ledger_path)
+            entries = ledger.get(uid, [])
+            entries.append({"ts": now, "delta": int(delta), "balance": new_bal, "note": note or ("شارژ" if delta > 0 else "برداشت")})
+            ledger[uid] = entries
+            save_wallet_write(users_path, users, ledger)
 
     if notify_grace_start or notify_grace_expired or notify_low:
         try:
@@ -1115,6 +1115,8 @@ def adjust_wallet_balance_at(users_path: Path, user_id: int, delta: int, note: s
                     )
         except Exception as e:
             log.warning("Balance alert failed for %s: %s", user_id, e)
+    if denied:
+        return False, cur
     return True, new_bal
 
 
@@ -1344,6 +1346,21 @@ def get_reseller(user_id: int) -> dict | None:
     with resellers_lock:
         rec = load_json(RESELLERS_PATH).get(str(user_id))
         return rec if (rec and rec.get("active")) else None
+
+
+def deactivate_reseller(user_id: int) -> None:
+    if user_id <= 0:
+        raise ValueError("آیدی نماینده نامعتبر است")
+    record = load_json(RESELLERS_PATH).get(str(user_id))
+    if record is None:
+        raise ValueError("نماینده پیدا نشد")
+    service = record.get("sub_bot_service")
+    if service:
+        expected = f"sales-bot-t-{user_id}.service"
+        if service != expected:
+            raise ValueError("سرویس نماینده معتبر نیست")
+        subprocess.run(["systemctl", "disable", "--now", expected], check=True, timeout=15)
+    set_reseller(user_id, active=False)
 
 
 def set_reseller(user_id: int, active: bool = True, price_per_gb: int | None = None) -> dict:
@@ -2441,7 +2458,7 @@ def show_invoice(
     qty = 1 if is_renew or not inv_id else int((get_invoice(inv_id) or {}).get("qty", 1))
     p = calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=coupon_pct, user_id=chat_id)
     if not inv_id:
-        rand_usdt = round(round(float(p["usdt_amount"]), 2) + random.randint(1001, 9999) / 1_000_000, 6)
+        quoted_usdt = max(0.01, float(p["usdt_amount"]))
         inv_id = save_invoice({
             "gb": gb,
             "user_id": chat_id,
@@ -2450,12 +2467,12 @@ def show_invoice(
             "target_username": target_username,
             "coupon_code": coupon_code,
             "coupon_pct": coupon_pct,
-            "usdt_amount": rand_usdt,
+            "usdt_amount": quoted_usdt,
         })
     else:
         inv_old = get_invoice(inv_id) or {}
-        rand_usdt = float(inv_old.get("usdt_amount") or round(round(float(p["usdt_amount"]), 2) + random.randint(1001, 9999) / 1_000_000, 6))
-    p["usdt_amount"] = rand_usdt
+        quoted_usdt = float(inv_old.get("usdt_amount") or max(0.01, float(p["usdt_amount"])))
+    p["usdt_amount"] = quoted_usdt
     title = f"🔄 <b>پیش‌فاکتور تمدید ({html.escape(target_username)})</b>" if is_renew else "🧾 <b>پیش‌فاکتور اشتراک جدید</b>"
     disc_lines = []
     if is_renew and p["discount_pct"] > 0:
@@ -2729,6 +2746,25 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
             p["total_toman"] = int(st["card_toman"])
         if pay_method == "usdt" and st.get("usdt_amount"):
             p["usdt_amount"] = float(st["usdt_amount"])
+            if st.get("quoted_total_toman") is not None:
+                p["total_toman"] = int(st["quoted_total_toman"])
+                p["usdt_rate"] = int(st["usdt_rate"])
+    if pay_method == "usdt":
+        if not re.fullmatch(r"0x[a-fA-F0-9]{64}", tx_key or ""):
+            user_states[user_id] = st
+            send_message(token, m["chat"]["id"], "هش معتبر تراکنش BEP20 را بفرستید.")
+            return
+        cfg = get_settings(env)
+        ok, message, paid_usdt = verify_bsc_usdt_tx(tx_key, cfg["usdt_bep20"], p["usdt_amount"], strict=True)
+        if not ok:
+            if paid_usdt > 0:
+                user_states.pop(user_id, None)
+                if st.get("payment_ref"):
+                    update_invoice(st["payment_ref"], {"cancelled": True})
+            else:
+                user_states[user_id] = st
+            send_message(token, m["chat"]["id"], html.escape(message))
+            return
     order_id = secrets.token_hex(4).upper()
 
     with orders_lock:
@@ -2760,6 +2796,17 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
                     )
                     return
 
+        payment_ref = st.get("payment_ref")
+        if payment_ref:
+            invoices = load_json(INVOICES_PATH)
+            payment = invoices.get(payment_ref)
+            if (not payment or payment.get("paid") or payment.get("cancelled")
+                    or time.time() - int(payment.get("ts") or 0) >= PAYMENT_QUOTE_TTL):
+                send_message(token, m["chat"]["id"], "فاکتور معتبر نیست؛ اگر پرداخت کرده‌اید به پشتیبانی پیام بدهید.")
+                return
+            payment["paid"] = True
+            save_json(INVOICES_PATH, invoices)
+
         order = {
             "id": order_id,
             "type": "topup" if is_topup else ("renew" if is_renew else "buy"),
@@ -2775,7 +2822,7 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
             "total_toman": p["total_toman"],
             "usdt_amount": p["usdt_amount"],
             "usdt_rate": p["usdt_rate"],
-            "status": "pending",
+            "status": "processing" if pay_method == "usdt" else "pending",
             "created_at": int(time.time()),
             "panel_username": target_username if is_renew else "",
             "sub_url": "",
@@ -2841,43 +2888,13 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
                     save_json(ORDERS_PATH, orders)
                 auto_note = f"\n⚠️ خطا در فعال‌سازی فوری: {html.escape(str(e))}"
 
-    # Automatic BSC BEP20 USDT verification when user submits a 0x... TxHash
-    auto_note = ""
-    if pay_method == "usdt" and re.fullmatch(r"0x[a-fA-F0-9]{64}", tx_key or ""):
-        cfg = get_settings(env)
-        ok, verify_msg, paid_usdt = verify_bsc_usdt_tx(tx_key, cfg["usdt_bep20"], p["usdt_amount"], strict=True)
-        if ok:
-            with orders_lock:
-                orders = load_json(ORDERS_PATH)
-                orders[order_id]["status"] = "processing"
-                save_json(ORDERS_PATH, orders)
-            try:
-                uname = fulfill_approved_order(token, env, order_id, order)
-                for adm_id in get_admin_ids(env):
-                    try:
-                        send_message(
-                            token,
-                            adm_id,
-                            f"⚡ <b>تایید خودکار تتر (BEP20) — #{order_id}</b>\n\n"
-                            f"👤 کاربر: <code>{user_id}</code> (@{html.escape(username)})\n"
-                            f"📦 پلن: <b>{gb} گیگ / {months} ماه</b>\n"
-                            f"🪙 واریزی تاییدشده: <code>{paid_usdt} USDT</code>\n"
-                            f"🆔 اکانت: <code>{html.escape(uname)}</code>",
-                        )
-                    except Exception:
-                        pass
-                return
-            except Exception as e:
-                with orders_lock:
-                    orders = load_json(ORDERS_PATH)
-                    if orders.get(order_id, {}).get("status") != "processing":
-                        log.exception("Order %s failed after leaving processing", order_id)
-                        return
-                    orders[order_id]["status"] = "pending"
-                    save_json(ORDERS_PATH, orders)
-                auto_note = f"\n⚠️ خطا در ساخت خودکار پس از تایید BSC: {html.escape(str(e))}"
-        else:
-            auto_note = f"\n🔍 بررسی خودکار BSC: {html.escape(verify_msg)}"
+    if pay_method == "usdt":
+        try:
+            fulfill_approved_order(token, env, order_id, order)
+        except Exception:
+            log.exception("Verified USDT order needs review")
+            send_message(token, m["chat"]["id"], f"پرداخت سفارش #{order_id} تأیید شد و تحویل آن نیازمند بررسی پشتیبانی است.")
+        return
 
     send_message(
         token,
@@ -3344,7 +3361,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             user_states.pop(user_id, None)
             amt = int(clean)
             rate = get_usdt_toman_rate()
-            usdt_amt = round(amt / rate, 2)
+            usdt_amt = max(0.01, round(amt / rate, 2))
             card_lbl = "💳 شارژ کارت‌به‌کارت"
             kb = {
                 "inline_keyboard": [
@@ -4528,10 +4545,12 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         if method == "usdt" and str(cfg["usdt_bep20"]).lower().startswith("0x000000000"):
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "آدرس تتر هنوز توسط مدیریت تنظیم نشده است", "show_alert": True})
             return
-        card_amt = generate_unique_card_amount(amt) if method == "card" else amt
+        payment_ref, quote = save_payment_quote({"user_id": user_id, "method": method}, card_base=amt if method == "card" else None)
+        card_amt = quote.get("card_toman", amt)
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         user_states[user_id] = {
             "step": "await_receipt",
+            "payment_ref": payment_ref,
             "is_topup": True,
             "topup_toman": amt,
             "card_toman": card_amt,
@@ -4768,13 +4787,14 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         if method == "usdt" and str(cfg["usdt_bep20"]).lower().startswith("0x000000000"):
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "آدرس تتر هنوز توسط مدیریت تنظیم نشده است", "show_alert": True})
             return
-        card_amt = inv.get("card_toman") or (generate_unique_card_amount(p["total_toman"]) if method == "card" else p["total_toman"])
-        usdt_amt = float(inv.get("usdt_amount") or round(round(float(p["usdt_amount"]), 2) + random.randint(1001, 9999) / 1_000_000, 6))
-        if method == "card" and not inv.get("card_toman"):
-            update_invoice(inv_id, {"card_toman": card_amt})
+        payment_ref, quote = save_payment_quote({"user_id": user_id, "method": method},
+                                                card_base=p["total_toman"] if method == "card" else None)
+        card_amt = quote.get("card_toman", p["total_toman"])
+        usdt_amt = max(0.01, float(p["usdt_amount"]))
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         user_states[user_id] = {
             "step": "await_receipt",
+            "payment_ref": payment_ref,
             "gb": gb,
             "months": months,
             "pay_method": method,
@@ -4782,6 +4802,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             "coupon_code": coupon_code,
             "coupon_pct": coupon_pct,
             "card_toman": card_amt,
+            "quoted_total_toman": p["total_toman"],
+            "usdt_rate": p["usdt_rate"],
             "usdt_amount": usdt_amt,
         }
         if method == "card":
@@ -4798,8 +4820,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             txt = (
                 "🪙 <b>پرداخت تتر (شبکه BEP20 / BSC — تایید خودکار)</b>\n\n"
                 f"آدرس ولت BEP20:\n<code>{html.escape(str(cfg['usdt_bep20']))}</code>\n\n"
-                f"مبلغ دقیق و یکتا: <code>{usdt_amt:.6f}</code> USDT\n"
-                "<i>(ارقام انتهایی رندوم برای شناسایی دقیق تراکنش شماست)</i>\n"
+                f"مبلغ دقیق: <code>{usdt_amt:.2f}</code> USDT\n"
+                "<i>(در صورت واریز کمتر یا بیشتر، به پشتیبانی پیام بدهید)</i>\n"
                 f"(معادل {p['total_toman']:,} تومان با نرخ {p['usdt_rate']:,})\n\n"
                 "⚡ پس از انتقال، <b>فقط هش تراکنش (0x...) یا لینک تراکنش</b> را بفرستید تا بلافاصله تایید شود:"
             )
@@ -5080,11 +5102,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             except Exception:
                 pass
         else:
-            with resellers_lock:
-                svc = load_json(RESELLERS_PATH).get(str(t_uid), {}).get("sub_bot_service")
-            if svc:
-                subprocess.run(["systemctl", "disable", "--now", svc], check=False, timeout=15)
-            set_reseller(t_uid, active=False)
+            deactivate_reseller(t_uid)
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "🚫 نمایندگی لغو شد"})
             show_admin_panel(token, chat_id, env, message_id=msg_id)
         return
@@ -5558,6 +5576,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 return
             if order["status"] != "pending":
                 tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"قبلاً {order['status']} شده است", "show_alert": True})
+                return
+            if action == "adm_ok" and order.get("pay_method") in ("usdt", "usdt_miniapp"):
+                tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "پرداخت تتر باید روی شبکه تأیید شود", "show_alert": True})
                 return
             if action == "adm_no":
                 order["status"] = "rejected"

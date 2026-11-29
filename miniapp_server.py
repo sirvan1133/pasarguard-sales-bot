@@ -910,6 +910,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     o = orders.get(oid)
                     if not o or o.get("status") != "pending":
                         return self._send_json(404, {"error": "سفارش معلق یافت نشد"})
+                    if act == "ok" and o.get("pay_method") in ("usdt", "usdt_miniapp"):
+                        return self._send_json(409, {"error": "پرداخت تتر باید روی شبکه تأیید شود"})
                     if act == "no":
                         o["status"] = "rejected"
                         bot.save_json(bot.ORDERS_PATH, orders)
@@ -1114,7 +1116,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 t_uid = int(body.get("user_id") or 0)
                 if t_uid <= 0:
                     return self._send_json(400, {"error": "آیدی نامعتبر است"})
-                bot.set_reseller(t_uid, active=False)
+                bot.deactivate_reseller(t_uid)
                 return self._send_json(200, {"message": f"🗑 نماینده {t_uid} غیرفعال و حذف شد"})
             if path == "/vpnapp/api/admin/reseller_users_status":
                 try:
@@ -1151,7 +1153,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(200, {"message": "🔄 آپدیت از گیت‌هاب انجام شد و سرویس‌ها در حال ری‌استارت هستند"})
             return self._send_json(404, {"error": "Not found"})
 
-        if is_demo and path in ("/vpnapp/api/buy_wallet", "/vpnapp/api/submit_receipt", "/vpnapp/api/trial", "/vpnapp/api/transfer", "/vpnapp/api/topup_submit"):
+        if is_demo and path in ("/vpnapp/api/payment_quote", "/vpnapp/api/buy_wallet", "/vpnapp/api/submit_receipt", "/vpnapp/api/trial", "/vpnapp/api/transfer", "/vpnapp/api/topup_submit"):
             return self._send_json(200, {"ok": True, "message": "🧪 این عملیات در حالت تست و نمایشی شبیه‌سازی شد (تغییری در سرور واقعی ثبت نشد)."})
 
         if is_demo and path in ("/vpnapp/api/reseller_apply", "/vpnapp/api/reseller_sub_delete"):
@@ -1283,6 +1285,50 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 )
             return self._send_json(200, {"message": f"{ok_cnt} سرویس با موفقیت ساخته شد", "balance": new_bal})
 
+        if path == "/vpnapp/api/payment_quote":
+            method = str(body.get("method") or "")
+            kind = str(body.get("kind") or "")
+            if method not in ("card", "usdt") or kind not in ("buy", "topup"):
+                return self._send_json(400, {"error": "روش پرداخت یا نوع سفارش نامعتبر است"})
+            if kind == "buy":
+                if uid not in bot.get_admin_ids(env) and bot.get_settings(env).get("maintenance_mode"):
+                    return self._send_json(503, {"error": "فروش موقتاً غیرفعال است"})
+                if not bot.check_force_join(token, env, uid, uid, notify=False):
+                    return self._send_json(403, {"error": "عضویت در کانال برای خرید لازم است"})
+                gb = max(1, min(5000, int(body.get("gb") or 30)))
+                months = max(1, min(24, int(body.get("months") or 1)))
+                target = str(body.get("target_username") or "").strip()
+                if target and not bot.owns_subscription(bot.load_json(bot.ORDERS_PATH), uid, target):
+                    return self._send_json(403, {"error": "اشتراک متعلق به این حساب نیست"})
+                ok_lim, msg_lim = bot.check_reseller_gb_limit(env, uid, gb)
+                if not ok_lim:
+                    return self._send_json(400, {"error": msg_lim})
+                if (bot.get_reseller(uid) or bot.is_tenant_bot(env)) and months > bot.get_reseller_max_months(env, uid):
+                    return self._send_json(400, {"error": "مدت اشتراک بیش از سقف نماینده است"})
+                coupon = str(body.get("coupon") or "").strip().upper()
+                pct = 0.0
+                if coupon:
+                    ok, msg, pct = bot.validate_coupon(coupon, uid)
+                    if not ok:
+                        return self._send_json(400, {"error": msg})
+                price = bot.calc_price(gb, months, env=env, is_renew=bool(target), coupon_pct=pct, user_id=uid)
+                amount = int(price["total_toman"])
+                rate = price["usdt_rate"]
+                extra = {"gb": gb, "months": months, "target_username": target, "coupon": coupon, "coupon_pct": pct}
+            else:
+                amount = int(body.get("amount") or 0)
+                if amount < 10000:
+                    return self._send_json(400, {"error": "حداقل شارژ ۱۰٬۰۰۰ تومان است"})
+                rate = bot.get_usdt_toman_rate() if method == "usdt" else 0
+                extra = {}
+            quote_id, invoice = bot.save_payment_quote({
+                **extra, "kind": kind, "user_id": uid, "method": method,
+                "total_toman": amount, "usdt_amount": max(0.01, round(amount / rate, 2)) if rate else 0,
+                "usdt_rate": rate,
+            }, card_base=amount if method == "card" else None)
+            return self._send_json(200, {"quote_id": quote_id, "card_toman": invoice.get("card_toman"),
+                                         "usdt_amount": invoice["usdt_amount"], "usdt_rate": rate})
+
         if path == "/vpnapp/api/create_order":
             gb = max(1, min(5000, int(body.get("gb") or 30)))
             months = max(1, min(24, int(body.get("months") or 1)))
@@ -1349,16 +1395,16 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 ok_c, err_c, cpct = bot.validate_coupon(coupon, uid)
                 if not ok_c:
                     return self._send_json(400, {"error": err_c})
-            p = bot.calc_price(gb, months, env=env, is_renew=bool(target_un), coupon_pct=cpct, user_id=uid)
-            if method == "usdt":
-                p["usdt_amount"] = max(0.01, float(p["usdt_amount"]))
-            elif method == "card" and body.get("exact_toman"):
-                try:
-                    cand_tmn = int(body["exact_toman"])
-                    if int(p["total_toman"]) <= cand_tmn <= int(p["total_toman"]) + 9999:
-                        p["total_toman"] = cand_tmn
-                except Exception:
-                    pass
+            quote_id = str(body.get("quote_id") or "")
+            quote = bot.get_invoice(quote_id)
+            if (not quote or quote.get("paid") or quote.get("cancelled") or quote.get("kind") != "buy"
+                    or quote.get("user_id") != uid or quote.get("method") != method
+                    or time.time() - quote["ts"] >= bot.PAYMENT_QUOTE_TTL
+                    or (quote.get("gb"), quote.get("months"), quote.get("target_username"), quote.get("coupon"), quote.get("coupon_pct"))
+                    != (gb, months, target_un, coupon, cpct)):
+                return self._send_json(409, {"error": "فاکتور معتبر نیست؛ مبلغ جدید بگیرید یا به پشتیبانی پیام بدهید"})
+            p = {"total_toman": quote["card_toman"] if method == "card" else quote["total_toman"],
+                 "usdt_amount": quote["usdt_amount"]}
             oid = secrets.token_hex(4).upper()
             with bot.orders_lock:
                 orders = bot.load_json(bot.ORDERS_PATH)
@@ -1376,9 +1422,14 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         return self._send_json(400, {"error": "این تراکنش قبلاً ثبت و استفاده شده است"})
             if method == "usdt":
                 cfg = bot.get_settings(env)
-                ok_tx, reason_tx, _ = bot.verify_bsc_usdt_tx(
+                ok_tx, reason_tx, observed = bot.verify_bsc_usdt_tx(
                     tx_hash, str(cfg.get("usdt_bep20") or ""), p["usdt_amount"], strict=True,
                 )
+                if observed > 0 and not ok_tx:
+                    bot.update_invoice(quote_id, {"cancelled": True})
+                    return self._send_json(400, {"error": reason_tx})
+                if ok_tx and not bot.claim_invoice(quote_id):
+                    return self._send_json(409, {"error": "این فاکتور قبلاً ثبت شده است"})
                 if ok_tx:
                     rev_owner = bot.get_revenue_owner_uid(env)
                     if rev_owner and str(uid) != str(rev_owner):
@@ -1441,6 +1492,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 if "شبکه" not in reason_tx and "خطا" not in reason_tx:
                     return self._send_json(400, {"error": f"❌ {reason_tx}"})
                 return self._send_json(503, {"error": "تراکنش هنوز در شبکه تایید نشده است. لطفاً دوباره تلاش کنید."})
+            if not bot.claim_invoice(quote_id):
+                return self._send_json(409, {"error": "این فاکتور قبلاً ثبت شده است"})
             if method == "card" and bot.is_card_instant_eligible(env, uid, oid):
                 with bot.orders_lock:
                     orders = bot.load_json(bot.ORDERS_PATH)
@@ -1659,21 +1712,14 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if method == "card" and not note and not photo_b64:
                 return self._send_json(400, {"error": "لطفاً عکس رسید یا کد پیگیری را وارد کنید"})
             cfg = bot.get_settings(env)
-            try:
-                rate = bot.get_usdt_toman_rate()
-            except RuntimeError:
-                return self._send_json(503, {"error": "نرخ معتبر تتر در دسترس نیست"})
-            usdt_amt = round(amt / rate, 2)
-            if method == "usdt":
-                usdt_amt = max(0.01, usdt_amt)
-            pay_tmn = amt
-            if method == "card" and body.get("exact_toman"):
-                try:
-                    cand_tmn = int(body["exact_toman"])
-                    if amt <= cand_tmn <= amt + 9999:
-                        pay_tmn = cand_tmn
-                except Exception:
-                    pass
+            quote_id = str(body.get("quote_id") or "")
+            quote = bot.get_invoice(quote_id)
+            if (not quote or quote.get("paid") or quote.get("cancelled") or quote.get("kind") != "topup"
+                    or quote.get("user_id") != uid or quote.get("method") != method or quote.get("total_toman") != amt
+                    or time.time() - quote["ts"] >= bot.PAYMENT_QUOTE_TTL):
+                return self._send_json(409, {"error": "فاکتور معتبر نیست؛ مبلغ جدید بگیرید یا به پشتیبانی پیام بدهید"})
+            usdt_amt = quote["usdt_amount"]
+            pay_tmn = quote["card_toman"] if method == "card" else amt
             oid = secrets.token_hex(4).upper()
             with bot.orders_lock:
                 orders = bot.load_json(bot.ORDERS_PATH)
@@ -1689,9 +1735,14 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     if _has_usdt_transaction(orders, tx_hash):
                         return self._send_json(400, {"error": "این تراکنش قبلاً ثبت و استفاده شده است"})
             if method == "usdt":
-                ok_tx, reason_tx, _ = bot.verify_bsc_usdt_tx(
+                ok_tx, reason_tx, observed = bot.verify_bsc_usdt_tx(
                     tx_hash, str(cfg.get("usdt_bep20") or ""), usdt_amt, strict=True,
                 )
+                if observed > 0 and not ok_tx:
+                    bot.update_invoice(quote_id, {"cancelled": True})
+                    return self._send_json(400, {"error": reason_tx})
+                if ok_tx and not bot.claim_invoice(quote_id):
+                    return self._send_json(409, {"error": "این فاکتور قبلاً ثبت شده است"})
                 if ok_tx:
                     rev_owner = bot.get_revenue_owner_uid(env)
                     if rev_owner and str(uid) != str(rev_owner):
@@ -1724,6 +1775,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 if "شبکه" not in reason_tx and "خطا" not in reason_tx:
                     return self._send_json(400, {"error": f"❌ {reason_tx}"})
                 return self._send_json(503, {"error": "تراکنش هنوز در شبکه تایید نشده است. لطفاً دوباره تلاش کنید."})
+            if not bot.claim_invoice(quote_id):
+                return self._send_json(409, {"error": "این فاکتور قبلاً ثبت شده است"})
             with bot.orders_lock:
                 orders = bot.load_json(bot.ORDERS_PATH)
                 orders[oid] = {

@@ -2,8 +2,9 @@
 set -euo pipefail
 
 INSTALL_DIR="/opt/sales-bot"
-REPO_RAW="https://raw.githubusercontent.com/sirvan1133/pasarguard-sales-bot/main"
+REPO_RAW="https://raw.githubusercontent.com/sirvan1133/pasarguard-sales-bot"
 SERVICE_FILE="/etc/systemd/system/sales-bot.service"
+MINIAPP_SERVICE_FILE="/etc/systemd/system/sales-miniapp.service"
 
 if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
   echo "❌ Please run as root (or with sudo)."
@@ -41,10 +42,26 @@ apt-get install -y -qq python3 qrencode curl
 mkdir -p "$INSTALL_DIR"
 chmod 700 "$INSTALL_DIR"
 
-echo "⬇️ Downloading bot.py..."
+INSTALL_REF="${SALES_INSTALL_COMMIT:-}"
+if [[ -z "$INSTALL_REF" ]]; then
+  INSTALL_REF="$(curl -fsSL https://api.github.com/repos/sirvan1133/pasarguard-sales-bot/commits/main |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])')"
+fi
+if [[ ! "$INSTALL_REF" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "Invalid sales bot commit identifier" >&2
+  exit 1
+fi
+REPO_RAW="$REPO_RAW/$INSTALL_REF"
+
+echo "⬇️ Downloading bot and Mini App..."
+mkdir -p "$INSTALL_DIR/webapp"
+curl -fsSL "$REPO_RAW/miniapp_server.py" -o "$INSTALL_DIR/miniapp_server.py"
+for asset in index.html site.html v2rayng.png v2box.png streisand.svg; do
+  curl -fsSL "$REPO_RAW/webapp/$asset" -o "$INSTALL_DIR/webapp/$asset"
+done
 curl -fsSL "$REPO_RAW/bot.py" -o "$INSTALL_DIR/bot.py"
 chmod 700 "$INSTALL_DIR/bot.py"
-python3 -m py_compile "$INSTALL_DIR/bot.py"
+python3 -m py_compile "$INSTALL_DIR/bot.py" "$INSTALL_DIR/miniapp_server.py"
 
 if [[ -f "$INSTALL_DIR/.env" ]]; then
   echo "ℹ️ Existing $INSTALL_DIR/.env found — updating BOT_TOKEN and ADMIN_IDS only..."
@@ -88,9 +105,27 @@ User=root
 WantedBy=multi-user.target
 EOF
 
+cat > "$MINIAPP_SERVICE_FILE" <<EOF
+[Unit]
+Description=PasarGuard Telegram Mini App
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=$INSTALL_DIR
+ExecStart=/usr/bin/python3 $INSTALL_DIR/miniapp_server.py
+Restart=always
+RestartSec=5
+User=root
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 systemctl daemon-reload
-systemctl enable sales-bot.service
-systemctl restart sales-bot.service
+systemctl enable sales-bot.service sales-miniapp.service
+systemctl restart sales-bot.service sales-miniapp.service
 sleep 2
 
 echo ""
@@ -100,3 +135,5 @@ echo ""
 echo "📌 Next steps:"
 echo "  1. If this is a fresh server, set PANEL_URL, PANEL_USER, PANEL_PASS in $INSTALL_DIR/.env and run: systemctl restart sales-bot.service"
 echo "  2. Card number, wallet address, prices, discounts, and trial settings can all be configured inside Telegram via 👑 پنل ادمین."
+
+echo "  3. For public Mini App access, configure an HTTPS reverse proxy for /vpnapp/ to http://127.0.0.1:8765 and set MINIAPP_URL in the bot environment."
