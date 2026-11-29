@@ -145,6 +145,7 @@
     .hero-tile.blue { background: var(--grad); color: #fff; box-shadow: 0 12px 26px -12px var(--accent); }
     .hero-tile.dark { background: var(--card); border: 1px solid var(--card-border); backdrop-filter: blur(14px); color: #fff; }
     .hero-tile .tile-ico { font-size: 28px; }
+    .hero-renew { grid-column: 1 / -1; }
     .sec-hdr { font-size: 13.5px; font-weight: 800; margin: 14px 4px 10px; display: flex; align-items: center; gap: 6px; }
     .hero-card::after {
       content: ''; position: absolute; top: -40%; left: -40%; width: 60%; height: 180%;
@@ -471,6 +472,7 @@
           <div class="tile-ico">🗄️</div>
           <div>سرویس‌های من</div>
         </div>
+        <button type="button" class="btn hero-renew" onclick="goTab('subs'); document.getElementById('renewLinkInput').focus()">🔄 تمدید سرویس</button>
       </div>
 
       <div class="sec-hdr">📊 آمار و عملکرد شما</div>
