@@ -2002,11 +2002,12 @@ def restore_from_backup_zip(zip_path: Path, data_dir: Path, bot_script: Path) ->
     return restored_files, services_started
 
 
-def build_sales_report(start_ts: int, end_ts: int, title: str) -> str:
+def build_sales_report(start_ts: int, end_ts: int, title: str, admin_id: int) -> str:
     orders = load_json(ORDERS_PATH)
     users = load_json(USERS_PATH)
     buys, renews, topups = 0, 0, 0
-    total_tmn, total_usdt = 0, 0.0
+    total_tmn = get_sales_wallet_balance(admin_id) + get_wallet_balance(admin_id)
+    total_usdt = 0.0
     for o in orders.values():
         if o.get("status") != "approved":
             continue
@@ -2014,13 +2015,14 @@ def build_sales_report(start_ts: int, end_ts: int, title: str) -> str:
         if not (start_ts <= ts < end_ts):
             continue
         otype = o.get("type", "buy")
+        if otype == "topup" and o.get("pay_method") in ("admin_manual", "admin_miniapp"):
+            continue
         if otype == "topup":
             topups += 1
         elif otype == "renew":
             renews += 1
         else:
             buys += 1
-        total_tmn += int(o.get("total_toman") or 0)
         if o.get("pay_method") == "usdt":
             total_usdt += float(o.get("usdt_amount") or 0)
     trials = sum(1 for u in users.values() if start_ts <= int(u.get("last_trial_at") or 0) < end_ts)
@@ -5091,7 +5093,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         tehran_now = now_utc + timedelta(hours=3, minutes=30)
         tehran_midnight = tehran_now.replace(hour=0, minute=0, second=0, microsecond=0)
         start_ts = int((tehran_midnight - timedelta(hours=3, minutes=30)).timestamp())
-        rep = build_sales_report(start_ts, int(time.time()) + 1, f"گزارش فروش امروز ({tehran_now.strftime('%Y-%m-%d')})")
+        rep = build_sales_report(start_ts, int(time.time()) + 1, f"گزارش فروش امروز ({tehran_now.strftime('%Y-%m-%d')})", user_id)
         send_message(token, chat_id, rep, env=env, user_id=user_id)
         return
 
@@ -5820,9 +5822,9 @@ def backup_and_report_loop(token: str, env: dict[str, str]) -> None:
             if tehran_now.hour == 23 and tehran_now.minute >= 50 and last_rep != today_str:
                 tehran_midnight = tehran_now.replace(hour=0, minute=0, second=0, microsecond=0)
                 start_ts = int((tehran_midnight - timedelta(hours=3, minutes=30)).timestamp())
-                rep = build_sales_report(start_ts, now_ts + 1, f"گزارش فروش شبانه ({today_str})")
                 for adm_id in get_admin_ids(env):
                     try:
+                        rep = build_sales_report(start_ts, now_ts + 1, f"گزارش فروش شبانه ({today_str})", adm_id)
                         send_message(token, adm_id, rep)
                     except Exception:
                         pass
