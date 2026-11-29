@@ -134,18 +134,17 @@
       box-shadow: var(--sh);
     }
     .hero-card .muted { color: rgba(238,242,255,0.82); }
-    .hero-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
+    .hero-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin-bottom: 16px; }
     .hero-tile {
-      border-radius: 20px; padding: 20px 12px; text-align: center; cursor: pointer;
+      border: 1px solid transparent; border-radius: 12px; min-height: 78px; padding: 8px 3px; text-align: center; cursor: pointer; font-family: inherit;
       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
-      font-size: 14px; font-weight: 800; transition: transform .2s cubic-bezier(.2,.8,.2,1);
+      font-size: 11px; font-weight: 800; transition: transform .2s cubic-bezier(.2,.8,.2,1);
       position: relative; overflow: hidden;
     }
     .hero-tile:active { transform: scale(0.94); }
     .hero-tile.blue { background: var(--grad); color: #fff; box-shadow: 0 12px 26px -12px var(--accent); }
     .hero-tile.dark { background: var(--card); border: 1px solid var(--card-border); backdrop-filter: blur(14px); color: #fff; }
-    .hero-tile .tile-ico { font-size: 28px; }
-    .hero-renew { grid-column: 1 / -1; }
+    .hero-tile .tile-ico { font-size: 22px; }
     .sec-hdr { font-size: 13.5px; font-weight: 800; margin: 14px 4px 10px; display: flex; align-items: center; gap: 6px; }
     .hero-card::after {
       content: ''; position: absolute; top: -40%; left: -40%; width: 60%; height: 180%;
@@ -498,15 +497,18 @@
       <div id="noticeBanner" class="card notice-banner" style="display:none"></div>
 
       <div class="hero-tiles">
-        <div class="hero-tile blue" onclick="goTab('shop')">
-          <div class="tile-ico">🛒</div>
-          <div>خرید سرویس</div>
-        </div>
-        <div class="hero-tile dark" onclick="goTab('subs')">
-          <div class="tile-ico">🗄️</div>
-          <div>سرویس‌های من</div>
-        </div>
-        <button type="button" class="btn hero-renew" onclick="goTab('subs'); document.getElementById('renewLinkInput').focus()">🔄 تمدید سرویس</button>
+        <button type="button" class="hero-tile blue" onclick="goTab('shop')">
+          <span class="tile-ico" aria-hidden="true">🛒</span>
+          <span>خرید سرویس</span>
+        </button>
+        <button type="button" class="hero-tile dark" onclick="goTab('subs')">
+          <span class="tile-ico" aria-hidden="true">🗄️</span>
+          <span>سرویس‌های من</span>
+        </button>
+        <button type="button" class="hero-tile dark" onclick="goTab('subs'); document.getElementById('renewLinkInput').focus()">
+          <span class="tile-ico" aria-hidden="true">🔄</span>
+          <span>تمدید سرویس</span>
+        </button>
       </div>
 
       <div class="sec-hdr">📊 آمار و عملکرد شما</div>
