@@ -116,14 +116,6 @@ def _safe_usdt_rate() -> int:
         return 100000
 
 
-def _has_usdt_transaction(orders: dict, tx_hash: str) -> bool:
-    return any(
-        str(order.get("tx_hash") or "").lower() == tx_hash
-        or str(order.get("tx_key") or "").lower() == tx_hash
-        for order in orders.values()
-    )
-
-
 def _decode_b64_tmp_photo(photo_b64: str) -> Path | None:
     if not photo_b64:
         return None
@@ -300,7 +292,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             cfg = bot.get_settings(env)
             return self._send_json(200, {
                 "total_toman": int(p["total_toman"]),
-                "usdt_amount": max(0.01, float(p["usdt_amount"])),
+                "usdt_amount": p["usdt_amount"],
                 "usdt_rate": _safe_usdt_rate(),
                 "notice_banner": str(cfg.get("notice_banner") or ""),
                 "trial_enabled": bool(cfg.get("trial_enabled", True)),
@@ -898,10 +890,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 except Exception as e:
                     with bot.orders_lock:
                         orders = bot.load_json(bot.ORDERS_PATH)
-                        current = orders.get(oid)
-                        # A top-up may already have changed the wallet when fulfillment fails.
-                        if current and current.get("status") == "processing" and o.get("type") != "topup":
-                            current["status"] = "pending"
+                        if oid in orders:
+                            orders[oid]["status"] = "pending"
                             bot.save_json(bot.ORDERS_PATH, orders)
                     return self._send_json(500, {"error": f"خطا در تایید سفارش: {e}"})
                 return self._send_json(200, {"message": f"✅ سفارش #{oid} تایید شد ({res_lbl})"})
@@ -1337,8 +1327,13 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 if not ok_c:
                     return self._send_json(400, {"error": err_c})
             p = bot.calc_price(gb, months, env=env, is_renew=bool(target_un), coupon_pct=cpct, user_id=uid)
-            if method == "usdt":
-                p["usdt_amount"] = max(0.01, float(p["usdt_amount"]))
+            if method == "usdt" and body.get("exact_usdt"):
+                try:
+                    cand_usdt = round(float(body["exact_usdt"]), 6)
+                    if float(p["usdt_amount"]) <= cand_usdt <= float(p["usdt_amount"]) + 0.02:
+                        p["usdt_amount"] = cand_usdt
+                except Exception:
+                    pass
             elif method == "card" and body.get("exact_toman"):
                 try:
                     cand_tmn = int(body["exact_toman"])
@@ -1359,36 +1354,14 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     if not m_tx:
                         return self._send_json(400, {"error": "لطفاً هش معتبر تراکنش BEP20 (شروع با 0x...) را وارد کنید"})
                     tx_hash = m_tx.group(0).lower()
-                    if _has_usdt_transaction(orders, tx_hash):
+                    if any(str(o.get("tx_hash") or "").lower() == tx_hash or str(o.get("tx_key") or "").lower() == tx_hash for o in orders.values()):
                         return self._send_json(400, {"error": "این تراکنش قبلاً ثبت و استفاده شده است"})
             if method == "usdt":
                 cfg = bot.get_settings(env)
-                ok_tx, reason_tx, _ = bot.verify_bsc_usdt_tx(
-                    tx_hash, str(cfg.get("usdt_bep20") or ""), p["usdt_amount"], strict=True,
-                )
+                ok_tx, reason_tx, _ = bot.verify_bsc_usdt_tx(tx_hash, str(cfg.get("usdt_bep20") or ""), float(p["usdt_amount"]))
                 if ok_tx:
-                    rev_owner = bot.get_revenue_owner_uid(env)
-                    if rev_owner and str(uid) != str(rev_owner):
-                        bot.get_sales_wallet_balance(rev_owner, initialize=True)
-                    with bot.orders_lock:
-                        orders = bot.load_json(bot.ORDERS_PATH)
-                        if _has_usdt_transaction(orders, tx_hash):
-                            return self._send_json(400, {"error": "این تراکنش قبلاً ثبت و استفاده شده است"})
-                        orders[oid] = {
-                            "id": oid, "user_id": uid, "username": u.get("username", ""),
-                            "type": "renew" if target_un else "buy", "target_username": target_un,
-                            "gb": gb, "months": months, "total_toman": int(p["total_toman"]),
-                            "usdt_amount": p["usdt_amount"], "pay_method": "usdt_miniapp",
-                            "status": "processing", "tx_hash": tx_hash, "tx_key": tx_hash,
-                            "created_at": int(time.time()),
-                        }
-                        bot.save_json(bot.ORDERS_PATH, orders)
                     ok_up, err_up = bot.charge_upstream_chain(bot.DATA_DIR, gb, note=f"فروش تتر مینی‌اپ {uid} ({gb}GB)")
                     if not ok_up:
-                        with bot.orders_lock:
-                            orders = bot.load_json(bot.ORDERS_PATH)
-                            orders.pop(oid, None)
-                            bot.save_json(bot.ORDERS_PATH, orders)
                         return self._send_json(400, {"error": err_up})
                     try:
                         if target_un:
@@ -1402,8 +1375,18 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         return self._send_json(500, {"error": f"تراکنش تایید شد اما خطای پنل رخ داد: {e}"})
                     with bot.orders_lock:
                         orders = bot.load_json(bot.ORDERS_PATH)
-                        orders[oid].update(status="approved", panel_username=uname, sub_url=sub_url)
+                        if any(str(o.get("tx_hash") or "").lower() == tx_hash or str(o.get("tx_key") or "").lower() == tx_hash for o in orders.values()):
+                            return self._send_json(400, {"error": "این تراکنش قبلاً ثبت و استفاده شده است"})
+                        orders[oid] = {
+                            "id": oid, "user_id": uid, "username": u.get("username", ""),
+                            "type": "renew" if target_un else "buy", "target_username": target_un,
+                            "gb": gb, "months": months, "total_toman": int(p["total_toman"]),
+                            "usdt_amount": p["usdt_amount"], "pay_method": "usdt_miniapp",
+                            "status": "approved", "tx_hash": tx_hash, "tx_key": tx_hash,
+                            "panel_username": uname, "sub_url": sub_url, "created_at": int(time.time()),
+                        }
                         bot.save_json(bot.ORDERS_PATH, orders)
+                    rev_owner = bot.get_revenue_owner_uid(env)
                     if rev_owner and str(uid) != str(rev_owner):
                         bot.add_sales_wallet_balance(rev_owner, int(p["total_toman"]), note=f"فروش تتر مینی‌اپ #{oid} ({uname})", exclude_order_id=oid)
                     if coupon:
@@ -1418,27 +1401,24 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     return self._send_json(200, {"ok": True, "auto_approved": True, "order_id": oid, "message": f"✅ تراکنش تایید و سرویس {uname} فوری فعال شد!"})
                 if "شبکه" not in reason_tx and "خطا" not in reason_tx:
                     return self._send_json(400, {"error": f"❌ {reason_tx}"})
-                return self._send_json(503, {"error": "تراکنش هنوز در شبکه تایید نشده است. لطفاً دوباره تلاش کنید."})
             if method == "card" and bot.is_card_instant_eligible(env, uid, oid):
-                with bot.orders_lock:
-                    orders = bot.load_json(bot.ORDERS_PATH)
-                    orders[oid] = {
-                        "id": oid,
-                        "user_id": uid,
-                        "username": u.get("username", ""),
-                        "type": "renew" if target_un else "buy",
-                        "target_username": target_un,
-                        "gb": gb,
-                        "months": months,
-                        "total_toman": int(p["total_toman"]),
-                        "usdt_amount": p["usdt_amount"],
-                        "pay_method": "card",
-                        "status": "processing",
-                        "audit_status": "pending_review",
-                        "note": note,
-                        "created_at": int(time.time()),
-                    }
-                    bot.save_json(bot.ORDERS_PATH, orders)
+                orders[oid] = {
+                    "id": oid,
+                    "user_id": uid,
+                    "username": u.get("username", ""),
+                    "type": "renew" if target_un else "buy",
+                    "target_username": target_un,
+                    "gb": gb,
+                    "months": months,
+                    "total_toman": int(p["total_toman"]),
+                    "usdt_amount": p["usdt_amount"],
+                    "pay_method": "card",
+                    "status": "processing",
+                    "audit_status": "pending_review",
+                    "note": note,
+                    "created_at": int(time.time()),
+                }
+                bot.save_json(bot.ORDERS_PATH, orders)
                 try:
                     uname = bot.fulfill_approved_order(token, env, oid, orders[oid])
                 except Exception as e:
@@ -1480,24 +1460,22 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         tmp_p.unlink(missing_ok=True)
                 return self._send_json(200, {"ok": True, "auto_approved": True, "order_id": oid, "message": f"⚡ رسید ثبت و سرویس {uname} فوری فعال شد!"})
 
-            with bot.orders_lock:
-                orders = bot.load_json(bot.ORDERS_PATH)
-                orders[oid] = {
-                    "id": oid,
-                    "user_id": uid,
-                    "username": u.get("username", ""),
-                    "type": "renew" if target_un else "buy",
-                    "target_username": target_un,
-                    "gb": gb,
-                    "months": months,
-                    "total_toman": int(p["total_toman"]),
-                    "usdt_amount": p["usdt_amount"],
-                    "pay_method": f"{method}_miniapp",
-                    "status": "pending",
-                    "note": note,
-                    "created_at": int(time.time()),
-                }
-                bot.save_json(bot.ORDERS_PATH, orders)
+            orders[oid] = {
+                "id": oid,
+                "user_id": uid,
+                "username": u.get("username", ""),
+                "type": "renew" if target_un else "buy",
+                "target_username": target_un,
+                "gb": gb,
+                "months": months,
+                "total_toman": int(p["total_toman"]),
+                "usdt_amount": p["usdt_amount"],
+                "pay_method": f"{method}_miniapp",
+                "status": "pending",
+                "note": note,
+                "created_at": int(time.time()),
+            }
+            bot.save_json(bot.ORDERS_PATH, orders)
             type_lbl = f"🔄 تمدید (<code>{html.escape(target_un)}</code>)" if target_un else "🛒 خرید جدید (مینی‌اپ)"
             m_lbl = "🪙 تتر (BEP20)" if method == "usdt" else "💳 کارت‌به‌کارت"
             cap = (
@@ -1554,15 +1532,14 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 uname, sub_url = pu["username"], pu.get("subscription_url") or ""
             except Exception as e:
                 return self._send_json(500, {"error": f"خطا در ساخت تست رایگان: {e}"})
-            with bot.orders_lock:
-                orders = bot.load_json(bot.ORDERS_PATH)
-                orders[oid] = {
-                    "id": oid, "user_id": uid, "username": u.get("username", ""),
-                    "type": "trial", "gb": t_gb, "months": 0, "total_toman": 0, "usdt_amount": 0,
-                    "pay_method": "trial_miniapp", "status": "approved",
-                    "panel_username": uname, "sub_url": sub_url, "created_at": now,
-                }
-                bot.save_json(bot.ORDERS_PATH, orders)
+            orders = bot.load_json(bot.ORDERS_PATH)
+            orders[oid] = {
+                "id": oid, "user_id": uid, "username": u.get("username", ""),
+                "type": "trial", "gb": t_gb, "months": 0, "total_toman": 0, "usdt_amount": 0,
+                "pay_method": "trial_miniapp", "status": "approved",
+                "panel_username": uname, "sub_url": sub_url, "created_at": now,
+            }
+            bot.save_json(bot.ORDERS_PATH, orders)
             return self._send_json(200, {"message": f"تست رایگان {uname} ({t_gb}GB / {t_hrs}h) آماده شد"})
 
         if path == "/vpnapp/api/reseller_sub_delete":
@@ -1633,9 +1610,15 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(400, {"error": "لطفاً عکس رسید یا کد پیگیری را وارد کنید"})
             cfg = bot.get_settings(env)
             rate = _safe_usdt_rate()
-            usdt_amt = round(amt / rate, 2)
-            if method == "usdt":
-                usdt_amt = max(0.01, usdt_amt)
+            base_usdt = round(amt / rate, 2)
+            usdt_amt = base_usdt
+            if method == "usdt" and body.get("exact_usdt"):
+                try:
+                    cand_usdt = round(float(body["exact_usdt"]), 6)
+                    if base_usdt <= cand_usdt <= base_usdt + 0.02:
+                        usdt_amt = cand_usdt
+                except Exception:
+                    pass
             pay_tmn = amt
             if method == "card" and body.get("exact_toman"):
                 try:
@@ -1656,44 +1639,29 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     if not m_tx:
                         return self._send_json(400, {"error": "لطفاً هش معتبر تراکنش BEP20 (شروع با 0x...) را وارد کنید"})
                     tx_hash = m_tx.group(0).lower()
-                    if _has_usdt_transaction(orders, tx_hash):
+                    if any(str(o.get("tx_hash") or "").lower() == tx_hash or str(o.get("tx_key") or "").lower() == tx_hash for o in orders.values()):
                         return self._send_json(400, {"error": "این تراکنش قبلاً ثبت و استفاده شده است"})
             if method == "usdt":
-                ok_tx, reason_tx, _ = bot.verify_bsc_usdt_tx(
-                    tx_hash, str(cfg.get("usdt_bep20") or ""), usdt_amt, strict=True,
-                )
+                ok_tx, reason_tx, _ = bot.verify_bsc_usdt_tx(tx_hash, str(cfg.get("usdt_bep20") or ""), usdt_amt)
                 if ok_tx:
-                    rev_owner = bot.get_revenue_owner_uid(env)
-                    if rev_owner and str(uid) != str(rev_owner):
-                        bot.get_sales_wallet_balance(rev_owner, initialize=True)
                     with bot.orders_lock:
                         orders = bot.load_json(bot.ORDERS_PATH)
-                        if _has_usdt_transaction(orders, tx_hash):
+                        if any(str(o.get("tx_hash") or "").lower() == tx_hash or str(o.get("tx_key") or "").lower() == tx_hash for o in orders.values()):
                             return self._send_json(400, {"error": "این تراکنش قبلاً ثبت و استفاده شده است"})
                         orders[oid] = {
                             "id": oid, "user_id": uid, "username": u.get("username", ""),
                             "type": "topup", "gb": 0, "months": 0, "total_toman": amt,
                             "usdt_amount": usdt_amt, "pay_method": "usdt_miniapp",
-                            "status": "processing", "tx_hash": tx_hash, "tx_key": tx_hash, "created_at": int(time.time()),
+                            "status": "approved", "tx_hash": tx_hash, "tx_key": tx_hash, "created_at": int(time.time()),
                         }
                         bot.save_json(bot.ORDERS_PATH, orders)
-                    ok_wallet, new_b = bot.adjust_wallet_balance(uid, amt, f"شارژ تتر از مینی‌اپ (#{oid})")
-                    if not ok_wallet:
-                        with bot.orders_lock:
-                            orders = bot.load_json(bot.ORDERS_PATH)
-                            orders.pop(oid, None)
-                            bot.save_json(bot.ORDERS_PATH, orders)
-                        return self._send_json(500, {"error": "خطا در شارژ کیف پول"})
-                    with bot.orders_lock:
-                        orders = bot.load_json(bot.ORDERS_PATH)
-                        orders[oid]["status"] = "approved"
-                        bot.save_json(bot.ORDERS_PATH, orders)
+                    _, new_b = bot.adjust_wallet_balance(uid, amt, f"شارژ تتر از مینی‌اپ (#{oid})")
+                    rev_owner = bot.get_revenue_owner_uid(env)
                     if rev_owner and str(uid) != str(rev_owner):
                         bot.add_sales_wallet_balance(rev_owner, amt, note=f"شارژ تتر مینی‌اپ {uid} (#{oid})", exclude_order_id=oid)
                     return self._send_json(200, {"ok": True, "auto_approved": True, "message": f"✅ کیف پول شما {amt:,} تومان شارژ شد (موجودی: {new_b:,} ت)"})
                 if "شبکه" not in reason_tx and "خطا" not in reason_tx:
                     return self._send_json(400, {"error": f"❌ {reason_tx}"})
-                return self._send_json(503, {"error": "تراکنش هنوز در شبکه تایید نشده است. لطفاً دوباره تلاش کنید."})
             if method == "card" and bot.is_card_instant_eligible(env, uid, oid):
                 with bot.orders_lock:
                     orders = bot.load_json(bot.ORDERS_PATH)
@@ -1742,15 +1710,13 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         tmp_p.unlink(missing_ok=True)
                 return self._send_json(200, {"ok": True, "auto_approved": True, "message": f"⚡ کیف پول شما فوری {pay_tmn:,} تومان شارژ شد!"})
 
-            with bot.orders_lock:
-                orders = bot.load_json(bot.ORDERS_PATH)
-                orders[oid] = {
-                    "id": oid, "user_id": uid, "username": u.get("username", ""),
-                    "type": "topup", "gb": 0, "months": 0, "total_toman": pay_tmn,
-                    "usdt_amount": usdt_amt, "pay_method": f"{method}_miniapp",
-                    "status": "pending", "note": note, "created_at": int(time.time()),
-                }
-                bot.save_json(bot.ORDERS_PATH, orders)
+            orders[oid] = {
+                "id": oid, "user_id": uid, "username": u.get("username", ""),
+                "type": "topup", "gb": 0, "months": 0, "total_toman": pay_tmn,
+                "usdt_amount": usdt_amt, "pay_method": f"{method}_miniapp",
+                "status": "pending", "note": note, "created_at": int(time.time()),
+            }
+            bot.save_json(bot.ORDERS_PATH, orders)
             cap = f"👛 <b>درخواست شارژ کیف پول #{oid}</b>\n👤 کاربر: <code>{uid}</code>\n💵 مبلغ: <b>{pay_tmn:,} تومان</b>" + (f"\n📝 کد/توضیح: <code>{html.escape(note)}</code>" if note else "")
             kb = {"inline_keyboard": [[{"text": "✅ تایید و شارژ", "callback_data": f"adm_ok:{oid}"}, {"text": "❌ رد", "callback_data": f"adm_no:{oid}"}]]}
             tmp_p = _decode_b64_tmp_photo(photo_b64)
