@@ -2386,7 +2386,7 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
         rate_s = "خطا"
     trial_s = f"فعال ({cfg['trial_gb']}GB / {cfg['trial_hours']}h / هر {cfg['trial_cooldown_days']} روز)" if cfg.get("trial_enabled", True) else "غیرفعال"
     fj_s = f"فعال ({cfg['force_join_channel']})" if cfg.get("force_join_enabled") else "غیرفعال"
-    cm_s = "خواندن مبلغ رسید و تأیید دستی"
+    cm_s = "تأیید دستی"
     maint_s = "🔴 فعال (فروش متوقف)" if cfg.get("maintenance_mode") else "🟢 غیرفعال"
     bkp_s = f"فعال (هر {cfg['backup_interval_hours']}h)" if cfg.get("backup_enabled", True) else "غیرفعال"
     bkp_tok_s = "تنظیم‌شده" if str(cfg.get("backup_bot_token") or "").strip() else "ربات اصلی"
@@ -2640,85 +2640,6 @@ def grant_referral_reward(token: str, env: dict[str, str], buyer_id: int) -> Non
         )
     except Exception as e:
         log.warning("Failed to notify referrer %s: %s", ref_id, e)
-
-
-_RECEIPT_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩ي", "01234567890123456789ی")
-_RECEIPT_AMOUNT = re.compile(
-    r"(?<![\d./٫-])(?:(ریال|تومان|irr|irt|rial|rials|toman|tomans)\s*)?"
-    r"([0-9]{1,3}(?:[,٬، .][0-9]{3})+|[0-9]{1,15})"
-    r"\s*(ریال|تومان|irr|irt|rial|rials|toman|tomans)?(?![\d./٫-])",
-    re.IGNORECASE,
-)
-_RECEIPT_LIMIT = 8 * 1024 * 1024
-
-
-def receipt_amount_toman(text: str) -> Decimal | None:
-    normalized = text.translate(_RECEIPT_DIGITS)
-    normalized = re.sub(r"[\u200c\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", normalized)
-    lines = normalized.splitlines()
-    amounts = set()
-    for index, line in enumerate(lines):
-        if re.search(r"کارمزد|موجودی|fee|balance", line, re.IGNORECASE):
-            continue
-        label = re.search(r"مبلغ|\bamount\b", line, re.IGNORECASE)
-        candidate = line
-        if label and not re.search(r"[0-9]", line) and index + 1 < len(lines):
-            candidate = f"{line} {lines[index + 1]}"
-        for match in _RECEIPT_AMOUNT.finditer(candidate):
-            before, digits, after = match.groups()
-            unit = (after or before or "").lower()
-            if not unit or (before and after and before.lower() != after.lower()):
-                continue
-            value = Decimal(re.sub(r"[^0-9]", "", digits))
-            amounts.add(value / 10 if unit in ("ریال", "irr", "rial", "rials") else value)
-    return next(iter(amounts)) if len(amounts) == 1 else None
-
-
-def card_receipt_summary(image: bytes | None, expected_toman: int) -> str:
-    if image is None:
-        return "🔎 عکس دریافت نشد یا قابل خواندن نبود. مبلغ را دستی بررسی کنید."
-    if len(image) > _RECEIPT_LIMIT or not image.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")):
-        return "🔎 فرمت یا حجم عکس برای بررسی خودکار مناسب نیست. مبلغ را دستی بررسی کنید."
-    ocr_python = BASE_DIR / ".receipt-ocr" / "bin" / "python"
-    try:
-        if ocr_python.is_file():
-            result = subprocess.run(
-                [str(ocr_python), str(BASE_DIR / "receipt_ocr.py")],
-                input=image, capture_output=True, check=True, timeout=20,
-                env={**os.environ, "OPENCV_IO_MAX_IMAGE_PIXELS": "16000000"},
-            )
-            raw_amount = result.stdout.strip()
-            amount = Decimal(raw_amount.decode()) if raw_amount.isdigit() else None
-        else:
-            result = subprocess.run(
-                ["tesseract", "stdin", "stdout", "-l", "fas+eng", "--psm", "11"],
-                input=image, capture_output=True, check=True, timeout=12,
-                env={**os.environ, "OMP_THREAD_LIMIT": "1"},
-            )
-            amount = receipt_amount_toman(result.stdout.decode("utf-8", errors="replace"))
-    except (OSError, subprocess.SubprocessError):
-        log.warning("Card receipt OCR unavailable", exc_info=True)
-        amount = None
-    if amount is None or amount < 1000 or amount != int(amount):
-        return "🔎 مبلغ یا واحد پول از روی عکس با اطمینان خوانده نشد. بررسی دستی لازم است."
-    verdict = "مطابق فاکتور" if amount == expected_toman else "مغایر با فاکتور"
-    formatted = f"{amount:,.1f}".removesuffix(".0")
-    return f"🔎 مبلغ خوانده‌شده: {formatted} تومان | {verdict} · منتظر تأیید ادمین"
-
-
-def telegram_receipt_image(token: str, message: dict) -> bytes | None:
-    receipt = (message.get("photo") or [message.get("document") or {}])[-1]
-    if not receipt.get("file_id") or int(receipt.get("file_size") or 0) > _RECEIPT_LIMIT:
-        return None
-    try:
-        info = tg_api(token, "getFile", {"file_id": receipt["file_id"]}, timeout=8).get("result") or {}
-        path = info.get("file_path")
-        if path:
-            with urllib.request.urlopen(f"https://api.telegram.org/file/bot{token}/{urllib.parse.quote(path)}", timeout=8) as response:
-                return response.read(_RECEIPT_LIMIT + 1)
-    except (OSError, ValueError):
-        log.warning("Telegram receipt image could not be downloaded")
-    return None
 
 
 def wallet_topup_message(amount: int, balance: int) -> str:
@@ -2977,7 +2898,7 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
         f"{plan_line}"
         f"💰 روش: {method_label}\n"
         f"💵 مبلغ: <b>{p['total_toman']:,} تومان</b> (<code>{p['usdt_amount']} USDT</code>)"
-        f"{coupon_info}\n{card_receipt_summary(telegram_receipt_image(token, m), p['total_toman'])}"
+        f"{coupon_info}"
     )
     kb = {
         "inline_keyboard": [

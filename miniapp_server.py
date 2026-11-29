@@ -1511,7 +1511,6 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             }
             tmp_p = _decode_b64_tmp_photo(photo_b64)
             try:
-                cap += "\n\n" + bot.card_receipt_summary(tmp_p.read_bytes() if tmp_p else None, int(p["total_toman"]))
                 for adm_id in bot.get_admin_ids(env):
                     try:
                         if tmp_p is not None:
@@ -1705,7 +1704,6 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             kb = {"inline_keyboard": [[{"text": "✅ تایید و شارژ", "callback_data": f"adm_ok:{oid}"}, {"text": "❌ رد", "callback_data": f"adm_no:{oid}"}]]}
             tmp_p = _decode_b64_tmp_photo(photo_b64)
             try:
-                cap += "\n\n" + bot.card_receipt_summary(tmp_p.read_bytes() if tmp_p else None, pay_tmn)
                 for adm_id in bot.get_admin_ids(env):
                     try:
                         if tmp_p is not None:
