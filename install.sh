@@ -64,6 +64,9 @@ curl -fsSL "$REPO_RAW/receipt_ocr.py" -o "$INSTALL_DIR/receipt_ocr.py"
 python3 -m venv "$INSTALL_DIR/.receipt-ocr"
 "$INSTALL_DIR/.receipt-ocr/bin/python" -m pip install --only-binary=:all: \
   rapidocr==3.10.0 onnxruntime==1.32.0 python-bidi==0.6.12
+OCR_FONT="$INSTALL_DIR/.receipt-ocr/Vazirmatn-Bold.ttf"
+curl -fsSL "https://raw.githubusercontent.com/rastikerdar/vazirmatn/6e553e33489a8f9dfaccc76860a2e3f3c1e66de7/fonts/ttf/Vazirmatn-Bold.ttf" -o "$OCR_FONT"
+printf '%s  %s\n' f635fdbea28f265de395ba83b4b1570dcf2f58d13c65469e61903b1c2d2ae723 "$OCR_FONT" | sha256sum -c -
 "$INSTALL_DIR/.receipt-ocr/bin/python" "$INSTALL_DIR/receipt_ocr.py" --warmup
 chmod 700 "$INSTALL_DIR/bot.py"
 python3 -m py_compile "$INSTALL_DIR/bot.py" "$INSTALL_DIR/miniapp_server.py"

@@ -5,12 +5,96 @@ import re
 import subprocess
 import sys
 from collections import Counter
+from pathlib import Path
 
 import cv2
 import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
 
 from bot import _RECEIPT_DIGITS, _RECEIPT_LIMIT, receipt_amount_toman
+
+
+def currency_words(image_bytes):
+    tsv = subprocess.run(
+        ["tesseract", "stdin", "stdout", "-l", "fas+eng", "--psm", "11", "tsv"],
+        input=image_bytes, capture_output=True, check=True, timeout=5,
+        env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+    ).stdout.decode("utf-8", errors="replace")
+    for word in csv.DictReader(io.StringIO(tsv), delimiter="\t"):
+        unit = re.sub(r"[\W_]", "", (word["text"] or "").translate(_RECEIPT_DIGITS)).lower()
+        if unit in {"ریال", "تومان", "irr", "irt", "rial", "rials", "toman", "tomans"} and float(word["conf"]) >= 50:
+            yield unit, tuple(int(word[key]) for key in ("left", "top", "width", "height"))
+
+
+def digit_templates(font_path):
+    font = ImageFont.truetype(str(font_path), 62)
+    templates = []
+    for glyph in "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩0123456789":
+        canvas = Image.new("L", (96, 96))
+        ImageDraw.Draw(canvas).text((4, 4), glyph, font=font, fill=255)
+        bounds = canvas.getbbox()
+        if bounds:
+            mask = np.asarray(canvas.crop(bounds)) > 127
+            templates.append((str(int(glyph)), cv2.resize(mask.astype("float32"), (24, 32))))
+    return templates
+
+
+def read_grouped_digits(area, threshold, templates):
+    mask = (area > threshold).astype("uint8")
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    components = sorted((index for index in range(1, count) if stats[index, 4] >= 14),
+                        key=lambda index: stats[index, 0])
+    if not 5 <= len(components) <= 19:
+        return ""
+    median_width = np.median([stats[index, 2] for index in components])
+    result = []
+    for index in components:
+        x, y, width, height, _ = stats[index]
+        if width < median_width * 0.63:
+            result.append(",")
+            continue
+        if x == 0 or x + width == area.shape[1] or y == 0 or y + height == area.shape[0]:
+            return ""
+        glyph = cv2.resize((labels[y:y+height, x:x+width] == index).astype("float32"), (24, 32))
+        scores = {}
+        for digit, template in templates:
+            error = float(np.mean(np.abs(glyph - template)))
+            scores[digit] = min(error, scores.get(digit, 1.0))
+        best, second = sorted(scores, key=scores.get)[:2]
+        if scores[best] > 0.26 or scores[second] - scores[best] < 0.035:
+            return ""
+        result.append(best)
+    digits = "".join(result)
+    return digits if re.fullmatch(r"[1-9][0-9]{0,2}(?:,[0-9]{3}){1,4}", digits) else ""
+
+
+def read_dark_receipt(gray):
+    font = Path(__file__).resolve().parent / ".receipt-ocr" / "Vazirmatn-Bold.ttf"
+    if not font.is_file():
+        return None
+    inverted = cv2.threshold(255 - gray, 90, 255, cv2.THRESH_BINARY)[1]
+    encoded, image = cv2.imencode(".png", inverted)
+    if not encoded:
+        return None
+    units = list(currency_words(image.tobytes()))[:4]
+    if not units:
+        return None
+    templates = digit_templates(font)
+    amounts = set()
+    for unit, (left, top, width, height) in units:
+        right = left + width
+        area = gray[max(0, top - height // 2):top + height,
+                    right + max(2, height // 8):right + height * 6]
+        if area.size == 0:
+            continue
+        readings = Counter(read_grouped_digits(area, threshold, templates) for threshold in (165, 175, 190))
+        for digits, votes in readings.items():
+            if digits and votes >= 2:
+                value = receipt_amount_toman(f"{digits} {unit}")
+                if value is not None and value >= 1000 and value == int(value):
+                    amounts.add(value)
+    return next(iter(amounts)) if len(amounts) == 1 else None
 
 
 def read_amount(engine, image_bytes):
@@ -22,21 +106,10 @@ def read_amount(engine, image_bytes):
     if amount is not None and amount >= 1000 and amount == int(amount):
         return amount
 
-    tsv = subprocess.run(
-        ["tesseract", "stdin", "stdout", "-l", "fas+eng", "--psm", "11", "tsv"],
-        input=image_bytes, capture_output=True, check=True, timeout=5,
-        env={**os.environ, "OMP_THREAD_LIMIT": "1"},
-    ).stdout.decode("utf-8", errors="replace")
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     image_height, image_width = gray.shape
     votes = Counter()
-    units = []
-    for word in csv.DictReader(io.StringIO(tsv), delimiter="\t"):
-        unit = re.sub(r"[\W_]", "", (word["text"] or "").translate(_RECEIPT_DIGITS)).lower()
-        if unit in {"ریال", "تومان", "irr", "irt", "rial", "rials", "toman", "tomans"} and float(word["conf"]) >= 50:
-            units.append((unit, word))
-    for unit, word in units[:4]:
-        left, top, width, height = (int(word[key]) for key in ("left", "top", "width", "height"))
+    for unit, (left, top, width, height) in list(currency_words(image_bytes))[:4]:
         right = left + width
         for x_start, x_end in (
             (right + int(0.15 * height), right + int(4.4 * height)),
@@ -64,7 +137,9 @@ def read_amount(engine, image_bytes):
     candidates = votes.most_common(2)
     if candidates and candidates[0][1] >= 2 and (len(candidates) == 1 or candidates[0][1] > candidates[1][1]):
         return candidates[0][0]
-    return None
+    if candidates:
+        return None
+    return read_dark_receipt(gray)
 
 
 if __name__ == "__main__":
