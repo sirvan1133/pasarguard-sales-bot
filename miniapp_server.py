@@ -11,6 +11,7 @@ import tempfile
 import time
 import urllib.parse
 import urllib.request
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -749,12 +750,13 @@ class MiniAppHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
-            self._handle_post()
+            with ExitStack() as resources:
+                self._handle_post(resources)
         except Exception as e:
             log.exception("Unhandled POST error")
             self._send_json(500, {"error": f"خطای داخلی سرور: {e}"})
 
-    def _handle_post(self):
+    def _handle_post(self, resources):
         env = bot.load_env()
         u, is_demo = self._auth_user(env)
         if not u:
@@ -1224,15 +1226,31 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     target_un = panel_user["username"]
                 except Exception:
                     return self._send_json(400, {"error": "لینک فعال اشتراک این پنل را وارد کنید"})
-                orders = bot.load_json(bot.ORDERS_PATH)
-                if any(str(order.get("user_id")) != str(uid)
-                       and order.get("status") == "approved"
-                       and (order.get("panel_username") == target_un
-                            or target_un in (order.get("panel_usernames") or []))
-                       for order in orders.values()):
-                    return self._send_json(403, {"error": "این اشتراک به حساب دیگری متصل است"})
             elif target_un and not bot.owns_subscription(bot.load_json(bot.ORDERS_PATH), uid, target_un):
                 return self._send_json(403, {"error": "اشتراک متعلق به این حساب نیست"})
+            renewal_state = None
+            if target_un and not is_demo and not bot.is_demo_mode(env):
+                import fcntl
+
+                shared_root = Path(env.get("ROOT_DIR") or bot.DATA_DIR)
+                directory = shared_root / "renewal-cooldowns"
+                directory.mkdir(mode=0o700, exist_ok=True)
+                key = hashlib.sha256(target_un.encode("utf-8")).hexdigest()
+                lock = resources.enter_context((directory / f"{key}.lock").open("a"))
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+                renewal_state = directory / f"{key}.json"
+                try:
+                    last = json.loads(renewal_state.read_text(encoding="utf-8"))
+                except FileNotFoundError:
+                    last = {}
+                remaining = int(last.get("until", 0)) - int(time.time())
+                if remaining > 0:
+                    minutes, seconds = divmod(remaining, 60)
+                    actor = last.get("actor") or "کاربر دیگری"
+                    return self._send_json(409, {"error": (
+                        f"این اشتراک اخیراً توسط {actor} تمدید شده است. "
+                        f"{minutes} دقیقه و {seconds} ثانیه دیگر دوباره تلاش کنید. مبلغی کسر نشد."
+                    )})
             qty = 1 if target_un else max(1, min(20, int(body.get("qty") or 1)))
             coupon = str(body.get("coupon") or "").strip().upper()
             cpct = 0.0
@@ -1289,6 +1307,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     bot.finish_coupon(coupon, uid, coupon_ref, used=False)
                     return self._send_json(500, {"error": f"خطا در پنل: {e}"})
             ok_cnt = len(created_items)
+            if ok_cnt and renewal_state is not None:
+                username = str(u.get("username") or "").strip().lstrip("@")
+                actor = f"@{username[:2]}•••" if len(username) > 2 else "یک کاربر"
+                bot.save_json(renewal_state, {"until": int(time.time()) + 1200, "actor": actor})
             bot.finish_coupon(coupon, uid, coupon_ref, used=ok_cnt > 0)
             if bot.get_reseller(uid) and ok_cnt > 0:
                 bot.record_reseller_sale(uid, gb * ok_cnt, count=0 if target_un else ok_cnt)
