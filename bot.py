@@ -3523,7 +3523,7 @@ def show_invoice(
             rate_line
             + f"💳 <b>مبلغ قابل پرداخت (تومان):</b> <code>{total:,}</code> تومان\n"
             + usdt_line
-            + "روش پرداخت را انتخاب کنید:"
+            + ("این حالت فعلاً فقط پیش‌نمایش دارد و قابل پرداخت نیست." if start_fresh else "روش پرداخت را انتخاب کنید:")
         )
     pay_rows = []
     if bal >= total:
@@ -3549,7 +3549,6 @@ def show_invoice(
             {"text": ("✓ " if start_fresh else "") + "شروع از صفر", "callback_data": f"renewmode:fresh:{inv_id}"},
         ]
         if start_fresh:
-            txt += "\nاین حالت فعلاً برای پیش‌نمایش در دسترس است."
             pay_rows = []
         pay_rows.insert(0, mode_row)
     kb = {"inline_keyboard": pay_rows}
