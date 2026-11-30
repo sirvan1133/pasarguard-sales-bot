@@ -3791,9 +3791,9 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
     if pay_method == "card":
         tx_key = bank_tracking_code(m.get("text") or m.get("caption") or "")
         document = m.get("document") or {}
-        if not tx_key and not m.get("photo") and not str(document.get("mime_type") or "").startswith("image/"):
+        if not m.get("photo") and not str(document.get("mime_type") or "").startswith("image/"):
             user_states[user_id] = st
-            send_message(token, m["chat"]["id"], "📎 عکس فیش یا کد پیگیری عددی بانک را بفرستید. هنوز رسیدی ثبت نشده است.")
+            send_message(token, m["chat"]["id"], "📎 فقط عکس فیش بانکی را بفرستید. هنوز رسیدی ثبت نشده است.")
             return
     if is_topup:
         try:
@@ -4067,7 +4067,7 @@ def show_receipt_requests(token: str, chat_id: int, user_id: int, page: int = 0,
         user_states[user_id] = state
         if quote["method"] == "card":
             amount = f"{quote['card_toman']:,} تومان"
-            instruction = "عکس رسید (مبلغ و کد پیگیری خوانا باشد) یا کد پیگیری بانکی را در همین چت بفرستید."
+            instruction = "عکس رسید (مبلغ و کد پیگیری خوانا باشد) را در همین چت بفرستید."
         else:
             amount = f"{state['usdt_amount']:.6f} USDT"
             instruction = "هش تراکنش تتر را همینجا بفرستید."
@@ -5754,7 +5754,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                                 "pay_method": method, "card_toman": card_amt}
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         if method == "card":
-            instant_note = "📸 پس از واریز، عکس فیش یا کد پیگیری را برای تأیید مدیریت بفرستید."
+            instant_note = "📸 پس از واریز، عکس فیش را برای تأیید مدیریت بفرستید."
             txt = (
                 "💳 <b>شارژ کیف پول (کارت‌به‌کارت — بررسی مدیریت)</b>\n\n"
                 f"شماره کارت: <code>{html.escape(str(cfg['card_number']))}</code>\n"
@@ -6022,7 +6022,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                                 "pay_method": method, "card_toman": card_amt}
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         if method == "card":
-            instant_note = "⚡ پس از واریز، <b>عکس فیش یا کد پیگیری</b> را همینجا بفرستید تا اشتراک شما <b>بلافاصله و خودکار</b> فعال شود:" if is_card_instant_eligible(env, user_id) else "📸 پس از واریز، <b>عکس فیش یا کد پیگیری</b> را همینجا بفرستید:"
+            instant_note = "⚡ پس از واریز، <b>عکس فیش</b> را همینجا بفرستید تا اشتراک شما <b>بلافاصله و خودکار</b> فعال شود:" if is_card_instant_eligible(env, user_id) else "📸 پس از واریز، <b>عکس فیش</b> را همینجا بفرستید:"
             txt = (
                 "💳 <b>پرداخت کارت‌به‌کارت (فعال‌سازی آنی و خودکار)</b>\n\n"
                 f"شماره کارت: <code>{html.escape(str(cfg['card_number']))}</code>\n"

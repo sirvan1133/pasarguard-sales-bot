@@ -268,8 +268,8 @@ def _setup_trial_nginx(new_trial_dom: str, old_trial_dom: str, env: dict) -> str
     return ""
 
 
-def _decode_b64_tmp_photo(photo_b64: str) -> Path | None:
-    """Decode a data-URI receipt photo to a temp file. Rejects non-images,
+def _receipt_image_bytes(photo_b64: str) -> bytes | None:
+    """Decode and check a data-URI receipt photo. Rejects non-images,
     malformed base64 and anything over 5 MB (was: any bytes accepted)."""
     if not photo_b64:
         return None
@@ -281,7 +281,15 @@ def _decode_b64_tmp_photo(photo_b64: str) -> Path | None:
     if not img_bytes or len(img_bytes) > 5 * 1024 * 1024:
         return None
     if not (img_bytes.startswith(b"\xff\xd8\xff") or img_bytes.startswith(b"\x89PNG")
-            or img_bytes.startswith(b"GIF8") or img_bytes.startswith(b"RIFF")):
+            or img_bytes.startswith(b"GIF8")
+            or (img_bytes.startswith(b"RIFF") and img_bytes[8:12] == b"WEBP")):
+        return None
+    return img_bytes
+
+
+def _decode_b64_tmp_photo(photo_b64: str) -> Path | None:
+    img_bytes = _receipt_image_bytes(photo_b64)
+    if img_bytes is None:
         return None
     try:
         with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
@@ -1901,10 +1909,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             photo_b64 = str(body.get("photo_b64") or "").strip() if method == "card" else ""
             if method == "usdt" and not note:
                 return self._send_json(400, {"error": "لطفاً هش (0x...) یا لینک تراکنش را وارد کنید"})
-            if method == "card" and not photo_b64:
-                note = bot.bank_tracking_code(note)
-                if not note:
-                    return self._send_json(400, {"error": "لطفاً عکس فیش یا کد پیگیری عددی بانک را بفرستید"})
+            if method == "card" and _receipt_image_bytes(photo_b64) is None:
+                return self._send_json(400, {"error": "لطفاً عکس معتبر فیش بانکی تا ۵ مگابایت بفرستید"})
             ok_lim, msg_lim = bot.check_reseller_gb_limit(env, uid, gb)
             if not ok_lim:
                 return self._send_json(400, {"error": msg_lim})
@@ -2250,10 +2256,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             photo_b64 = str(body.get("photo_b64") or "").strip() if method == "card" else ""
             if method == "usdt" and not note:
                 return self._send_json(400, {"error": "لطفاً هش (0x...) یا لینک تراکنش را وارد کنید"})
-            if method == "card" and not photo_b64:
-                note = bot.bank_tracking_code(note)
-                if not note:
-                    return self._send_json(400, {"error": "لطفاً عکس فیش یا کد پیگیری عددی بانک را بفرستید"})
+            if method == "card" and _receipt_image_bytes(photo_b64) is None:
+                return self._send_json(400, {"error": "لطفاً عکس معتبر فیش بانکی تا ۵ مگابایت بفرستید"})
             cfg = bot.get_settings(env)
             quote_id = str(body.get("quote_id") or "")
             quote = _receipt_quote(bot.get_invoice(quote_id))

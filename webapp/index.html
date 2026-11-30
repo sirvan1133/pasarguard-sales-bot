@@ -404,6 +404,7 @@
     .report-stack { display: grid; gap: 7px; }
     .report-stack[hidden] { display: none; }
     #receiptRequests { gap: 10px; }
+    :is(#receiptNote, #receiptNoteLbl, #topupNote, #topupNoteLbl, #resumeReceiptNote)[hidden] { display: none; }
     #receiptRequestsButton:disabled {
       background: rgba(148,163,184,.13);
       color: #a9b5ca;
@@ -1499,6 +1500,8 @@
       const info = document.getElementById('payInfoBox');
       const photoWrap = document.getElementById('receiptPhotoWrap');
       const noteInp = document.getElementById('receiptNote');
+      noteInp.hidden = method === 'card';
+      document.getElementById('receiptNoteLbl').hidden = method === 'card';
       if (method === 'card') {
         document.getElementById('payBoxTitle').innerText = '💳 پرداخت کارت‌به‌کارت';
         document.getElementById('receiptNoteLbl').innerText = '📝 کد پیگیری یا ۴ رقم آخر کارت (اختیاری):';
@@ -1629,8 +1632,9 @@
             document.getElementById('resumeReceiptRef').textContent = '#' + quote.quote_id.slice(-8);
             document.getElementById('resumeReceiptAmount').textContent = amount;
             document.getElementById('resumeReceiptPhoto').hidden = quote.method !== 'card';
-            document.getElementById('resumeReceiptNote').placeholder = quote.method === 'card'
-              ? 'کد پیگیری بانکی' : 'هش یا لینک تراکنش تتر';
+            const noteInput = document.getElementById('resumeReceiptNote');
+            noteInput.hidden = quote.method === 'card';
+            noteInput.placeholder = 'هش یا لینک تراکنش تتر';
             form.hidden = false;
           };
           if (requests.length === 1) button.click();
@@ -1649,7 +1653,7 @@
       if (!quote || button.disabled) return;
       const note = document.getElementById('resumeReceiptNote').value.trim();
       const file = quote.method === 'card' && document.getElementById('resumeReceiptFile').files[0];
-      if (!note && !file) return showToast(quote.method === 'card' ? 'عکس رسید یا کد پیگیری را وارد کنید' : 'هش یا لینک تراکنش را وارد کنید');
+      if (quote.method === 'card' ? !file : !note) return showToast(quote.method === 'card' ? 'عکس فیش بانکی را انتخاب کنید' : 'هش یا لینک تراکنش را وارد کنید');
       button.disabled = true;
       try {
         const payload = {quote_id: quote.quote_id, method: quote.method, note,
@@ -1676,7 +1680,7 @@
       const fileInput = document.getElementById('receiptFile');
       const file = fileInput?.files && fileInput.files[0];
       if (state.payMethod === 'usdt' && !note) return showToast('لطفاً هش یا لینک تراکنش را وارد کنید');
-      if (state.payMethod === 'card' && !note && !file) return showToast('عکس رسید یا کد پیگیری را وارد کنید');
+      if (state.payMethod === 'card' && !file) return showToast('عکس فیش بانکی را انتخاب کنید');
       btn.disabled = true;
       btn.innerText = '⏳ در حال بررسی...';
       try {
@@ -2048,13 +2052,14 @@
       topupQuote = quote.quote_id;
       if (topupMethod === 'card') {
         pWrap.style.display = 'block';
-        nLbl.innerText = '📝 کد پیگیری یا توضیحات (اختیاری):';
-        nInp.placeholder = 'کد پیگیری...';
+        nLbl.hidden = nInp.hidden = true;
+
         const cnum = state.payment.card_number || 'ثبت نشده';
         const cown = state.payment.card_owner || '';
         topupExactToman = quote.card_toman;
         info.innerHTML = `<div>مبلغ دقیق و یکتا: <strong dir="ltr">${topupExactToman.toLocaleString()} تومان</strong></div><div class="muted" style="font-size:11px;margin:2px 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را کارت‌به‌کارت کنید (ارقام انتهایی رندوم برای شناسایی دقیق فاکتور اضافه شده است).</div><div>کارت: <strong dir="ltr">${cnum}</strong> (${cown})</div><div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${topupExactToman}')">📋 کپی مبلغ دقیق</button><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${cnum}')">📋 کپی کارت</button></div>`;
       } else {
+        nLbl.hidden = nInp.hidden = false;
         pWrap.style.display = 'none';
         nLbl.innerText = '🔗 هش تراکنش (0x...):';
         nInp.placeholder = '0x...';
@@ -2072,7 +2077,7 @@
       if (!topupQuote) return showToast('ابتدا مبلغ فاکتور را دریافت کنید.');
       if (amt < 10000) return showToast('حداقل مبلغ شارژ ۱۰,۰۰۰ تومان است');
       if (topupMethod === 'usdt' && !note) return showToast('لطفاً هش تراکنش (0x...) را وارد کنید');
-      if (topupMethod === 'card' && !note && !file) return showToast('عکس رسید یا کد پیگیری را وارد کنید');
+      if (topupMethod === 'card' && !file) return showToast('عکس فیش بانکی را انتخاب کنید');
       const btn = document.getElementById('btnSubmitTopup');
       btn.disabled = true; btn.innerText = '⏳ در حال ثبت...';
       try {
