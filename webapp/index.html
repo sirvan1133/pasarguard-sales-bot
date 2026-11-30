@@ -578,7 +578,7 @@
         <div class="card-title"><span>🧾 خلاصه سفارش</span><span id="renewBadge" class="badge b-ans" style="display:none">تمدید</span></div>
         <div id="renewTargetRow" style="display:none;margin-bottom:8px">
           <span class="muted">اکانت: </span><strong id="renewTargetName"></strong>
-          <div id="renewalPreview" class="muted" aria-live="polite" style="white-space:pre-line;margin-top:6px"></div>
+          <div id="renewalPreview" class="report-stack" aria-live="polite" style="margin-top:6px"></div>
           <button class="btn btn-sm" style="margin-right:8px" onclick="clearRenewTarget()">لغو تمدید</button>
         </div>
         <div id="shopCouponEntry" hidden>
@@ -1289,7 +1289,13 @@
         }
         if (request !== priceRequest) return;
         state.lastPrice = p;
-        document.getElementById('renewalPreview').textContent = p.renewal_preview || '';
+        const preview = document.getElementById('renewalPreview');
+        preview.replaceChildren();
+        const lines = (p.renewal_preview || '').split('\n').filter(Boolean);
+        for (const [index, line] of lines.entries()) {
+          const color = lines.length === 1 ? 'report-branch' : (index === 0 ? 'report-ref' : 'report-money');
+          appendReportText(preview, 'div', line, 'stat-box report-entry ' + color);
+        }
         document.getElementById('priceTmn').innerText = `${p.total_toman.toLocaleString()} تومان`;
         const dRow = document.getElementById('priceDiscountRow');
         if (dRow) {
