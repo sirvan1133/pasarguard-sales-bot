@@ -324,6 +324,11 @@
       padding: 18px; max-width: 340px; width: 100%; text-align: center; animation: fadeSlide .25s ease;
     }
     .muted { color: var(--muted); font-size: 12px; }
+    .admin-card-toggle { flex: 1; text-align: start; display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+    .admin-card-toggle::after { content: "▾"; }
+    .admin-card-toggle[aria-expanded="true"]::after { content: "▴"; }
+    #page-admin > .card:not(.admin-card-expanded) > .card-title { margin-bottom: 0; }
+    .admin-card-content[hidden] { display: none; }
     #page-admin label,
     #page-admin .lbl,
     #page-admin .muted,
@@ -2746,6 +2751,46 @@
       setTimeout(() => wave.remove(), 520);
     });
 
+    function initAdminAccordion() {
+      const toggles = [];
+      const cards = document.querySelectorAll('#page-admin > .card:not(#admDemoBanner)');
+      for (const [index, card] of [...cards].entries()) {
+        let heading = card.querySelector(':scope > .card-title');
+        if (!heading) {
+          heading = document.createElement('div');
+          heading.className = 'card-title';
+          const label = document.createElement('span');
+          label.textContent = 'گزارش‌ها و لغو سفارش';
+          heading.append(label);
+          card.prepend(heading);
+        }
+        const label = heading.firstElementChild;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-sm admin-card-toggle';
+        label.replaceWith(button);
+        button.append(label);
+        const content = document.createElement('div');
+        content.id = `admin-card-content-${index}`;
+        content.className = 'admin-card-content';
+        while (heading.nextSibling) content.append(heading.nextSibling);
+        card.append(content);
+        button.setAttribute('aria-controls', content.id);
+        const setOpen = open => {
+          content.hidden = !open;
+          button.setAttribute('aria-expanded', String(open));
+          card.classList.toggle('admin-card-expanded', open);
+        };
+        setOpen(false);
+        toggles.push(setOpen);
+        button.onclick = () => {
+          const open = content.hidden;
+          for (const toggle of toggles) toggle(open && toggle === setOpen);
+        };
+      }
+    }
+
+    initAdminAccordion();
     loadBootstrap();
   </script>
 </body>
