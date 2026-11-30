@@ -2258,8 +2258,10 @@
       for (const button of selected.parentElement.querySelectorAll('button')) {
         button.setAttribute('aria-pressed', String(button === selected));
       }
+      const ownerActivity = document.getElementById('admActivity');
+      ownerActivity.hidden = kind !== 'admin';
       if (kind === 'admin') {
-        const ownerCard = document.querySelector('#admActivity details');
+        const ownerCard = ownerActivity.querySelector('details');
         if (ownerCard) ownerCard.open = true;
       }
       document.getElementById('resellerActivity').hidden = kind === 'admin';
