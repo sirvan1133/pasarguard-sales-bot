@@ -1667,7 +1667,15 @@ def deactivate_reseller(user_id: int) -> None:
         expected = f"sales-bot-t-{user_id}.service"
         if service != expected:
             raise ValueError("سرویس نماینده معتبر نیست")
-        subprocess.run(_systemctl_cmd("disable", "--now", expected), check=True, timeout=15)
+        try:
+            subprocess.run(_systemctl_cmd("disable", "--now", expected), check=True, timeout=15)
+        except subprocess.CalledProcessError:
+            state = subprocess.run(
+                ["systemctl", "show", "--property=LoadState", "--property=ActiveState", expected],
+                capture_output=True, text=True, timeout=5,
+            )
+            if not {"LoadState=not-found", "ActiveState=inactive"}.issubset(state.stdout.splitlines()):
+                raise
     set_reseller(user_id, active=False)
 
 
