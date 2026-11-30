@@ -854,7 +854,42 @@ def resolve_user_for_renew(env: dict[str, str], text: str) -> dict:
     return panel_request(env, f"/api/user/{urllib.parse.quote(t)}")
 
 
-def renew_panel_user(env: dict[str, str], target_username: str, gb: int, months: int) -> dict:
+class RenewalCooldownError(RuntimeError):
+    pass
+
+
+def renew_panel_user(env: dict[str, str], target_username: str, gb: int, months: int, *, actor: str = "") -> dict:
+    if is_demo_mode(env):
+        return _apply_panel_renewal(env, target_username, gb, months)
+    import hashlib
+
+    if fcntl is None:
+        raise RuntimeError("قفل مشترک تمدید در دسترس نیست")
+    directory = Path(env.get("ROOT_DIR") or DATA_DIR) / "renewal-cooldowns"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    key = hashlib.sha256(target_username.encode("utf-8")).hexdigest()
+    shared_state = directory / f"{key}.json"
+    with (directory / f"{key}.lock").open("a") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
+            last = json.loads(shared_state.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            last = {}
+        remaining = int(last.get("until", 0)) - int(time.time())
+        if remaining > 0:
+            minutes, seconds = divmod(remaining, 60)
+            raise RenewalCooldownError(
+                f"این اشتراک اخیراً توسط {last.get('actor') or 'یک کاربر'} تمدید شده است. "
+                f"{minutes} دقیقه و {seconds} ثانیه دیگر دوباره تلاش کنید."
+            )
+        result = _apply_panel_renewal(env, target_username, gb, months)
+        name = actor.strip().lstrip("@")
+        save_json(shared_state, {"until": int(time.time()) + 1200,
+                                 "actor": f"@{name[:2]}•••" if len(name) > 2 else "یک کاربر"})
+        return result
+
+
+def _apply_panel_renewal(env: dict[str, str], target_username: str, gb: int, months: int) -> dict:
     if is_demo_mode(env):
         return {
             "username": target_username,
@@ -2718,6 +2753,17 @@ def wallet_topup_message(amount: int, balance: int) -> str:
     return f"{greeting}\nمبلغ شارژ {amount:,} تومان | موجودی فعلی {balance:,} تومان"
 
 
+def credit_delayed_usdt_renewal(token: str, env: dict[str, str], order_id: str) -> str:
+    with orders_lock:
+        orders = load_json(ORDERS_PATH)
+        order = orders[order_id]
+        if order.get("status") != "processing" or order.get("pay_method") not in ("usdt", "usdt_miniapp"):
+            raise RuntimeError("پرداخت تتر قابل ثبت مجدد نیست")
+        order.update(type="topup", gb=0, months=0, delayed_renewal=True)
+        save_json(ORDERS_PATH, orders)
+    return fulfill_approved_order(token, env, order_id, order)
+
+
 def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order: dict) -> str:
     if order.get("type") == "topup":
         amt = int(order["total_toman"])
@@ -2769,7 +2815,8 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
         raise RuntimeError(err_up)
     try:
         if order.get("type") == "renew" and order.get("target_username"):
-            u = renew_panel_user(env, order["target_username"], order["gb"], order["months"])
+            u = renew_panel_user(env, order["target_username"], order["gb"], order["months"],
+                                 actor=str(order.get("username") or order.get("tg_username") or ""))
             full_sub = normalize_sub_url(env, u.get("subscription_url") or "")
             uname = u["username"]
             new_gb = round((u.get("data_limit") or 0) / (1024**3), 2)
@@ -2791,6 +2838,12 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
                 f"⏳ مدت: <b>{order['months']} ماه</b>\n\n"
                 f"🔗 <b>لینک سابسکریپشن (برای کپی لمس کنید):</b>\n<code>{html.escape(full_sub)}</code>"
             )
+    except RenewalCooldownError:
+        refund_upstream_chain(DATA_DIR, order_gb, rates=upstream_rates)
+        finish_coupon(coupon_code, order["user_id"], coupon_ref, used=False)
+        if order.get("pay_method") == "usdt":
+            return credit_delayed_usdt_renewal(token, env, order_id)
+        raise
     except Exception:
         refund_upstream_chain(DATA_DIR, order_gb, rates=upstream_rates)
         raise

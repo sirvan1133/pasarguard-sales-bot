@@ -11,7 +11,6 @@ import tempfile
 import time
 import urllib.parse
 import urllib.request
-from contextlib import ExitStack
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -750,13 +749,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
-            with ExitStack() as resources:
-                self._handle_post(resources)
+            self._handle_post()
         except Exception as e:
             log.exception("Unhandled POST error")
             self._send_json(500, {"error": f"خطای داخلی سرور: {e}"})
 
-    def _handle_post(self, resources):
+    def _handle_post(self):
         env = bot.load_env()
         u, is_demo = self._auth_user(env)
         if not u:
@@ -1228,29 +1226,6 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     return self._send_json(400, {"error": "لینک فعال اشتراک این پنل را وارد کنید"})
             elif target_un and not bot.owns_subscription(bot.load_json(bot.ORDERS_PATH), uid, target_un):
                 return self._send_json(403, {"error": "اشتراک متعلق به این حساب نیست"})
-            renewal_state = None
-            if target_un and not is_demo and not bot.is_demo_mode(env):
-                import fcntl
-
-                shared_root = Path(env.get("ROOT_DIR") or bot.DATA_DIR)
-                directory = shared_root / "renewal-cooldowns"
-                directory.mkdir(mode=0o700, exist_ok=True)
-                key = hashlib.sha256(target_un.encode("utf-8")).hexdigest()
-                lock = resources.enter_context((directory / f"{key}.lock").open("a"))
-                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-                renewal_state = directory / f"{key}.json"
-                try:
-                    last = json.loads(renewal_state.read_text(encoding="utf-8"))
-                except FileNotFoundError:
-                    last = {}
-                remaining = int(last.get("until", 0)) - int(time.time())
-                if remaining > 0:
-                    minutes, seconds = divmod(remaining, 60)
-                    actor = last.get("actor") or "کاربر دیگری"
-                    return self._send_json(409, {"error": (
-                        f"این اشتراک اخیراً توسط {actor} تمدید شده است. "
-                        f"{minutes} دقیقه و {seconds} ثانیه دیگر دوباره تلاش کنید. مبلغی کسر نشد."
-                    )})
             qty = 1 if target_un else max(1, min(20, int(body.get("qty") or 1)))
             coupon = str(body.get("coupon") or "").strip().upper()
             cpct = 0.0
@@ -1275,11 +1250,24 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 bot.adjust_wallet_balance(uid, total_cost, "برگشت وجه خطای موجودی بالادست")
                 return self._send_json(400, {"error": err_up})
             created_items = []
+            renewal_started = False
             try:
                 for _i in range(qty):
                     oid = secrets.token_hex(4).upper()
                     if target_un:
-                        pu = bot.renew_panel_user(env, target_un, gb, months)
+                        with bot.orders_lock:
+                            orders = bot.load_json(bot.ORDERS_PATH)
+                            orders[oid] = {
+                                "id": oid, "user_id": uid, "type": "renew", "status": "processing",
+                                "target_username": target_un, "total_toman": unit_cost,
+                                "pay_method": "wallet_miniapp", "gb": gb, "months": months,
+                                "upstream_rates": upstream_rates, "created_at": int(time.time()),
+                                "coupon_ref": coupon_ref, "coupon_code": coupon,
+                                "review_reason": "نتیجهٔ تمدید پنل باید با پرداخت کیف پول تطبیق داده شود",
+                            }
+                            bot.save_json(bot.ORDERS_PATH, orders)
+                        renewal_started = True
+                        pu = bot.renew_panel_user(env, target_un, gb, months, actor=str(u.get("username") or ""))
                         sub_url = bot.normalize_sub_url(env, pu.get("subscription_url") or "")
                         uname = target_un
                     else:
@@ -1298,7 +1286,19 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         }
                         bot.save_json(bot.ORDERS_PATH, orders)
                     created_items.append((oid, uname, sub_url))
+            except bot.RenewalCooldownError as e:
+                bot.refund_upstream_chain(bot.DATA_DIR, gb, note=f"برگشت تمدید تکراری #{oid}", rates=upstream_rates)
+                bot.adjust_wallet_balance(uid, unit_cost, f"برگشت تمدید تکراری #{oid}")
+                bot.finish_coupon(coupon, uid, coupon_ref, used=False)
+                with bot.orders_lock:
+                    orders = bot.load_json(bot.ORDERS_PATH)
+                    orders[oid].update(status="refunded", review_reason="")
+                    bot.save_json(bot.ORDERS_PATH, orders)
+                return self._send_json(409, {"error": f"{e} مبلغ به کیف پول برگشت."})
             except Exception as e:
+                if renewal_started:
+                    log.exception("Wallet renewal %s needs panel reconciliation", oid)
+                    return self._send_json(503, {"error": f"نتیجهٔ تمدید سفارش #{oid} در حال بررسی است. دوباره پرداخت نکنید."})
                 rem_cnt = qty - len(created_items)
                 if rem_cnt > 0:
                     bot.refund_upstream_chain(bot.DATA_DIR, gb * rem_cnt, note="برگشت خطای پنل", rates=upstream_rates)
@@ -1307,10 +1307,6 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     bot.finish_coupon(coupon, uid, coupon_ref, used=False)
                     return self._send_json(500, {"error": f"خطا در پنل: {e}"})
             ok_cnt = len(created_items)
-            if ok_cnt and renewal_state is not None:
-                username = str(u.get("username") or "").strip().lstrip("@")
-                actor = f"@{username[:2]}•••" if len(username) > 2 else "یک کاربر"
-                bot.save_json(renewal_state, {"until": int(time.time()) + 1200, "actor": actor})
             bot.finish_coupon(coupon, uid, coupon_ref, used=ok_cnt > 0)
             if bot.get_reseller(uid) and ok_cnt > 0:
                 bot.record_reseller_sale(uid, gb * ok_cnt, count=0 if target_un else ok_cnt)
@@ -1504,11 +1500,17 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         return self._send_json(409, {"error": f"پرداخت سفارش #{oid} ثبت شد و نیاز به بررسی مدیریت دارد"})
                     try:
                         if target_un:
-                            pu = bot.renew_panel_user(env, target_un, gb, months)
+                            pu = bot.renew_panel_user(env, target_un, gb, months, actor=str(u.get("username") or ""))
                             uname, sub_url = target_un, bot.normalize_sub_url(env, pu.get("subscription_url") or "")
                         else:
                             pu = bot.create_panel_user(env, oid, uid, gb, months, "usdt_miniapp")
                             uname, sub_url = pu["username"], bot.normalize_sub_url(env, pu.get("subscription_url") or "")
+                    except bot.RenewalCooldownError as e:
+                        bot.refund_upstream_chain(bot.DATA_DIR, gb, note=f"برگشت تمدید تکراری تتر #{oid}", rates=upstream_rates)
+                        bot.finish_coupon(coupon, uid, oid, used=False)
+                        bot.credit_delayed_usdt_renewal(token, env, oid)
+                        return self._send_json(200, {"ok": True, "auto_approved": True, "order_id": oid,
+                                                     "message": f"{e} معادل تومانی پرداخت به کیف پول اضافه شد."})
                     except Exception as e:
                         bot.refund_upstream_chain(bot.DATA_DIR, gb, note=f"برگشت خطای تتر مینی‌اپ ({oid})", rates=upstream_rates)
                         return self._send_json(500, {"error": f"تراکنش تایید شد اما خطای پنل رخ داد: {e}"})
