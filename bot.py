@@ -1489,6 +1489,28 @@ def check_reseller_gb_limit(env: dict[str, str], user_id: int, gb: int) -> tuple
     return True, ""
 
 
+def has_related_order_in_other_bot(env: dict[str, str], username: str) -> bool:
+    root = Path(env.get("ROOT_DIR") or DATA_DIR).resolve()
+    current_orders = ORDERS_PATH.resolve()
+    order_files = [root / "orders.json", *(root / "tenants").rglob("orders.json")]
+    for path in order_files:
+        if path.resolve() == current_orders:
+            continue
+        try:
+            orders = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue
+        if not isinstance(orders, dict):
+            raise ValueError("Invalid order history")
+        for order in orders.values():
+            if order.get("status") not in ("approved", "processing", "reverting"):
+                continue
+            if (username == (order.get("panel_username") or order.get("target_username"))
+                    or username in (order.get("panel_usernames") or [])):
+                return True
+    return False
+
+
 def revert_approved_order(env: dict[str, str], order_id: str, token: str = "") -> tuple[bool, str]:
     """Revert an approved order and reverse all wallet, revenue, panel, and reseller accounting."""
     with orders_lock:
@@ -1502,6 +1524,13 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "") -
         uname = str(order.get("panel_username") or order.get("target_username") or "")
         if otype != "topup" and not uname:
             return False, "نام کاربری اشتراک مشخص نیست و لغو نیاز به بررسی دستی دارد"
+        if uname and otype != "topup":
+            try:
+                shared = has_related_order_in_other_bot(env, uname)
+            except (OSError, ValueError, AttributeError):
+                return False, "سابقهٔ سفارش ربات‌های دیگر قابل بررسی نیست؛ لغو نیاز به بررسی دستی دارد"
+            if shared:
+                return False, "این اشتراک در ربات دیگری هم سفارش دارد؛ لغو نیاز به بررسی دستی دارد"
         if uname and otype != "topup" and any(
             other_id != order_id
             and other.get("status") == "approved"
@@ -2648,6 +2677,8 @@ def grant_referral_reward(token: str, env: dict[str, str], buyer_id: int) -> Non
 
 def is_card_instant_eligible(env: dict[str, str], user_id: int, exclude_order_id: str = "") -> bool:
     """Return True if card_instant_mode allows instant activation for user_id."""
+    if load_json(USERS_PATH).get(str(user_id), {}).get("card_manual_review"):
+        return False
     cfg = get_settings(env)
     card_mode = str(cfg.get("card_instant_mode", "all"))
     if card_mode == "all":
@@ -2687,6 +2718,7 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
             orders[order_id]["status"] = "crediting"
             save_json(ORDERS_PATH, orders)
         _, new_bal = adjust_wallet_balance(order["user_id"], amt, note=f"شارژ کیف پول #{order_id}")
+        credited_at = int(time.time())
         rev_owner = get_revenue_owner_uid(env)
         if rev_owner and str(order["user_id"]) != str(rev_owner):
             get_sales_wallet_balance(rev_owner, initialize=True)
@@ -2694,6 +2726,10 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
         with orders_lock:
             orders = load_json(ORDERS_PATH)
             orders[order_id]["status"] = "approved"
+            orders[order_id]["credited_at"] = credited_at
+            orders[order_id]["credited_revenue_owner"] = (
+                rev_owner if rev_owner and str(order["user_id"]) != str(rev_owner) else 0
+            )
             save_json(ORDERS_PATH, orders)
         try:
             send_message(
@@ -2892,7 +2928,7 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
     auto_note = ""
     cfg = get_settings(env)
     card_mode = str(cfg.get("card_instant_mode", "all"))
-    if not is_topup and pay_method == "card" and card_mode in ("all", "trusted"):
+    if pay_method == "card" and is_card_instant_eligible(env, user_id, order_id):
         is_trusted = True
         if card_mode == "trusted":
             min_ok = max(1, int(cfg.get("trusted_min_orders", 1)))
@@ -5246,7 +5282,10 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         with orders_lock:
             orders = load_json(ORDERS_PATH)
             order = orders.get(order_id)
-            if not order or order.get("status") != "approved" or order.get("audit_status") != "pending_review":
+            if not order or order.get("status") != "approved" or (
+                order.get("audit_status") != "pending_review"
+                and not (act == "adm_audit_fake" and order.get("audit_status") == "rejecting_topup")
+            ):
                 tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "این سفارش در انتظار بررسی رسید نیست", "show_alert": True})
                 return
             if act == "adm_audit_ok":
@@ -5258,6 +5297,51 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 except Exception:
                     pass
                 send_message(token, chat_id, f"✅ واریز سفارش <code>#{order_id}</code> (<code>{order['total_toman']:,}</code> ت) تایید نهایی شد.")
+                return
+            if order.get("type") == "topup" and "credited_revenue_owner" in order:
+                cutoff = int(order["credited_at"])
+                if "rejection_subscriptions" not in order:
+                    order["rejection_subscriptions"] = sorted({
+                        item["panel_username"] for item in orders.values()
+                        if str(item.get("user_id")) == str(order["user_id"])
+                        and item.get("status") == "approved"
+                        and item.get("type") in ("buy", "reseller_buy") and item.get("panel_username")
+                        and int(item.get("created_at") or 0) > cutoff
+                    })
+                order["audit_status"] = "rejecting_topup"
+                save_json(ORDERS_PATH, orders)
+                target_uid = str(order["user_id"])
+                amount = int(order["total_toman"])
+                revenue_uid = str(order["credited_revenue_owner"] or "")
+                marker = f"رد شارژ فوری #{order_id}"
+                with users_file_lock(USERS_PATH):
+                    users = load_json(USERS_PATH)
+                    ledger = load_json(LEDGER_PATH)
+                    account = users[target_uid]
+                    if not any(entry.get("note") == marker for entry in ledger.get(target_uid, [])):
+                        for key, owner, field in [(target_uid, target_uid, "balance_toman")] + (
+                            [(f"sales_{revenue_uid}", revenue_uid, "sales_balance_toman")] if revenue_uid else []
+                        ):
+                            record = users[owner]
+                            record[field] = int(record.get(field, 0)) - amount
+                            ledger.setdefault(key, []).append({
+                                "ts": int(time.time()), "delta": -amount,
+                                "balance": record[field], "note": marker,
+                            })
+                        account["card_manual_review"] = True
+                        save_wallet_write(USERS_PATH, users, ledger)
+                try:
+                    for username in order["rejection_subscriptions"]:
+                        panel_request(env, f"/api/user/{urllib.parse.quote(username)}", method="PUT", body={"status": "disabled"})
+                except Exception:
+                    log.exception("Could not finish rejecting wallet top-up %s", order_id)
+                    tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "کسر ثبت شد؛ برای تکمیل قطع ساب‌ها دوباره رد رسید را بزنید.", "show_alert": True})
+                    return
+                order["status"] = "rejected"
+                order["audit_status"] = "fake"
+                save_json(ORDERS_PATH, orders)
+                tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "رسید رد شد؛ کاربر مسدود نشد."})
+                send_message(token, int(target_uid), "رسید شارژ تأیید نشد. اعتبار آن کسر شد و رسیدهای بعدی کارت‌به‌کارت نیاز به تأیید دستی دارند.")
                 return
             order["status"] = "rejected"
             order["audit_status"] = "fake"
@@ -5283,7 +5367,11 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             with orders_lock:
                 recent_subs = [
                     o.get("panel_username") for o in load_json(ORDERS_PATH).values()
-                    if o.get("user_id") == target_uid and o.get("status") == "approved" and o.get("panel_username") and int(o.get("created_at") or 0) >= int(order.get("created_at") or 0)
+                    if str(o.get("user_id")) == str(target_uid)
+                    and o.get("status") == "approved"
+                    and o.get("type") in ("buy", "reseller_buy")
+                    and o.get("panel_username")
+                    and int(o.get("created_at") or 0) > int(order.get("credited_at") or order.get("created_at") or 0)
                 ]
             for un_s in set(recent_subs):
                 try:

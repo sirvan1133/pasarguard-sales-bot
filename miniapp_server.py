@@ -1816,17 +1816,26 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(503, {"error": "تراکنش هنوز در شبکه تایید نشده است. لطفاً دوباره تلاش کنید."})
             if not bot.claim_invoice(quote_id):
                 return self._send_json(409, {"error": "این فاکتور قبلاً ثبت شده است"})
+            instant_topup = method == "card" and bot.is_card_instant_eligible(env, uid, oid)
             with bot.orders_lock:
                 orders = bot.load_json(bot.ORDERS_PATH)
                 orders[oid] = {
                     "id": oid, "user_id": uid, "username": u.get("username", ""),
                     "type": "topup", "gb": 0, "months": 0, "total_toman": pay_tmn,
                     "usdt_amount": usdt_amt, "pay_method": f"{method}_miniapp",
-                    "status": "pending", "note": note, "created_at": int(time.time()),
+                    "status": "processing" if instant_topup else "pending",
+                    "audit_status": "pending_review" if instant_topup else "",
+                    "note": note, "created_at": int(time.time()),
                 }
+                topup_order = orders[oid]
                 bot.save_json(bot.ORDERS_PATH, orders)
+            if instant_topup:
+                bot.fulfill_approved_order(token, env, oid, topup_order)
             cap = f"👛 <b>درخواست شارژ کیف پول #{oid}</b>\n👤 کاربر: <code>{uid}</code>\n💵 مبلغ: <b>{pay_tmn:,} تومان</b>" + (f"\n📝 کد/توضیح: <code>{html.escape(note[:120])}</code>" if note else "")
             kb = {"inline_keyboard": [[{"text": "✅ تایید و شارژ", "callback_data": f"adm_ok:{oid}"}, {"text": "❌ رد", "callback_data": f"adm_no:{oid}"}]]}
+            if instant_topup:
+                cap = "⚡ شارژ فوری ثبت شد. رسید را بررسی کنید.\n" + cap
+                kb = {"inline_keyboard": [[{"text": "✅ تأیید رسید", "callback_data": f"adm_audit_ok:{oid}"}, {"text": "❌ رد رسید", "callback_data": f"adm_audit_fake:{oid}"}]]}
             tmp_p = _decode_b64_tmp_photo(photo_b64)
             try:
                 for adm_id in bot.get_admin_ids(env):
@@ -1840,7 +1849,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             finally:
                 if tmp_p is not None:
                     tmp_p.unlink(missing_ok=True)
-            return self._send_json(200, {"ok": True, "message": f"✅ درخواست شارژ #{oid} ثبت و برای تایید ارسال شد"})
+            message = f"✅ کیف پول فوری شارژ شد. رسید #{oid} در انتظار بررسی است." if instant_topup else f"✅ درخواست شارژ #{oid} ثبت و برای تایید ارسال شد"
+            return self._send_json(200, {"ok": True, "auto_approved": instant_topup, "message": message})
 
         if path == "/vpnapp/api/tickets":
             subject = str(body.get("subject") or "").strip()[:120]
