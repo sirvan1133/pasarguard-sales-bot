@@ -2035,9 +2035,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(503, {"error": "تراکنش هنوز در شبکه تایید نشده است. لطفاً دوباره تلاش کنید."})
             if not bot.claim_invoice(quote_id):
                 return self._send_json(409, {"error": "این فاکتور قبلاً ثبت شده است"})
-            if method == "card" and bot.is_card_instant_eligible(env, uid, oid):
-                with bot.orders_lock:
-                    orders = bot.load_json(bot.ORDERS_PATH)
+            with bot.orders_lock:
+                orders = bot.load_json(bot.ORDERS_PATH)
+                instant_card = method == "card" and bot.is_card_instant_eligible(env, uid, oid, orders=orders)
+                if instant_card:
                     orders[oid] = {
                         "id": oid,
                         "user_id": uid,
@@ -2058,6 +2059,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "created_at": int(time.time()),
                     }
                     bot.save_json(bot.ORDERS_PATH, orders)
+            if instant_card:
                 try:
                     uname = bot.fulfill_approved_order(token, env, oid, orders[oid])
                 except Exception as e:
@@ -2065,6 +2067,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         o_cur = bot.load_json(bot.ORDERS_PATH)
                         if o_cur.get(oid, {}).get("status") == "processing":
                             o_cur[oid]["status"] = "pending"
+                            o_cur[oid].pop("audit_status", None)
                             bot.save_json(bot.ORDERS_PATH, o_cur)
                     return self._send_json(500, {"error": f"خطا در فعال‌سازی آنی: {e}"})
                 type_lbl = f"🔄 تمدید (<code>{html.escape(target_un)}</code>)" if target_un else "🛒 خرید جدید (مینی‌اپ)"
@@ -2326,10 +2329,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(503, {"error": "تراکنش هنوز در شبکه تایید نشده است. لطفاً دوباره تلاش کنید."})
             if not bot.claim_invoice(quote_id):
                 return self._send_json(409, {"error": "این فاکتور قبلاً ثبت شده است"})
-            instant_topup = method == "card" and bot.is_card_instant_eligible(env, uid, oid)
             with bot.orders_lock:
                 orders = bot.load_json(bot.ORDERS_PATH)
-                instant_topup = instant_topup and not bot.has_used_instant_topup(orders, uid)
+                instant_topup = (method == "card" and bot.is_card_instant_eligible(env, uid, oid, orders=orders)
+                                 and not bot.has_used_instant_topup(orders, uid))
                 orders[oid] = {
                     "id": oid, "user_id": uid, "username": u.get("username", ""),
                     "type": "topup", "gb": 0, "months": 0, "total_toman": pay_tmn,

@@ -3592,27 +3592,24 @@ def grant_referral_reward(token: str, env: dict[str, str], buyer_id: int) -> Non
         log.warning("Failed to notify referrer %s: %s", ref_id, e)
 
 
-def is_card_instant_eligible(env: dict[str, str], user_id: int, exclude_order_id: str = "") -> bool:
-    """Return True if card_instant_mode allows instant activation for user_id."""
+def is_card_instant_eligible(env: dict[str, str], user_id: int, exclude_order_id: str = "",
+                             *, orders: dict | None = None) -> bool:
     if load_json(USERS_PATH).get(str(user_id), {}).get("card_manual_review"):
         return False
     cfg = get_settings(env)
-    card_mode = str(cfg.get("card_instant_mode", "all"))
-    if card_mode == "all":
+    mode = str(cfg.get("card_instant_mode", "all"))
+    if mode not in ("all", "trusted"):
+        return False
+    if orders is None:
+        orders = load_json(ORDERS_PATH)
+    own_orders = [order for key, order in orders.items()
+                  if key != exclude_order_id and str(order.get("user_id")) == str(user_id)]
+    if any(order.get("audit_status") in ("pending_review", "rejecting_topup") for order in own_orders):
+        return False
+    if mode == "all":
         return True
-    if card_mode == "trusted":
-        min_ok = max(1, int(cfg.get("trusted_min_orders", 1)))
-        with orders_lock:
-            ok_cnt = sum(
-                1 for o in load_json(ORDERS_PATH).values()
-                if int(o.get("user_id") or 0) == int(user_id)
-                and o.get("status") == "approved"
-                and o.get("id") != exclude_order_id
-                and o.get("type") != "trial"
-                and o.get("audit_status") not in ("pending_review", "rejecting_topup", "fake")
-            )
-        return ok_cnt >= min_ok
-    return False
+    return sum(order.get("status") == "approved" and order.get("type") != "trial"
+               and order.get("audit_status") != "fake" for order in own_orders) >= max(1, int(cfg.get("trusted_min_orders", 1)))
 
 
 def has_used_instant_topup(orders: dict, user_id: int) -> bool:
@@ -3898,29 +3895,19 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
         save_json(ORDERS_PATH, orders)
 
     auto_note = ""
-    cfg = get_settings(env)
-    card_mode = str(cfg.get("card_instant_mode", "all"))
-    if pay_method == "card" and is_card_instant_eligible(env, user_id, order_id):
-        is_trusted = True
-        if card_mode == "trusted":
-            min_ok = max(1, int(cfg.get("trusted_min_orders", 1)))
-            with orders_lock:
-                ok_cnt = sum(
-                    1 for o in load_json(ORDERS_PATH).values()
-                    if o.get("user_id") == user_id and o.get("status") == "approved" and o.get("id") != order_id and o.get("type") != "trial"
-                    and o.get("audit_status") not in ("pending_review", "rejecting_topup", "fake")
-                )
-                is_trusted = ok_cnt >= min_ok
-        if is_trusted:
-            with orders_lock:
-                orders = load_json(ORDERS_PATH)
-                if orders.get(order_id, {}).get("status") != "pending":
-                    return
-                is_trusted = not is_topup or not has_used_instant_topup(orders, user_id)
-                if is_trusted:
-                    orders[order_id]["status"] = "processing"
-                    orders[order_id]["audit_status"] = "pending_review"
-                    save_json(ORDERS_PATH, orders)
+    if pay_method == "card":
+        with orders_lock:
+            orders = load_json(ORDERS_PATH)
+            if orders.get(order_id, {}).get("status") != "pending":
+                return
+            is_trusted = (
+                is_card_instant_eligible(env, user_id, order_id, orders=orders)
+                and (not is_topup or not has_used_instant_topup(orders, user_id))
+            )
+            if is_trusted:
+                orders[order_id]["status"] = "processing"
+                orders[order_id]["audit_status"] = "pending_review"
+                save_json(ORDERS_PATH, orders)
         if is_trusted:
             try:
                 uname = fulfill_approved_order(token, env, order_id, order)
@@ -3958,6 +3945,7 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
                         log.exception("Order %s failed after leaving processing", order_id)
                         return
                     orders[order_id]["status"] = "pending"
+                    orders[order_id].pop("audit_status", None)
                     save_json(ORDERS_PATH, orders)
                 auto_note = f"\n⚠️ خطا در فعال‌سازی فوری: {html.escape(str(e))}"
 
