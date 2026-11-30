@@ -200,6 +200,7 @@ def _receipt_quote(quote: dict | None) -> dict | None:
         "target_username": state.get("target_username") or "",
         "coupon": state.get("coupon_code") or "",
         "coupon_pct": state.get("coupon_pct") or 0.0,
+        "start_fresh": state.get("start_fresh") is True,
         "renew_link_proof": state.get("renew_link_proof") or "",
     }
 
@@ -1684,6 +1685,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     return self._send_json(400, {"error": "لینک فعال اشتراک این پنل را وارد کنید"})
             elif target_un and not bot.owns_subscription(bot.load_json(bot.ORDERS_PATH), uid, target_un):
                 return self._send_json(403, {"error": "اشتراک متعلق به این حساب نیست"})
+            start_fresh = bool(target_un) and body.get("start_fresh") is True
             qty = 1 if target_un else max(1, min(20, int(body.get("qty") or 1)))
             coupon = str(body.get("coupon") or "").strip().upper()
             cpct = 0.0
@@ -1718,6 +1720,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             orders = bot.load_json(bot.ORDERS_PATH)
                             orders[oid] = {
                                 "id": oid, "user_id": uid, "type": "renew", "status": "processing",
+                                "start_fresh": start_fresh,
                                 "target_username": target_un, "total_toman": unit_cost,
                                 "pay_method": "wallet_miniapp", "gb": gb, "months": months,
                                 "upstream_rates": upstream_rates, "created_at": int(time.time()),
@@ -1726,7 +1729,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             }
                             bot.save_json(bot.ORDERS_PATH, orders)
                         renewal_started = True
-                        pu = bot.renew_panel_user(env, target_un, gb, months, actor=str(u.get("username") or ""))
+                        pu = bot.renew_panel_user(env, target_un, gb, months, actor=str(u.get("username") or ""), start_fresh=start_fresh)
                         sub_url = bot.normalize_sub_url(env, pu.get("subscription_url") or "")
                         uname = target_un
                     else:
@@ -1738,6 +1741,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         orders[oid] = {
                             "id": oid, "user_id": uid, "username": u.get("username", ""),
                             "type": "renew" if target_un else "buy", "gb": gb, "months": months,
+                            "start_fresh": start_fresh,
                             "total_toman": unit_cost, "usdt_amount": p["usdt_amount"],
                             "pay_method": "wallet_miniapp", "status": "approved", "upstream_rates": upstream_rates,
                             "panel_username": uname, "sub_url": sub_url, "created_at": int(time.time()),
@@ -1820,7 +1824,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 if method == "usdt" and rate is None:
                     return self._send_json(503, {"error": "نرخ لحظه‌ای تتر در دسترس نیست؛ لطفاً دقایقی دیگر تلاش کنید"})
                 extra = {"gb": gb, "months": months, "target_username": target, "coupon": coupon,
-                         "coupon_pct": pct, "renew_link_proof": proof}
+                         "coupon_pct": pct, "renew_link_proof": proof,
+                         "start_fresh": bool(target) and body.get("start_fresh") is True}
             else:
                 amount = int(body.get("amount") or 0)
                 if amount < 10000:
@@ -1935,6 +1940,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(409, {"error": "فاکتور معتبر نیست؛ مبلغ جدید بگیرید یا به پشتیبانی پیام بدهید"})
             if target_un and not bot.can_renew_subscription(env, uid, target_un, proof):
                 return self._send_json(403, {"error": "دسترسی تمدید این اشتراک تأیید نشد"})
+            start_fresh = bool(target_un) and quote.get("start_fresh") is True
             p = {"total_toman": quote["card_toman"] if method == "card" else quote["total_toman"],
                  "usdt_amount": quote["usdt_amount"]}
             oid = secrets.token_hex(4).upper()
@@ -1977,6 +1983,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             "coupon_code": coupon,
                             "coupon_pct": cpct,
                             "type": "renew" if target_un else "buy", "target_username": target_un,
+                            "start_fresh": start_fresh,
                             "renew_link_proof": proof, "renewed_by_link": bool(proof),
                             "gb": gb, "months": months, "total_toman": int(p["total_toman"]),
                             "usdt_amount": p["usdt_amount"], "pay_method": "usdt_miniapp",
@@ -2001,7 +2008,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         return self._send_json(409, {"error": f"پرداخت سفارش #{oid} ثبت شد و نیاز به بررسی مدیریت دارد"})
                     try:
                         if target_un:
-                            pu = bot.renew_panel_user(env, target_un, gb, months, actor=str(u.get("username") or ""))
+                            pu = bot.renew_panel_user(env, target_un, gb, months, actor=str(u.get("username") or ""), start_fresh=start_fresh)
                             uname, sub_url = target_un, bot.normalize_sub_url(env, pu.get("subscription_url") or "")
                         else:
                             pu = bot.create_panel_user(env, oid, uid, gb, months, "usdt_miniapp")
@@ -2012,6 +2019,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         bot.credit_delayed_usdt_renewal(token, env, oid)
                         return self._send_json(200, {"ok": True, "auto_approved": True, "order_id": oid,
                                                      "message": f"{e} معادل تومانی پرداخت به کیف پول اضافه شد."})
+                    except bot.FreshRenewalNeedsReview as e:
+                        with bot.orders_lock:
+                            orders = bot.load_json(bot.ORDERS_PATH)
+                            orders[oid].update(status="renewal_review", review_reason=str(e), upstream_rates=upstream_rates)
+                            bot.save_json(bot.ORDERS_PATH, orders)
+                        return self._send_json(503, {"error": f"سفارش #{oid}: {e}"})
                     except Exception as e:
                         bot.refund_upstream_chain(bot.DATA_DIR, gb, note=f"برگشت خطای تتر مینی‌اپ ({oid})", rates=upstream_rates)
                         return self._send_json(500, {"error": f"تراکنش تایید شد اما خطای پنل رخ داد: {e}"})
@@ -2047,6 +2060,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "coupon_code": coupon,
                         "coupon_pct": cpct,
                         "type": "renew" if target_un else "buy",
+                        "start_fresh": start_fresh,
                         "target_username": target_un,
                         "renew_link_proof": proof,
                         "gb": gb,
@@ -2114,6 +2128,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "coupon_code": coupon,
                     "coupon_pct": cpct,
                     "type": "renew" if target_un else "buy",
+                    "start_fresh": start_fresh,
                     "target_username": target_un,
                     "renew_link_proof": proof,
                     "gb": gb,

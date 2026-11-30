@@ -1101,9 +1101,9 @@ def can_renew_subscription(env: dict, uid: int, username: str, link_proof: str =
     return bool(path) and secrets.compare_digest(hashlib.sha256(path.encode()).hexdigest(), link_proof)
 
 
-def renew_panel_user(env: dict[str, str], target_username: str, gb: int, months: int, *, actor: str = "") -> dict:
+def renew_panel_user(env: dict[str, str], target_username: str, gb: int, months: int, *, actor: str = "", start_fresh: bool = False) -> dict:
     if is_demo_mode(env):
-        return _apply_panel_renewal(env, target_username, gb, months)
+        return _apply_panel_renewal(env, target_username, gb, months, start_fresh=start_fresh)
     if fcntl is None:
         raise RuntimeError("قفل مشترک تمدید در دسترس نیست")
     directory = Path(env.get("ROOT_DIR") or DATA_DIR) / "renewal-cooldowns"
@@ -1123,14 +1123,18 @@ def renew_panel_user(env: dict[str, str], target_username: str, gb: int, months:
                 f"این اشتراک اخیراً توسط {last.get('actor') or 'یک کاربر'} تمدید شده است. "
                 f"{minutes} دقیقه و {seconds} ثانیه دیگر دوباره تلاش کنید."
             )
-        result = _apply_panel_renewal(env, target_username, gb, months)
+        result = _apply_panel_renewal(env, target_username, gb, months, start_fresh=start_fresh)
         name = actor.strip().lstrip("@")
         save_json(shared_state, {"until": int(time.time()) + 1200,
                                  "actor": f"@{name[:2]}•••" if len(name) > 2 else "یک کاربر"})
         return result
 
 
-def _apply_panel_renewal(env: dict[str, str], target_username: str, gb: int, months: int) -> dict:
+class FreshRenewalNeedsReview(RuntimeError):
+    pass
+
+
+def _apply_panel_renewal(env: dict[str, str], target_username: str, gb: int, months: int, *, start_fresh: bool = False) -> dict:
     if is_demo_mode(env):
         return {
             "username": target_username,
@@ -1140,6 +1144,17 @@ def _apply_panel_renewal(env: dict[str, str], target_username: str, gb: int, mon
             "expire": int(time.time()) + months * 30 * 86400,
             "subscription_url": f"https://demo-sub.example.com/sub/{secrets.token_hex(8)}",
         }
+    if start_fresh:
+        path = f"/api/user/{urllib.parse.quote(target_username, safe='')}"
+        try:
+            panel_request(env, path + "/reset", method="POST")
+            return panel_request(env, path, method="PUT", body={
+                "data_limit": gb * 1024**3,
+                "expire": int(time.time()) + months * 30 * 86400,
+                "status": "active",
+            })
+        except Exception as exc:
+            raise FreshRenewalNeedsReview("نتیجهٔ ریست پنل نیازمند بررسی است؛ دوباره پرداخت نکنید") from exc
     u = panel_request(env, f"/api/user/{urllib.parse.quote(target_username)}")
     cur_limit = int(u.get("data_limit") or 0)
     cur_used = int(u.get("used_traffic") or 0)
@@ -2179,7 +2194,9 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
             raise ValueError("بررسی دستی: نرخ عمدهٔ بالادست در زمان خرید ثبت نشده است")
         item["upstream_rates"] = rates or []
         renewal = item["action"] == "reverse_renewal"
-        if not renewal:
+        if renewal and child.get("start_fresh") is True:
+            item["action"] = "disable"
+        elif not renewal:
             # Other live orders on the same subscription, in this bot or in
             # another tenant bot, make it shared: only this order's own
             # volume is taken back, the subscription stays active.
@@ -2303,7 +2320,8 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
         uname = str(order.get("panel_username") or order.get("target_username") or "")
         if otype != "topup" and not uname:
             return False, "نام کاربری اشتراک در سفارش ثبت نشده است؛ لغو نیاز به بررسی دستی دارد"
-        if uname and otype != "topup":
+        disable_fresh = rejected_renewal and order.get("start_fresh") is True
+        if uname and otype != "topup" and not disable_fresh:
             try:
                 shared = has_related_order_in_other_bot(env, uname)
             except (OSError, ValueError, AttributeError):
@@ -2375,7 +2393,7 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
         else:
             if uname:
                 user_path = f"/api/user/{urllib.parse.quote(uname)}"
-                if is_renewal:
+                if is_renewal and order.get("start_fresh") is not True:
                     pu = panel_request(env, user_path)
                     new_limit = int(pu.get("data_limit") or 0) - gb * 1024**3
                     expire = pu.get("expire")
@@ -3145,6 +3163,7 @@ def finance_review_orders(orders: dict) -> list[dict]:
     labels = {
         "processing": "پرداخت یا تحویل نیمه‌تمام",
         "crediting": "ثبت شارژ نیمه‌تمام",
+        "renewal_review": "نتیجهٔ تمدید از صفر نیازمند بررسی پنل است",
         "reverting": "برگشت وجه نیمه‌تمام",
     }
     _tehran = timezone(timedelta(hours=3, minutes=30))
@@ -3523,7 +3542,7 @@ def show_invoice(
             rate_line
             + f"💳 <b>مبلغ قابل پرداخت (تومان):</b> <code>{total:,}</code> تومان\n"
             + usdt_line
-            + ("این حالت فعلاً فقط پیش‌نمایش دارد و قابل پرداخت نیست." if start_fresh else "روش پرداخت را انتخاب کنید:")
+            + "روش پرداخت را انتخاب کنید:"
         )
     pay_rows = []
     if bal >= total:
@@ -3548,8 +3567,6 @@ def show_invoice(
             {"text": ("✓ " if not start_fresh else "") + "افزودن به مانده", "callback_data": f"renewmode:add:{inv_id}"},
             {"text": ("✓ " if start_fresh else "") + "شروع از صفر", "callback_data": f"renewmode:fresh:{inv_id}"},
         ]
-        if start_fresh:
-            pay_rows = []
         pay_rows.insert(0, mode_row)
     kb = {"inline_keyboard": pay_rows}
     if message_id is not None:
@@ -3609,7 +3626,8 @@ def grant_referral_reward(token: str, env: dict[str, str], buyer_id: int) -> Non
 
 def is_card_instant_eligible(env: dict[str, str], user_id: int, exclude_order_id: str = "",
                              *, orders: dict | None = None) -> bool:
-    if load_json(USERS_PATH).get(str(user_id), {}).get("card_manual_review"):
+    user = load_json(USERS_PATH).get(str(user_id), {})
+    if user.get("card_manual_review") or _safe_int(user.get("fake_count"), 0) > 0:
         return False
     cfg = get_settings(env)
     mode = str(cfg.get("card_instant_mode", "all"))
@@ -3619,7 +3637,7 @@ def is_card_instant_eligible(env: dict[str, str], user_id: int, exclude_order_id
         orders = load_json(ORDERS_PATH)
     own_orders = [order for key, order in orders.items()
                   if key != exclude_order_id and str(order.get("user_id")) == str(user_id)]
-    if any(order.get("audit_status") in ("pending_review", "rejecting_topup") for order in own_orders):
+    if any(order.get("audit_status") in ("pending_review", "rejecting_topup", "fake") for order in own_orders):
         return False
     if mode == "all":
         return True
@@ -3712,7 +3730,8 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
     try:
         if order.get("type") == "renew" and order.get("target_username"):
             u = renew_panel_user(env, order["target_username"], order["gb"], order["months"],
-                                 actor=str(order.get("username") or order.get("tg_username") or ""))
+                                 actor=str(order.get("username") or order.get("tg_username") or ""),
+                                 start_fresh=order.get("start_fresh") is True)
             full_sub = normalize_sub_url(env, u.get("subscription_url") or "")
             uname = u["username"]
             new_gb = round((u.get("data_limit") or 0) / (1024**3), 2)
@@ -3734,6 +3753,12 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
                 f"⏳ مدت: <b>{order['months']} ماه</b>\n\n"
                 f"🔗 <b>لینک سابسکریپشن (برای کپی لمس کنید):</b>\n<code>{html.escape(full_sub)}</code>"
             )
+    except FreshRenewalNeedsReview as exc:
+        with orders_lock:
+            orders = load_json(ORDERS_PATH)
+            orders[order_id].update(status="renewal_review", review_reason=str(exc), upstream_rates=upstream_rates)
+            save_json(ORDERS_PATH, orders)
+        raise
     except RenewalCooldownError:
         refund_upstream_chain(DATA_DIR, order_gb, rates=upstream_rates)
         finish_coupon(coupon_code, order["user_id"], coupon_ref, used=False)
@@ -3888,6 +3913,7 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
         order = {
             "id": order_id,
             "type": "topup" if is_topup else ("renew" if is_renew else "buy"),
+            "start_fresh": is_renew and st.get("start_fresh") is True,
             "target_username": target_username,
             "renew_link_proof": st.get("renew_link_proof", ""),
             "user_id": user_id,
@@ -5889,12 +5915,10 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         if not inv or inv.get("user_id", user_id) != user_id:
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "پیش‌فاکتور منقضی شده، دوباره انتخاب کنید", "show_alert": True})
             return
-        if inv.get("start_fresh") is True:
-            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "این حالت فعلاً فقط پیش‌نمایش دارد", "show_alert": True})
-            return
         gb = int(inv["gb"])
         months = int(inv["months"])
         target_username = inv.get("target_username", "")
+        start_fresh = bool(target_username) and inv.get("start_fresh") is True
         link_proof = str(inv.get("renew_link_proof") or "")
         if target_username and not can_renew_subscription(env, user_id, target_username, link_proof):
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "اشتراک متعلق به این حساب نیست", "show_alert": True})
@@ -5977,6 +6001,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             order = {
                 "id": order_id,
                 "type": "renew" if target_username else "buy",
+                "start_fresh": start_fresh,
                 "target_username": target_username,
                 "renew_link_proof": link_proof,
                 "user_id": user_id,
@@ -6032,6 +6057,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             "coupon_code": coupon_code,
             "coupon_pct": coupon_pct,
             "quoted_total_toman": p["total_toman"],
+            "start_fresh": start_fresh,
             "usdt_rate": p["usdt_rate"],
             "usdt_amount": usdt_amt,
         }
@@ -6428,6 +6454,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             ok, message = revert_approved_order(env, order_id, token=token, rejected_renewal=True)
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": message[:180], "show_alert": not ok})
             if ok:
+                _flag_card_manual_review(str(audit_order["user_id"]))
                 tg_api(token, "editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id, "reply_markup": {"inline_keyboard": []}})
             return
         with orders_lock:
