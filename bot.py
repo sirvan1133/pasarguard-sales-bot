@@ -1041,10 +1041,24 @@ def owns_subscription(orders: dict, user_id: int, username: str) -> bool:
     )
 
 
-def set_subscription_alias(user_id: int, username: str, alias: str) -> str:
+def normalize_subscription_alias(alias: str) -> str:
     alias = " ".join(alias.split())
     if len(alias) > 48 or any(ord(char) < 32 or char in "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069" for char in alias):
         raise ValueError("نام دلخواه باید حداکثر ۴۸ کاراکتر باشد.")
+    return alias
+
+
+def subscription_display_names(user_id: int, orders: dict) -> dict:
+    names = {order["panel_username"]: order["subscription_alias"]
+             for order in orders.values() if str(order.get("user_id")) == str(user_id)
+             and order.get("status") == "approved" and order.get("panel_username")
+             and order.get("subscription_alias")}
+    names.update(load_json(USERS_PATH).get(str(user_id), {}).get("subscription_aliases", {}))
+    return names
+
+
+def set_subscription_alias(user_id: int, username: str, alias: str) -> str:
+    alias = normalize_subscription_alias(alias)
     with orders_lock:
         orders = load_json(ORDERS_PATH)
         if not any(str(order.get("user_id")) == str(user_id) and order.get("status") == "approved"
@@ -1053,10 +1067,7 @@ def set_subscription_alias(user_id: int, username: str, alias: str) -> str:
         with users_file_lock(USERS_PATH):
             users = load_json(USERS_PATH)
             aliases = users.setdefault(str(user_id), {}).setdefault("subscription_aliases", {})
-            if alias:
-                aliases[username] = alias
-            else:
-                aliases.pop(username, None)
+            aliases[username] = alias
             save_json(USERS_PATH, users)
     return alias
 
@@ -3513,6 +3524,7 @@ def show_invoice(
         inv_old = get_invoice(inv_id) or {}
         quoted_usdt = float(inv_old.get("usdt_amount") or max(0.01, float(p["usdt_amount"])))
     p["usdt_amount"] = quoted_usdt
+    purchase_alias = (get_invoice(inv_id) or {}).get("subscription_alias") or ""
     start_fresh = is_renew and (get_invoice(inv_id) or {}).get("start_fresh") is True
     title = f"🔄 <b>پیش‌فاکتور تمدید ({html.escape(target_username)})</b>" if is_renew else "🧾 <b>پیش‌فاکتور اشتراک جدید</b>"
     plan_lines = f"📦 حجم: <b>{gb} گیگابایت</b>\n⏳ مدت اعتبار: <b>{months} ماه</b> ({months * 30} روز)\n"
@@ -3532,6 +3544,8 @@ def show_invoice(
             plan_lines = html.escape(renewal_preview(preview_user, gb, months, breakdown=True, start_fresh=start_fresh)) + "\n"
         else:
             title += "\nاطلاعات فعلی اشتراک در دسترس نیست. لینک ساب را دوباره وارد کنید."
+    if not is_renew and purchase_alias:
+        plan_lines += f"🏷 نام دلخواه: <b>{html.escape(purchase_alias)}</b>\n"
     disc_lines = []
     if is_renew and p["discount_pct"] > 0:
         disc_lines.append(f"🎁 تخفیف تمدید: <b>{p['discount_pct']}٪</b>")
@@ -3585,6 +3599,7 @@ def show_invoice(
     elif qty > 1:
         pay_rows.append([{"text": "➕ شارژ کیف پول", "callback_data": "wallet_topup"}])
     if not is_renew:
+        pay_rows.append([{"text": "✏️ نام دلخواه (اختیاری)", "callback_data": f"purchase_alias:{inv_id}"}])
         pay_rows.append([
             {"text": f"{n} عدد", "callback_data": f"shopqty:{inv_id}:{n}"}
             for n in (1, 2, 5, 10, 20)
@@ -3949,6 +3964,7 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
             "id": order_id,
             "type": "topup" if is_topup else ("renew" if is_renew else "buy"),
             "start_fresh": is_renew and st.get("start_fresh") is True,
+            "subscription_alias": st.get("subscription_alias", "") if not is_renew and not is_topup else "",
             "target_username": target_username,
             "renew_link_proof": st.get("renew_link_proof", ""),
             "user_id": user_id,
@@ -4463,7 +4479,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 seen_u.add(un)
                 unique_subs.append(o)
         send_message(token, chat_id, "📦 <b>اشتراک‌های شما:</b>\nبرای مشاهدهٔ وضعیت لحظه‌ای، دریافت QR یا تمدید هر اشتراک روی دکمه‌های زیرش بزنید:", env=env, user_id=user_id)
-        aliases = load_json(USERS_PATH).get(str(user_id), {}).get("subscription_aliases", {})
+        aliases = subscription_display_names(user_id, orders)
         for o in unique_subs[:8]:
             uname = o["panel_username"]
             is_tr = o.get("type") == "trial" or str(uname).startswith("trial")
@@ -4562,6 +4578,24 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             target_username = st.get("target_username", "")
             user_states.pop(user_id, None)
             show_invoice(token, chat_id, gb, months, env=env, target_username=target_username)
+            return
+
+        if step == "await_purchase_alias":
+            inv_id = st["inv_id"]
+            invoice = get_invoice(inv_id)
+            if not invoice or invoice.get("user_id") != user_id or invoice.get("paid") or invoice.get("target_username"):
+                user_states.pop(user_id, None)
+                send_message(token, chat_id, "فاکتور قابل تغییر نیست.")
+                return
+            try:
+                alias = normalize_subscription_alias("" if t == "-" else t)
+            except ValueError as error:
+                send_message(token, chat_id, html.escape(str(error)))
+                return
+            new_id = save_invoice({**invoice, "subscription_alias": alias})
+            user_states.pop(user_id, None)
+            show_invoice(token, chat_id, invoice["gb"], invoice["months"], env=env, inv_id=new_id,
+                         coupon_code=invoice.get("coupon_code", ""), coupon_pct=invoice.get("coupon_pct", 0))
             return
 
         if step == "await_subscription_alias":
@@ -5949,6 +5983,15 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                      coupon_code=inv.get("coupon_code", ""), coupon_pct=inv.get("coupon_pct", 0), inv_id=inv_id)
         return
 
+    if data.startswith("purchase_alias:"):
+        inv_id = data.split(":", 1)[1]
+        invoice = get_invoice(inv_id)
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        if invoice and invoice.get("user_id") == user_id and not invoice.get("paid") and not invoice.get("target_username"):
+            user_states[user_id] = {"step": "await_purchase_alias", "inv_id": inv_id}
+            send_message(token, chat_id, "✏️ نام دلخواه سرویس را بفرستید. برای حذف نام، خط تیره (-) بفرستید.")
+        return
+
     if data.startswith("renewmode:"):
         _, mode, inv_id = data.split(":", 2)
         invoice = get_invoice(inv_id)
@@ -5974,6 +6017,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         months = int(inv["months"])
         target_username = inv.get("target_username", "")
         start_fresh = bool(target_username) and inv.get("start_fresh") is True
+        purchase_alias = str(inv.get("subscription_alias") or "") if not target_username else ""
         link_proof = str(inv.get("renew_link_proof") or "")
         if target_username and not can_renew_subscription(env, user_id, target_username, link_proof):
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "اشتراک متعلق به این حساب نیست", "show_alert": True})
@@ -6028,6 +6072,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                         orders = load_json(ORDERS_PATH)
                         orders[oid] = {
                             "id": oid, "type": "buy", "user_id": user_id, "gb": gb, "upstream_rates": upstream_rates,
+                            "subscription_alias": purchase_alias,
                             "months": months, "pay_method": "wallet", "total_toman": unit_cost,
                             "status": "approved", "panel_username": username, "sub_url": sub_url,
                             "created_at": int(time.time()),
@@ -6057,6 +6102,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 "id": order_id,
                 "type": "renew" if target_username else "buy",
                 "start_fresh": start_fresh,
+                "subscription_alias": purchase_alias,
                 "target_username": target_username,
                 "renew_link_proof": link_proof,
                 "user_id": user_id,
@@ -6112,6 +6158,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             "coupon_code": coupon_code,
             "coupon_pct": coupon_pct,
             "quoted_total_toman": p["total_toman"],
+            "subscription_alias": purchase_alias,
             "start_fresh": start_fresh,
             "usdt_rate": p["usdt_rate"],
             "usdt_amount": usdt_amt,

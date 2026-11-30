@@ -697,6 +697,10 @@
           <div id="renewalPreview" class="report-stack" aria-live="polite" style="margin-top:6px"></div>
           <button class="btn btn-sm" style="margin-block-start:10px;margin-inline-start:8px;color:#fda4af" onclick="clearRenewTarget()">لغو تمدید</button>
         </div>
+        <div id="purchaseAliasRow" style="margin-bottom:10px">
+          <label for="purchaseAlias">🏷 نام دلخواه سرویس (اختیاری)</label>
+          <input id="purchaseAlias" type="text" maxlength="48" placeholder="مثلاً گوشی من">
+        </div>
         <div id="shopCouponEntry" hidden>
           <label for="couponInput">🎟 کد تخفیف</label>
           <form class="btn-row" style="margin-bottom:12px" onsubmit="event.preventDefault(); calcPrice()">
@@ -1491,7 +1495,7 @@
       try {
         const coupon = document.getElementById('couponInput').value.trim();
         const qty = state.renewTarget ? 1 : Math.max(1, Math.min(20, parseInt(state.qty || 1)));
-        const res = await api('buy_wallet', 'POST', { gb: state.gb, months: state.months, target_username: state.renewLink ? '' : state.renewTarget, renew_link: state.renewLink, coupon, qty, start_fresh: document.getElementById('renewModeFresh').checked });
+        const res = await api('buy_wallet', 'POST', { gb: state.gb, months: state.months, target_username: state.renewLink ? '' : state.renewTarget, renew_link: state.renewLink, coupon, qty, subscription_alias: document.getElementById('purchaseAlias').value, start_fresh: document.getElementById('renewModeFresh').checked });
         showToast('✅ ' + res.message);
         selectQty(1);
         clearRenewTarget();
@@ -1519,6 +1523,7 @@
       try {
         quote = await api('payment_quote', 'POST', {
           kind: 'buy', method, gb: state.gb, months: state.months,
+          subscription_alias: document.getElementById('purchaseAlias').value,
           start_fresh: document.getElementById('renewModeFresh').checked,
           target_username: state.renewLink ? '' : state.renewTarget, renew_link: state.renewLink, coupon,
         });
@@ -1982,6 +1987,7 @@
       document.getElementById('renewModeAdd').checked = true;
       document.getElementById('renewBadge').style.display = 'inline-block';
       document.getElementById('renewTargetRow').style.display = 'block';
+      document.getElementById('purchaseAliasRow').style.display = 'none';
       document.getElementById('renewTargetName').innerText = uname;
       goTab('shop'); calcPrice();
     }
@@ -1990,6 +1996,7 @@
       state.renewTarget = '';
       document.getElementById('renewBadge').style.display = 'none';
       document.getElementById('renewTargetRow').style.display = 'none';
+      document.getElementById('purchaseAliasRow').style.display = 'block';
       calcPrice();
     }
 

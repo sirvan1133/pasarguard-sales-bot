@@ -201,6 +201,7 @@ def _receipt_quote(quote: dict | None) -> dict | None:
         "coupon": state.get("coupon_code") or "",
         "coupon_pct": state.get("coupon_pct") or 0.0,
         "start_fresh": state.get("start_fresh") is True,
+        "subscription_alias": state.get("subscription_alias") or "",
         "renew_link_proof": state.get("renew_link_proof") or "",
     }
 
@@ -357,8 +358,8 @@ def notify_admins_ticket(env: dict[str, str], ticket: dict, message_text: str, i
 
 
 def fetch_user_subs(env: dict[str, str], user_id: int) -> list[dict]:
-    aliases = bot.load_json(bot.USERS_PATH).get(str(user_id), {}).get("subscription_aliases", {})
     orders = bot.load_json(bot.ORDERS_PATH)
+    aliases = bot.subscription_display_names(user_id, orders)
     mine = [o for o in orders.values() if o.get("user_id") == user_id and o.get("status") == "approved" and o.get("panel_username")]
     seen = set()
     res = []
@@ -1687,6 +1688,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             elif target_un and not bot.owns_subscription(bot.load_json(bot.ORDERS_PATH), uid, target_un):
                 return self._send_json(403, {"error": "اشتراک متعلق به این حساب نیست"})
             start_fresh = bool(target_un) and body.get("start_fresh") is True
+            try:
+                purchase_alias = "" if target_un else bot.normalize_subscription_alias(str(body.get("subscription_alias") or ""))
+            except ValueError as error:
+                return self._send_json(400, {"error": str(error)})
             qty = 1 if target_un else max(1, min(20, int(body.get("qty") or 1)))
             coupon = str(body.get("coupon") or "").strip().upper()
             cpct = 0.0
@@ -1722,6 +1727,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             orders[oid] = {
                                 "id": oid, "user_id": uid, "type": "renew", "status": "processing",
                                 "start_fresh": start_fresh,
+                                "subscription_alias": purchase_alias,
                                 "target_username": target_un, "total_toman": unit_cost,
                                 "pay_method": "wallet_miniapp", "gb": gb, "months": months,
                                 "upstream_rates": upstream_rates, "created_at": int(time.time()),
@@ -1743,6 +1749,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             "id": oid, "user_id": uid, "username": u.get("username", ""),
                             "type": "renew" if target_un else "buy", "gb": gb, "months": months,
                             "start_fresh": start_fresh,
+                            "subscription_alias": purchase_alias,
                             "total_toman": unit_cost, "usdt_amount": p["usdt_amount"],
                             "pay_method": "wallet_miniapp", "status": "approved", "upstream_rates": upstream_rates,
                             "panel_username": uname, "sub_url": sub_url, "created_at": int(time.time()),
@@ -1827,6 +1834,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 extra = {"gb": gb, "months": months, "target_username": target, "coupon": coupon,
                          "coupon_pct": pct, "renew_link_proof": proof,
                          "start_fresh": bool(target) and body.get("start_fresh") is True}
+                try:
+                    extra["subscription_alias"] = "" if target else bot.normalize_subscription_alias(str(body.get("subscription_alias") or ""))
+                except ValueError as error:
+                    return self._send_json(400, {"error": str(error)})
             else:
                 amount = int(body.get("amount") or 0)
                 if amount < 10000:
@@ -1959,6 +1970,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     return self._send_json(403, {"error": "لینک معتبر همین اشتراک لازم است. اگر واریز کرده‌اید، دوباره پرداخت نکنید."})
                 proof = refreshed_proof
             start_fresh = bool(target_un) and quote.get("start_fresh") is True
+            purchase_alias = "" if target_un else str(quote.get("subscription_alias") or "")
             p = {"total_toman": quote["card_toman"] if method == "card" else quote["total_toman"],
                  "usdt_amount": quote["usdt_amount"]}
             oid = secrets.token_hex(4).upper()
@@ -2002,6 +2014,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             "coupon_pct": cpct,
                             "type": "renew" if target_un else "buy", "target_username": target_un,
                             "start_fresh": start_fresh,
+                            "subscription_alias": purchase_alias,
                             "renew_link_proof": proof, "renewed_by_link": bool(proof),
                             "gb": gb, "months": months, "total_toman": int(p["total_toman"]),
                             "usdt_amount": p["usdt_amount"], "pay_method": "usdt_miniapp",
@@ -2079,6 +2092,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "coupon_pct": cpct,
                         "type": "renew" if target_un else "buy",
                         "start_fresh": start_fresh,
+                        "subscription_alias": purchase_alias,
                         "target_username": target_un,
                         "renew_link_proof": proof,
                         "gb": gb,
@@ -2147,6 +2161,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "coupon_pct": cpct,
                     "type": "renew" if target_un else "buy",
                     "start_fresh": start_fresh,
+                    "subscription_alias": purchase_alias,
                     "target_username": target_un,
                     "renew_link_proof": proof,
                     "gb": gb,
