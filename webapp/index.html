@@ -718,8 +718,8 @@
             </div>
           </fieldset>
           <div id="purchaseAliasFields" hidden>
-            <label for="purchaseAlias">حروف انگلیسی و عدد (فاصله به _ تبدیل می‌شود)</label>
-            <input id="purchaseAlias" type="text" maxlength="48" dir="ltr" placeholder="مثلاً نام یا برند خودتان" onblur="this.value = this.value.trim().replace(/\s+/g, '_')">
+            <label for="purchaseAlias">حروف انگلیسی و عدد (fast vpn → fast_vpn)</label>
+            <input id="purchaseAlias" type="text" maxlength="48" dir="ltr" placeholder="fast vpn" onblur="this.value = this.value.trim().replace(/\s+/g, '_')">
             <button type="button" class="btn btn-sm" aria-label="ذخیره به‌عنوان نام پیش‌فرض" onclick="savePurchaseDefault(this)">📌 پیش‌فرض</button>
           </div>
           <div id="purchaseDefaultInfo" class="muted" hidden>

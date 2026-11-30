@@ -6127,7 +6127,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                          coupon_code=invoice.get("coupon_code", ""), coupon_pct=invoice.get("coupon_pct", 0))
         else:
             user_states[user_id] = {"step": "await_purchase_alias", "inv_id": inv_id}
-            send_message(token, chat_id, "✏️ نام یا برندتان را به انگلیسی بفرستید. عدد هم می‌توانید وارد کنید.\nمثلاً <code>Dark VPN 2</code> به <code>Dark_VPN_2</code> تبدیل می‌شود.",
+            send_message(token, chat_id, "✏️ نام یا برندتان را به انگلیسی بفرستید. عدد هم می‌توانید وارد کنید.\nمثلاً <code>fast vpn</code> به <code>fast_vpn</code> تبدیل می‌شود.",
                          reply_markup={"inline_keyboard": [[{"text": "نام خودکار", "callback_data": f"purchase_auto:{inv_id}"}]]})
         return
 
