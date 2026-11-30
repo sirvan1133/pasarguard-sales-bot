@@ -2151,7 +2151,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             type_lbl = f"🔄 تمدید (<code>{html.escape(target_un)}</code>)" if target_un else "🛒 خرید جدید (مینی‌اپ)"
             m_lbl = "🪙 تتر (BEP20)" if method == "usdt" else "💳 کارت‌به‌کارت"
             cap = (
-                f"🆕 <b>سفارش جدید #{oid}</b>\n\n"
+                f"🆕 <b>سفارش جدید</b>\nکد سفارش <code>\u2066#{oid}\u2069</code>\n\n"
                 f"📌 نوع: {type_lbl}\n"
                 f"👤 کاربر: <code>{uid}</code> (@{html.escape(u.get('username') or '-')})\n"
                 f"📦 پلن: <b>{gb} گیگ / {months} ماه</b>\n"

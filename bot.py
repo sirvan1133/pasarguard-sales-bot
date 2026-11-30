@@ -4027,7 +4027,7 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
     coupon_info = f"\n🎟 کد تخفیف: <code>{html.escape(coupon_code)}</code> ({coupon_pct}٪)" if coupon_code else ""
     plan_line = f"📦 پلن: <b>شارژ کیف پول</b>\n" if is_topup else f"📦 پلن: <b>{gb} گیگ / {months} ماه</b>\n"
     admin_caption = (
-        f"🆕 <b>سفارش جدید #{order_id}</b>\n\n"
+        f"🆕 <b>سفارش جدید</b>\nکد سفارش <code>\u2066#{order_id}\u2069</code>\n\n"
         f"📌 نوع: {type_label}\n"
         f"👤 کاربر: <code>{user_id}</code> (@{html.escape(username)})\n"
         f"{plan_line}"
