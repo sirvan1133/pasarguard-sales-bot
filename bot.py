@@ -3652,8 +3652,6 @@ def show_invoice(
     if not is_renew:
         pay_rows.append([{"text": "✏️ نام دلخواه", "callback_data": f"purchase_alias:{inv_id}"},
                          {"text": "نام خودکار", "callback_data": f"purchase_auto:{inv_id}"}])
-        if purchase_alias and purchase_alias != default_alias:
-            pay_rows.append([{"text": "📌 استفاده در خریدهای بعدی", "callback_data": f"purchase_default:{inv_id}"}])
         if default_alias:
             pay_rows.append([{"text": "حذف نام ذخیره‌شده", "callback_data": f"purchase_default_clear:{inv_id}"}])
         pay_rows.append([
@@ -4651,8 +4649,14 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 return
             new_id = save_invoice({**invoice, "subscription_alias": alias})
             user_states.pop(user_id, None)
-            show_invoice(token, chat_id, invoice["gb"], invoice["months"], env=env, inv_id=new_id,
-                         coupon_code=invoice.get("coupon_code", ""), coupon_pct=invoice.get("coupon_pct", 0))
+            send_message(
+                token, chat_id,
+                f"🏷 نام انتخاب‌شده <code>{html.escape(alias)}</code> است. برای خریدهای بعدی هم ذخیره شود؟",
+                reply_markup={"inline_keyboard": [
+                    [{"text": "بله، ذخیره شود", "callback_data": f"purchase_default:{new_id}"}],
+                    [{"text": "نه، فقط برای این خرید", "callback_data": f"purchase_once:{new_id}"}],
+                ]},
+            )
             return
 
         if step == "await_subscription_alias":
@@ -6045,12 +6049,16 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                      coupon_code=inv.get("coupon_code", ""), coupon_pct=inv.get("coupon_pct", 0), inv_id=inv_id)
         return
 
-    if data.startswith(("purchase_alias:", "purchase_auto:", "purchase_default:", "purchase_default_clear:")):
+    if data.startswith(("purchase_alias:", "purchase_auto:", "purchase_default:", "purchase_default_clear:", "purchase_once:")):
         action, inv_id = data.split(":", 1)
         invoice = get_invoice(inv_id)
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         if (not invoice or invoice.get("user_id") != user_id or invoice.get("paid")
                 or invoice.get("target_username") or time.time() - int(invoice.get("ts") or 0) >= PAYMENT_QUOTE_TTL):
+            return
+        if action == "purchase_once":
+            show_invoice(token, chat_id, invoice["gb"], invoice["months"], message_id=msg_id, env=env, inv_id=inv_id,
+                         coupon_code=invoice.get("coupon_code", ""), coupon_pct=invoice.get("coupon_pct", 0))
             return
         if action in ("purchase_default", "purchase_default_clear"):
             alias = str(invoice.get("subscription_alias") or "") if action == "purchase_default" else ""
