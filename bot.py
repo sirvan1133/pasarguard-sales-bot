@@ -3525,9 +3525,9 @@ def show_invoice(
         ])
     if qty == 1:
         card_lbl = "💳 پرداخت کارت‌به‌کارت (فعال‌سازی آنی)" if get_settings(env).get("card_instant_mode", "all") != "off" else "💳 پرداخت کارت‌به‌کارت"
-        pay_rows.append([{"text": card_lbl, "callback_data": f"pay:card:{inv_id}"}])
+        pay_rows.append([{"text": card_lbl, "callback_data": f"pay:card:{inv_id}", "style": "primary"}])
         if p["usdt_amount"] is not None:
-            pay_rows.append([{"text": "🪙 پرداخت تتر (BEP20 - تایید خودکار)", "callback_data": f"pay:usdt:{inv_id}"}])
+            pay_rows.append([{"text": "🪙 پرداخت تتر (BEP20 - تایید خودکار)", "callback_data": f"pay:usdt:{inv_id}", "style": "success"}])
         if coupon_allowed:
             pay_rows.append([{"text": "🎟 اعمال کد تخفیف", "callback_data": f"coupon:{inv_id}"}])
         pay_rows.append([{"text": "🔙 تغییر مدت", "callback_data": f"{prefix}_gb:{gb}"}, {"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
