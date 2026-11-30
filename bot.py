@@ -107,6 +107,7 @@ BTN_RENEW = "♻️ تمدید سرویس"
 BTN_TRIAL = "🎁 تست رایگان"
 BTN_MY_SUBS = "🛍 سرویس های من"
 BTN_WALLET = "💰 کیف پول"
+BTN_SEND_RECEIPT = "📎 ارسال رسید پرداخت"
 BTN_CHECK = "📊 استعلام اشتراک"
 BTN_REFERRAL = "👥 معرفی به دوستان"
 BTN_SUPPORT = "☎️ پشتیبانی"
@@ -232,6 +233,7 @@ def main_keyboard(user_id: int, env: dict[str, str]) -> dict:
         rows.append([{"text": "🚀 پنل شیشه‌ای پیشرفته (مینی‌اپ)", "web_app": {"url": miniapp_url}}])
     rows.extend([
         [{"text": BTN_BUY}],
+        [{"text": BTN_SEND_RECEIPT}],
         [{"text": BTN_RENEW}, {"text": BTN_MY_SUBS}],
         [{"text": BTN_WALLET}, {"text": BTN_HELP}],
         [{"text": BTN_REFERRAL}, {"text": BTN_SUPPORT}],
@@ -252,6 +254,7 @@ def build_home_inline_keyboard(user_id: int, env: dict[str, str]) -> dict:
         rows.append([{"text": "🚀 پنل شیشه‌ای پیشرفته (مینی‌اپ)", "web_app": {"url": miniapp_url}, "style": "primary"}])
     rows.extend([
         [{"text": "🛒 خرید سرویس جدید", "callback_data": "home:buy", "style": "success"}],
+        [{"text": BTN_SEND_RECEIPT, "callback_data": "receipt:page:0", "style": "primary"}],
         [
             {"text": "♻️ تمدید سرویس", "callback_data": "home:renew"},
             {"text": "📲 سرویس های من", "callback_data": "home:subs"},
@@ -4019,6 +4022,54 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
             log.warning("Failed to notify admin %s: %s", adm_id, e)
 
 
+def show_receipt_requests(token: str, chat_id: int, user_id: int, page: int = 0, ref: str = "") -> None:
+    with orders_lock:
+        invoices = load_json(INVOICES_PATH)
+    cutoff = time.time() - PAYMENT_QUOTE_TTL
+    requests = {
+        key: quote for key, quote in invoices.items()
+        if str(quote.get("user_id")) == str(user_id)
+        and isinstance(quote.get("receipt_state"), dict)
+        and not quote.get("paid") and not quote.get("cancelled")
+        and int(quote.get("ts") or 0) > cutoff
+    }
+    if not requests or (ref and ref not in requests):
+        send_message(token, chat_id, "درخواست پرداخت قابل ارسال پیدا نشد. اگر قبلاً واریز کرده‌اید، دوباره پرداخت نکنید و به پشتیبانی پیام بدهید.")
+        return
+    if ref or len(requests) == 1:
+        key = ref or next(iter(requests))
+        quote = requests[key]
+        state = {**quote["receipt_state"], "step": "await_receipt", "payment_ref": key,
+                 "pay_method": quote["method"], "card_toman": quote.get("card_toman", 0)}
+        user_states[user_id] = state
+        if quote["method"] == "card":
+            amount = f"{quote['card_toman']:,} تومان"
+            instruction = "عکس رسید یا کد پیگیری بانکی را همینجا بفرستید."
+        else:
+            amount = f"{state['usdt_amount']:.6f} USDT"
+            instruction = "هش تراکنش تتر را همینجا بفرستید."
+        send_message(token, chat_id, f"📎 رسید پرداخت <code>#{key[-8:]}</code> · <b>{amount}</b>\n{instruction}\nاگر پرداخت کرده‌اید، دوباره واریز نکنید.")
+        return
+
+    newest = sorted(requests.items(), key=lambda item: item[1]["ts"], reverse=True)
+    page_size = 8
+    page = max(0, min(page, (len(newest) - 1) // page_size))
+    rows = []
+    for key, quote in newest[page * page_size:(page + 1) * page_size]:
+        amount = (f"{quote['card_toman']:,} تومان" if quote["method"] == "card"
+                  else f"{quote['receipt_state']['usdt_amount']:.6f} USDT")
+        rows.append([{"text": f"{amount} · #{key[-8:]}", "callback_data": f"receipt:pick:{key}"}])
+    nav = []
+    if page:
+        nav.append({"text": "قبلی", "callback_data": f"receipt:page:{page - 1}"})
+    if (page + 1) * page_size < len(newest):
+        nav.append({"text": "بعدی", "callback_data": f"receipt:page:{page + 1}"})
+    if nav:
+        rows.append(nav)
+    send_message(token, chat_id, "📎 مبلغی که واریز کرده‌اید را انتخاب کنید و بعد رسیدش را بفرستید.",
+                 reply_markup={"inline_keyboard": rows})
+
+
 def handle_text(token: str, env: dict[str, str], m: dict) -> None:
     chat_id = m["chat"]["id"]
     user_id = (m.get("from") or {}).get("id")
@@ -4042,6 +4093,10 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
     if t in ("/help", BTN_HELP, "/guide", "❓ راهنما"):
         user_states.pop(user_id, None)
         send_connection_guide(token, chat_id, env, user_id)
+        return
+
+    if t == BTN_SEND_RECEIPT:
+        show_receipt_requests(token, chat_id, user_id)
         return
 
     if t in (BTN_WALLET, "/wallet", "👛 کیف پول"):
@@ -4975,6 +5030,15 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": txt_b, "show_alert": True})
             return
 
+    if data.startswith("receipt:"):
+        _, action, value = data.split(":", 2)
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        if action == "pick":
+            show_receipt_requests(token, chat_id, user_id, ref=value)
+        elif action == "page" and value.isascii() and value.isdecimal():
+            show_receipt_requests(token, chat_id, user_id, page=int(value))
+        return
+
     if data == "home_back":
         user_states.pop(user_id, None)
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
@@ -5645,19 +5709,19 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         if method == "usdt" and str(cfg["usdt_bep20"]).lower().startswith("0x000000000"):
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "آدرس تتر هنوز توسط مدیریت تنظیم نشده است", "show_alert": True})
             return
-        payment_ref, quote = save_payment_quote({"user_id": user_id, "method": method, "total_toman": amt, "usdt_amount": usdt_amt}, card_base=amt if method == "card" else None)
-        card_amt = quote.get("card_toman", amt)
-        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
-        user_states[user_id] = {
-            "step": "await_receipt",
-            "payment_ref": payment_ref,
+        receipt_state = {
             "is_topup": True,
             "topup_toman": amt,
-            "card_toman": card_amt,
-            "pay_method": method,
             "usdt_rate": rate,
             "usdt_amount": usdt_amt,
         }
+        payment_ref, quote = save_payment_quote(
+            {"user_id": user_id, "method": method, "total_toman": amt, "receipt_state": receipt_state},
+            card_base=amt if method == "card" else None)
+        card_amt = quote.get("card_toman", amt)
+        user_states[user_id] = {**receipt_state, "step": "await_receipt", "payment_ref": payment_ref,
+                                "pay_method": method, "card_toman": card_amt}
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         if method == "card":
             instant_note = "📸 پس از واریز، عکس فیش یا کد پیگیری را برای تأیید مدیریت بفرستید."
             txt = (
@@ -5904,26 +5968,25 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         if method == "usdt" and str(cfg["usdt_bep20"]).lower().startswith("0x000000000"):
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "آدرس تتر هنوز توسط مدیریت تنظیم نشده است", "show_alert": True})
             return
-        payment_ref, quote = save_payment_quote({"user_id": user_id, "method": method},
-                                                card_base=p["total_toman"] if method == "card" else None)
-        card_amt = quote.get("card_toman", p["total_toman"])
         usdt_amt = max(0.01, float(p["usdt_amount"]))
-        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
-        user_states[user_id] = {
-            "step": "await_receipt",
-            "payment_ref": payment_ref,
+        receipt_state = {
             "gb": gb,
             "months": months,
-            "pay_method": method,
             "target_username": target_username,
             "renew_link_proof": link_proof,
             "coupon_code": coupon_code,
             "coupon_pct": coupon_pct,
-            "card_toman": card_amt,
             "quoted_total_toman": p["total_toman"],
             "usdt_rate": p["usdt_rate"],
             "usdt_amount": usdt_amt,
         }
+        payment_ref, quote = save_payment_quote(
+            {"user_id": user_id, "method": method, "receipt_state": receipt_state},
+            card_base=p["total_toman"] if method == "card" else None)
+        card_amt = quote.get("card_toman", p["total_toman"])
+        user_states[user_id] = {**receipt_state, "step": "await_receipt", "payment_ref": payment_ref,
+                                "pay_method": method, "card_toman": card_amt}
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         if method == "card":
             instant_note = "⚡ پس از واریز، <b>عکس فیش یا کد پیگیری</b> را همینجا بفرستید تا اشتراک شما <b>بلافاصله و خودکار</b> فعال شود:" if is_card_instant_eligible(env, user_id) else "📸 پس از واریز، <b>عکس فیش یا کد پیگیری</b> را همینجا بفرستید:"
             txt = (
