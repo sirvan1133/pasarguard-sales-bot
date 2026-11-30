@@ -6327,6 +6327,10 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 except Exception:
                     pass
                 send_message(token, chat_id, f"✅ واریز سفارش <code>#{order_id}</code> (مبلغ <code>{order['total_toman']:,}</code> تومان) تایید نهایی شد.")
+                try:
+                    send_message(token, int(order["user_id"]), f"✅ رسید سفارش <code>#{order_id}</code> به تأیید نهایی مدیریت رسید.")
+                except Exception:
+                    log.exception("Could not notify customer of verified receipt %s", order_id)
                 return
             if order.get("type") == "topup" and "credited_revenue_owner" in order:
                 # Ledger-based fake-top-up reversal (replaces the old

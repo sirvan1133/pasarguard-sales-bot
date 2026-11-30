@@ -58,6 +58,15 @@ bot = _LazyBot()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger("miniapp")
 
+
+def _notify_order_customer(token: str, uid: int, order_id: str, message: str) -> None:
+    try:
+        if bot.send_message(token, uid, message) is None:
+            log.warning("Telegram order notification undelivered: %s", order_id)
+    except Exception:
+        log.exception("Telegram order notification failed: %s", order_id)
+
+
 WEBAPP_HTML = Path(__file__).resolve().parent / "webapp" / "index.html"
 SITE_HTML = Path(__file__).resolve().parent / "webapp" / "site.html"
 TICKETS_PATH = sales_common.data_path("tickets.json")
@@ -1300,10 +1309,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         bot.save_json(bot.ORDERS_PATH, orders)
                         o = dict(o)
                 if act == "no":
-                    try:
-                        bot.send_message(token, int(o["user_id"]), f"❌ متأسفانه سفارش <code>#{oid}</code> توسط مدیریت رد شد.")
-                    except Exception:
-                        pass
+                    _notify_order_customer(token, int(o["user_id"]), oid,
+                                           f"❌ سفارش <code>#{html.escape(oid)}</code> توسط مدیریت رد شد.")
                     return self._send_json(200, {"message": f"❌ سفارش #{oid} رد شد"})
                 try:
                     res_lbl = bot.fulfill_approved_order(token, env, oid, o)
@@ -2038,6 +2045,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 finally:
                     if tmp_p is not None:
                         tmp_p.unlink(missing_ok=True)
+                _notify_order_customer(token, uid, oid,
+                                       f"⚡ سرویس سفارش <code>#{html.escape(oid)}</code> فعال شد. رسید کارت‌به‌کارت در انتظار بررسی نهایی است.")
                 return self._send_json(200, {"ok": True, "auto_approved": True, "order_id": oid, "message": f"⚡ رسید ثبت و سرویس {uname} فوری فعال شد!"})
 
             with bot.orders_lock:
@@ -2092,6 +2101,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             finally:
                 if tmp_p is not None:
                     tmp_p.unlink(missing_ok=True)
+            _notify_order_customer(token, uid, oid,
+                                   f"🧾 سفارش <code>#{html.escape(oid)}</code> ثبت شد و در انتظار تأیید مدیریت است.")
             return self._send_json(200, {"ok": True, "order_id": oid, "message": f"سفارش #{oid} ثبت و برای تایید ارسال شد"})
 
         if path == "/vpnapp/api/trial":
@@ -2298,6 +2309,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 if tmp_p is not None:
                     tmp_p.unlink(missing_ok=True)
             message = f"✅ کیف پول فوری شارژ شد. رسید #{oid} در انتظار بررسی است." if instant_topup else f"✅ درخواست شارژ #{oid} ثبت و برای تایید ارسال شد"
+            if not instant_topup:
+                _notify_order_customer(token, uid, oid,
+                                       f"👛 درخواست شارژ <code>#{html.escape(oid)}</code> ثبت شد و در انتظار تأیید مدیریت است.")
             return self._send_json(200, {"ok": True, "auto_approved": instant_topup, "message": message})
 
         if path == "/vpnapp/api/tickets":
