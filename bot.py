@@ -8,7 +8,6 @@ import os
 import random
 import re
 import secrets
-import ssl
 import subprocess
 import sys
 import tempfile
@@ -23,6 +22,9 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+
+from sales_common import safe_float as _safe_float
+from sales_common import safe_int as _safe_int
 
 try:
     import fcntl
@@ -88,6 +90,7 @@ class OrdersLock:
 
 orders_lock = OrdersLock()
 settings_lock = threading.Lock()
+tickets_lock = threading.Lock()
 users_lock = threading.Lock()
 _coupons_lock = threading.Lock()
 resellers_lock = threading.Lock()
@@ -113,6 +116,20 @@ BTN_MENU_MODE = "🎛 تغییر حالت منو"
 BTN_ADMIN = "👑 پنل ادمین"
 
 
+def _parse_env_value(raw: str) -> str:
+    """Parse one .env value: strip matching quotes, and drop an inline
+    comment (`` #...``) from an unquoted value. A quoted value may also be
+    followed by a comment: ``"tok en" # comment`` -> ``tok en``."""
+    v = raw.strip()
+    if len(v) >= 2 and v[0] in ("'", '"'):
+        end = v.find(v[0], 1)
+        if end != -1:
+            return v[1:end]
+    if " #" in v:
+        v = v.split(" #", 1)[0].rstrip()
+    return v
+
+
 def load_env_file(path: Path) -> dict[str, str]:
     env: dict[str, str] = {}
     if path.exists():
@@ -120,13 +137,29 @@ def load_env_file(path: Path) -> dict[str, str]:
             line = line.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
+            if line.startswith("export "):
+                line = line[len("export "):].lstrip()
             k, v = line.split("=", 1)
-            env[k.strip()] = v.strip()
+            env[k.strip()] = _parse_env_value(v)
     return env
 
 
 def load_env() -> dict[str, str]:
-    return load_env_file(ENV_PATH)
+    """Environment variables, overlaid by the .env file (same precedence as
+    before for keys present in the file, but a missing .env no longer hides
+    variables exported in the process environment)."""
+    env = {k: v for k, v in os.environ.items()}
+    env.update(load_env_file(ENV_PATH))
+    return env
+
+
+def require_bot_token(env: dict[str, str]) -> str:
+    """Return BOT_TOKEN or fail loudly with a clear message instead of a
+    bare KeyError that restarts the bot in a crash loop."""
+    token = str(env.get("BOT_TOKEN") or "").strip()
+    if not token:
+        raise RuntimeError("BOT_TOKEN در .env یا متغیرهای محیطی تنظیم نشده است؛ ربات بدون توکن شروع نمی‌شود")
+    return token
 
 
 def is_tenant_bot(env: dict[str, str] | None = None) -> bool:
@@ -159,14 +192,14 @@ def get_panel_config(env: dict[str, str]) -> dict:
             "panel_url": str(root_saved.get("panel_url") or root_env.get("PANEL_URL", "")),
             "panel_user": panel_user,
             "panel_pass": panel_pass,
-            "group_id": int(root_saved.get("group_id") or root_env.get("GROUP_ID", "1") or 1),
+            "group_id": _safe_int(root_saved.get("group_id") or root_env.get("GROUP_ID", "1"), 1),
         }
     cfg = get_settings(env)
     return {
         "panel_url": str(cfg.get("panel_url", "")),
         "panel_user": str(cfg.get("panel_user", "")),
         "panel_pass": str(cfg.get("panel_pass", "")),
-        "group_id": int(cfg.get("group_id", 1) or 1),
+        "group_id": _safe_int(cfg.get("group_id", 1), 1),
     }
 
 
@@ -184,15 +217,16 @@ def get_user_menu_mode(user_id: int, env: dict[str, str] | None = None) -> str:
 
 
 def set_user_menu_mode(user_id: int, mode: str) -> None:
-    cfg = load_json(SETTINGS_PATH)
-    cfg["menu_mode"] = mode
-    save_json(SETTINGS_PATH, cfg)
+    with settings_file_lock(exclusive=True):
+        cfg = load_json(SETTINGS_PATH)
+        cfg["menu_mode"] = mode
+        save_json(SETTINGS_PATH, cfg)
 
 
 def main_keyboard(user_id: int, env: dict[str, str]) -> dict:
     if get_user_menu_mode(user_id, env) == "inline":
         return {"remove_keyboard": True}
-    miniapp_url = (env.get("MINIAPP_URL") or "https://drhomes.ir/vpnapp/").strip()
+    miniapp_url = (env.get("MINIAPP_URL") or "").strip()
     rows = []
     if miniapp_url and not is_tenant_bot(env):
         rows.append([{"text": "🚀 پنل شیشه‌ای پیشرفته (مینی‌اپ)", "web_app": {"url": miniapp_url}}])
@@ -204,7 +238,7 @@ def main_keyboard(user_id: int, env: dict[str, str]) -> dict:
         [{"text": BTN_TRIAL}, {"text": BTN_RESELLER}],
         [{"text": BTN_CHECK}],
     ])
-    if user_id in get_admin_ids(env) or is_demo_mode(env):
+    if user_id in get_admin_ids(env):
         rows.append([{"text": BTN_ADMIN}])
     return {"keyboard": rows, "resize_keyboard": True, "is_persistent": True}
 
@@ -212,7 +246,7 @@ def main_keyboard(user_id: int, env: dict[str, str]) -> dict:
 def build_home_inline_keyboard(user_id: int, env: dict[str, str]) -> dict:
     is_res = bool(get_reseller(user_id)) or (is_tenant_bot(env) and user_id in get_admin_ids(env))
     res_lbl = "💼 پنل نمایندگی" if is_res else "🤝 درخواست نمایندگی"
-    miniapp_url = (env.get("MINIAPP_URL") or "https://drhomes.ir/vpnapp/").strip()
+    miniapp_url = (env.get("MINIAPP_URL") or "").strip()
     rows = []
     if miniapp_url and not is_tenant_bot(env):
         rows.append([{"text": "🚀 پنل شیشه‌ای پیشرفته (مینی‌اپ)", "web_app": {"url": miniapp_url}, "style": "primary"}])
@@ -236,7 +270,7 @@ def build_home_inline_keyboard(user_id: int, env: dict[str, str]) -> dict:
         ],
         [{"text": res_lbl, "callback_data": "res_panel", "style": "danger"}],
     ])
-    if user_id in get_admin_ids(env) or is_demo_mode(env):
+    if user_id in get_admin_ids(env):
         adm_lbl = "👑 پنل ادمین (نمایشی)" if is_demo_mode(env) else "👑 پنل ادمین"
         rows.append([{"text": adm_lbl, "callback_data": "adm_open", "style": "primary"}])
     return {"inline_keyboard": rows}
@@ -247,12 +281,43 @@ def load_json(path: Path) -> dict:
         return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    except Exception as exc:
+        # Never silently turn a corrupt data file into an empty one: the
+        # next save would permanently wipe all users/orders/settings.
+        backup = path.with_name(f"{path.name}.corrupt-{int(time.time())}")
+        try:
+            path.rename(backup)
+        except OSError:
+            backup = path
+        log.error("Corrupt JSON file %s moved aside to %s: %s", path, backup, exc)
+        raise ValueError(f"Corrupt JSON file: {path} (moved aside to {backup})") from exc
+    if not isinstance(data, dict):
+        backup = path.with_name(f"{path.name}.corrupt-{int(time.time())}")
+        try:
+            path.rename(backup)
+        except OSError:
+            backup = path
+        log.error("JSON file %s is not an object; moved aside to %s", path, backup)
+        raise ValueError(f"JSON file is not an object: {path} (moved aside to {backup})")
+    return data
 
 
-def save_json(path: Path, data: dict) -> None:
+def save_json(path: Path, data: dict, *, allow_quarantined: bool = False) -> None:
+    # After a corrupt file is quarantined (load_json renames it to
+    # "<name>.corrupt-<ts>"), no later request may silently create a fresh
+    # (empty or partial) file in its place: that would permanently lose the
+    # quarantined data. The admin must restore the file or delete the
+    # .corrupt-* marker first. The transient wallet journal is exempt: its
+    # quarantine already discards only the in-flight write, and the next
+    # wallet write must be able to start a fresh journal. recover_wallet_write
+    # is also exempt: it restores committed data from the journal, it does
+    # not invent a fresh file.
+    if not allow_quarantined and path.name != "users.wallet-pending":
+        markers = list(path.parent.glob(f"{path.name}.corrupt-*"))
+        if markers:
+            raise ValueError(
+                f"Refusing to write {path}: it was quarantined as corrupt "
+                f"({markers[0].name}); restore it or delete the marker first")
     fd, temporary_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as output:
@@ -268,15 +333,51 @@ def recover_wallet_write(users_path: Path) -> None:
     journal = users_path.with_suffix(".wallet-pending")
     if not journal.exists():
         return
-    pending = json.loads(journal.read_text(encoding="utf-8"))
-    save_json(users_path, pending["users"])
-    save_json(users_path.parent / "ledger.json", pending["ledger"])
+    try:
+        pending = json.loads(journal.read_text(encoding="utf-8"))
+        users_data, ledger_data = pending["users"], pending["ledger"]
+        if not isinstance(users_data, dict) or not isinstance(ledger_data, dict):
+            raise ValueError("wallet journal is not an object")
+    except Exception as exc:
+        # A corrupt journal must not break every wallet operation: the last
+        # in-flight write is lost, but the committed users/ledger files are
+        # intact. Quarantine the journal and log loudly.
+        backup = journal.with_name(f"{journal.name}.corrupt-{int(time.time())}")
+        try:
+            journal.rename(backup)
+        except OSError:
+            backup = journal
+        log.error("Corrupt wallet journal %s moved aside to %s: %s", journal, backup, exc)
+        return
+    save_json(users_path, users_data, allow_quarantined=True)
+    save_json(users_path.parent / "ledger.json", ledger_data, allow_quarantined=True)
     journal.unlink()
 
 
 def save_wallet_write(users_path: Path, users: dict, ledger: dict) -> None:
     save_json(users_path.with_suffix(".wallet-pending"), {"users": users, "ledger": ledger})
     recover_wallet_write(users_path)
+
+
+@contextmanager
+def settings_file_lock(exclusive: bool = False):
+    """Cross-process lock for settings.json. The bot and the Mini App are
+    separate processes, so the old threading-only lock let the last writer
+    win and silently lose settings. Shared for reads, exclusive for writes.
+    Never call get_settings()/get_panel_config() while holding this lock:
+    they take it themselves."""
+    lock_path = SETTINGS_PATH.with_suffix(".lock")
+    SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with settings_lock:
+        lock_fp = open(lock_path, "a+")
+        try:
+            if fcntl is not None:
+                fcntl.flock(lock_fp.fileno(), fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+            yield
+        finally:
+            if fcntl is not None:
+                fcntl.flock(lock_fp.fileno(), fcntl.LOCK_UN)
+            lock_fp.close()
 
 
 @contextmanager
@@ -331,7 +432,7 @@ def track_user(user: dict, referred_by: int | None = None, *, env: dict | None =
         )
         for admin_id in get_admin_ids(env) - {int(uid)}:
             try:
-                send_message(env["BOT_TOKEN"], admin_id, notice)
+                send_message(require_bot_token(env), admin_id, notice)
             except Exception:
                 log.exception("New user notification failed for admin %s", admin_id)
 
@@ -414,16 +515,16 @@ def get_settings(env: dict[str, str]) -> dict:
         "panel_url": env.get("PANEL_URL", ""),
         "panel_user": env.get("PANEL_USER", ""),
         "panel_pass": env.get("PANEL_PASS", ""),
-        "group_id": int(env.get("GROUP_ID", "1") or 1),
+        "group_id": _safe_int(env.get("GROUP_ID", "1"), 1),
     }
-    with settings_lock:
+    with settings_file_lock():
         saved = load_json(SETTINGS_PATH)
         merged = {**defaults, **{k: v for k, v in saved.items() if v is not None}}
         return merged
 
 
 def update_setting(env: dict[str, str], key: str, value) -> dict:
-    with settings_lock:
+    with settings_file_lock(exclusive=True):
         cur = load_json(SETTINGS_PATH)
         cur[key] = value
         save_json(SETTINGS_PATH, cur)
@@ -432,6 +533,16 @@ def update_setting(env: dict[str, str], key: str, value) -> dict:
             panel_token_cache["token"] = ""
             panel_token_cache["ts"] = 0.0
     return get_settings(env)
+
+
+def apply_settings_patch(patch: dict) -> dict:
+    """Apply a pre-validated settings patch atomically under the file lock
+    (used by the Mini App so both processes share one writer lock)."""
+    with settings_file_lock(exclusive=True):
+        cur = load_json(SETTINGS_PATH)
+        cur.update(patch)
+        save_json(SETTINGS_PATH, cur)
+        return dict(cur)
 
 
 def calc_price(
@@ -469,8 +580,18 @@ def calc_price(
         per_gb = round(base_price * (1.0 + surcharge_pct / 100.0))
     raw_total = gb * per_gb
     total_toman = max(1000, round(raw_total * (1.0 - total_discount_pct / 100.0)))
-    usdt_rate = get_usdt_toman_rate()
-    usdt_amount = round(total_toman / usdt_rate, 2)
+    # No fake price: when no provider answers (and no <=1h cache exists),
+    # usdt_rate/usdt_amount are None and callers must refuse USDT, not invent
+    # a rate. Toman pricing is unaffected.
+    try:
+        usdt_rate = get_usdt_toman_rate()
+    except Exception:
+        usdt_rate = None
+    # Exact invoice amount, never randomised: the same total + recorded rate
+    # always gives the same USDT amount, and verification requires an exact
+    # match (see verify_bsc_usdt_tx). Two invoices for the same package are
+    # told apart by invoice id / tx hash, not by jittering the amount.
+    usdt_amount = round(total_toman / usdt_rate, 2) if usdt_rate else None
     return {
         "gb": gb,
         "months": months,
@@ -578,6 +699,64 @@ def coupons_file_lock():
         if fcntl is not None:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         yield
+
+
+@contextmanager
+def tickets_file_lock():
+    with tickets_lock, TICKETS_PATH.with_suffix(".lock").open("a+") as lock:
+        if fcntl is not None:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        yield
+
+
+@contextmanager
+def resellers_file_lock():
+    """Cross-process file lock for resellers.json (bot + Mini App).
+
+    The bot and the Mini App are separate processes, so the old
+    threading-only resellers_lock let the last writer win and silently lose
+    reseller sales: two processes could read the same snapshot, apply their
+    own change, and the second save overwrote the first. Every read-modify-
+    write of RESELLERS_PATH must go through this lock, like tickets.json.
+    """
+    RESELLERS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with resellers_lock, RESELLERS_PATH.with_suffix(".lock").open("a+") as lock:
+        if fcntl is not None:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        yield
+
+
+_SYSTEMCTL_READONLY = ("is-active", "is-enabled", "status", "show", "list-units")
+
+
+def _systemctl_cmd(*args: str) -> list[str]:
+    """systemctl invocation that keeps working when the bot runs as the
+    unprivileged 'salesbot' user instead of root. Read-only queries run
+    directly (they need no privilege); mutating commands go through the
+    root-owned /usr/local/bin/salesbot-systemctl helper via passwordless
+    sudo — sudoers allows only that helper, and the helper itself forwards
+    just a fixed allowlist (tenant services, demo/miniapp restart,
+    daemon-reload). As root the command is unchanged. sudo -n never
+    prompts: a denied command fails fast instead of hanging."""
+    if args and args[0] in _SYSTEMCTL_READONLY:
+        return ["systemctl", *args]
+    if os.geteuid() == 0:
+        return ["systemctl", *args]
+    return ["sudo", "-n", "/usr/local/bin/salesbot-systemctl", *args]
+
+
+def _write_systemd_unit(path: Path, body: str) -> None:
+    """Write a systemd unit file (tenant services live in /etc/systemd/system).
+    As root directly; as salesbot through the same helper (write-unit), which
+    only allows sales-bot-t-<digits>.service paths."""
+    if os.geteuid() == 0:
+        path.write_text(body, encoding="utf-8")
+        return
+    proc = subprocess.run(
+        ["sudo", "-n", "/usr/local/bin/salesbot-systemctl", "write-unit", str(path)],
+        input=body.encode(), capture_output=True, timeout=15)
+    if proc.returncode != 0:
+        raise RuntimeError(f"could not write {path}: {proc.stderr.decode(errors='replace').strip()}")
 
 
 def reserve_coupon(code: str, user_id: int, ref: str, expected_pct: float) -> bool:
@@ -700,10 +879,14 @@ def verify_bsc_usdt_tx(
         return False, "انتقال USDT به آدرس ولت شما در این تراکنش پیدا نشد", 0.0
     units_per_usdt = 10**18
     matched_amount = matched_units / units_per_usdt
+    # Exact match only: the invoice amount is exact (never randomised), so
+    # an under- or over-payment is never auto-approved. A mismatch still
+    # goes to admin review (the caller must not cancel the invoice: the
+    # money did arrive).
     numerator, denominator = Decimal(str(min_usdt)).as_integer_ratio()
     if matched_units * denominator != numerator * units_per_usdt:
         exact_paid = f"{matched_units // units_per_usdt}.{matched_units % units_per_usdt:018d}".rstrip("0").rstrip(".")
-        return False, f"مبلغ واریزی {exact_paid} USDT با مبلغ فاکتور {min_usdt} USDT برابر نیست. سفارش لغو شد؛ به پشتیبانی پیام بدهید.", matched_amount
+        return False, f"مبلغ واریزی {exact_paid} USDT با مبلغ فاکتور {min_usdt} USDT برابر نیست؛ برای بازبینی ادمین ثبت شد، به پشتیبانی پیام بدهید.", matched_amount
     return True, "تایید شده روی شبکه BSC", round(matched_amount, 4)
 
 
@@ -725,8 +908,15 @@ def panel_get_token(env: dict[str, str], force_refresh: bool = False) -> str:
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=12) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        tok = data["access_token"]
+            if getattr(resp, "status", 200) != 200:
+                raise RuntimeError(f"پنل خطای HTTP {getattr(resp, 'status', '?')} برگرداند")
+            try:
+                data = json.loads(resp.read().decode("utf-8"))
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise RuntimeError("پاسخ پنل JSON معتبر نیست") from exc
+        if not isinstance(data, dict) or not str(data.get("access_token") or "").strip():
+            raise RuntimeError("پنل توکن دسترسی برنگرداند؛ نام کاربری/رمز پنل را بررسی کنید")
+        tok = str(data["access_token"])
         panel_token_cache["identity"] = identity
         panel_token_cache["token"] = tok
         panel_token_cache["ts"] = now
@@ -746,7 +936,15 @@ def panel_request(env: dict[str, str], path: str, method: str = "GET", body: dic
         try:
             with urllib.request.urlopen(req, timeout=15) as resp:
                 raw = resp.read().decode("utf-8")
-                return json.loads(raw) if raw else {}
+                if not raw:
+                    return {}
+                try:
+                    parsed = json.loads(raw)
+                except ValueError as exc:
+                    raise RuntimeError("پاسخ پنل JSON معتبر نیست") from exc
+                if not isinstance(parsed, dict):
+                    raise RuntimeError("پاسخ پنل معتبر نیست")
+                return parsed
         except urllib.error.HTTPError as e:
             if e.code == 401 and attempt == 0:
                 continue
@@ -969,7 +1167,20 @@ def tg_api(token: str, method: str, payload: dict | None = None, timeout: int = 
     headers = {"Content-Type": "application/json"} if data is not None else {}
     req = urllib.request.Request(url, data=data, headers=headers, method="POST" if data is not None else "GET")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        try:
+            parsed = json.loads(resp.read().decode("utf-8"))
+        except ValueError as exc:
+            raise RuntimeError("پاسخ تلگرام JSON معتبر نیست") from exc
+    if not isinstance(parsed, dict) or not parsed.get("ok"):
+        desc = ""
+        if isinstance(parsed, dict):
+            desc = str(parsed.get("description") or "")
+        raise RuntimeError(f"تلگرام خطا برگرداند ({method}): {desc or 'بدون توضیح'}")
+    # Telegram may return "result": null; callers use .get("result", {}) and
+    # would crash on None, so normalise it to an empty dict here.
+    if parsed.get("result") is None:
+        parsed["result"] = {}
+    return parsed
 
 
 def tg_send_photo(token: str, chat_id: int, photo_path: Path, caption: str = "", reply_markup: dict | None = None) -> dict | None:
@@ -1037,6 +1248,12 @@ def send_message(token: str, chat_id: int, text: str, reply_markup: dict | None 
             payload["reply_markup"] = _strip_button_styles(markup)
             return tg_api(token, "sendMessage", payload, timeout=15).get("result")
         raise
+    except RuntimeError as e:
+        # Telegram answered 200 with ok:false (e.g. the bot was blocked):
+        # the message cannot be delivered; log it instead of crashing the
+        # caller, which treats sending as best-effort.
+        log.warning("sendMessage failed: %s", e)
+        return None
 
 
 def edit_message(token: str, chat_id: int, message_id: int, text: str, reply_markup: dict | None = None) -> None:
@@ -1210,8 +1427,8 @@ def adjust_wallet_balance_at(users_path: Path, user_id: int, delta: int, note: s
     return True, new_bal
 
 
-def adjust_wallet_balance(user_id: int, delta: int, note: str = "", *, order_shares: dict[str, int] | None = None) -> tuple[bool, int]:
-    return adjust_wallet_balance_at(USERS_PATH, user_id, delta, note=note, order_shares=order_shares)
+def adjust_wallet_balance(user_id: int, delta: int, note: str = "", *, order_shares: dict[str, int] | None = None, operation_id: str = "") -> tuple[bool, int]:
+    return adjust_wallet_balance_at(USERS_PATH, user_id, delta, note=note, order_shares=order_shares, operation_id=operation_id)
 
 
 def transfer_wallet_balance(sender_id: int, recipient_id: int, amount: int) -> tuple[bool, int, int]:
@@ -1433,7 +1650,7 @@ def is_user_blocked(user_id: int) -> tuple[bool, int]:
 
 
 def get_reseller(user_id: int) -> dict | None:
-    with resellers_lock:
+    with resellers_file_lock():
         rec = load_json(RESELLERS_PATH).get(str(user_id))
         return rec if (rec and rec.get("active")) else None
 
@@ -1441,7 +1658,8 @@ def get_reseller(user_id: int) -> dict | None:
 def deactivate_reseller(user_id: int) -> None:
     if user_id <= 0:
         raise ValueError("آیدی نماینده نامعتبر است")
-    record = load_json(RESELLERS_PATH).get(str(user_id))
+    with resellers_file_lock():
+        record = load_json(RESELLERS_PATH).get(str(user_id))
     if record is None:
         raise ValueError("نماینده پیدا نشد")
     service = record.get("sub_bot_service")
@@ -1449,13 +1667,13 @@ def deactivate_reseller(user_id: int) -> None:
         expected = f"sales-bot-t-{user_id}.service"
         if service != expected:
             raise ValueError("سرویس نماینده معتبر نیست")
-        subprocess.run(["systemctl", "disable", "--now", expected], check=True, timeout=15)
+        subprocess.run(_systemctl_cmd("disable", "--now", expected), check=True, timeout=15)
     set_reseller(user_id, active=False)
 
 
 def set_reseller(user_id: int, active: bool = True, price_per_gb: int | None = None) -> dict:
     uid = str(user_id)
-    with resellers_lock:
+    with resellers_file_lock():
         data = load_json(RESELLERS_PATH)
         rec = data.get(uid, {
             "user_id": user_id,
@@ -1473,7 +1691,7 @@ def set_reseller(user_id: int, active: bool = True, price_per_gb: int | None = N
 
 def record_reseller_sale(user_id: int, gb: int, count: int = 1) -> None:
     uid = str(user_id)
-    with resellers_lock:
+    with resellers_file_lock():
         data = load_json(RESELLERS_PATH)
         if uid in data:
             data[uid]["total_gb_sold"] = max(0, int(data[uid].get("total_gb_sold", 0)) + int(gb))
@@ -1486,7 +1704,7 @@ def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -
     if not get_reseller(user_id):
         return False, "دسترسی نمایندگی ندارید", 0, 0
     now_ts = int(time.time())
-    with resellers_lock:
+    with resellers_file_lock():
         r_data = load_json(RESELLERS_PATH)
         r_rec = r_data.get(str(user_id)) or {}
         recent_dels = [int(ts) for ts in r_rec.get("del_timestamps", []) if now_ts - int(ts) < 86400]
@@ -1543,7 +1761,7 @@ def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -
             refund_upstream_chain(DATA_DIR, order_gb, note=f"برگشت حذف نماینده ({un})",
                                   rates=order.get("upstream_rates"))
     record_reseller_sale(user_id, -refund_gb, count=-1)
-    with resellers_lock:
+    with resellers_file_lock():
         r_data = load_json(RESELLERS_PATH)
         if str(user_id) in r_data:
             cur_ts = [int(ts) for ts in r_data[str(user_id)].get("del_timestamps", []) if now_ts - int(ts) < 86400]
@@ -1595,6 +1813,58 @@ def has_related_order_in_other_bot(env: dict[str, str], username: str) -> bool:
     return False
 
 
+# Ledger notes of negative entries that are definitely not payments for an
+# order: reversing a top-up, an admin manual wallet change, a transfer, the
+# reversal's own reserve entry, or the old fake-receipt debit. A real order
+# payment without order_shares is NOT in this list and still goes to manual
+# review.
+_NON_ORDER_DEBIT_NOTES = (
+    "بازگردانی شارژ #",
+    "کسر شارژ جعلی #",
+    "رزرو لغو شارژ #",
+    "رد شارژ فوری #",
+    "انتقال به ",
+    "تغییر دستی مدیریت",
+    "تغییر دکمه‌ای مدیریت",
+)
+
+
+def _is_non_order_debit_note(note: str) -> bool:
+    return any(str(note or "").startswith(prefix) for prefix in _NON_ORDER_DEBIT_NOTES)
+
+
+def _ledger_sequence_by_order(uid: int | str) -> dict[str, int]:
+    """Map order id -> index of the ledger entry whose withdrawal paid it."""
+    seq: dict[str, int] = {}
+    try:
+        entries = load_json(LEDGER_PATH).get(str(uid), [])
+    except Exception:
+        return seq
+    for index, entry in enumerate(entries):
+        shares = entry.get("order_shares")
+        if isinstance(shares, dict):
+            for oid in shares:
+                seq.setdefault(str(oid), index)
+    return seq
+
+
+def _replan_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
+    """Roll a reverting top-up with no confirmed panel work back to approved
+    and rebuild its reversal plan from the current ledger, so a stale
+    snapshot can never strand the reversal forever."""
+    topup = orders[order_id]
+    plan = topup.get("spent_topup_reversal") or {}
+    for item in plan.get("changes", []):
+        child = orders.get(item["order_id"])
+        if child is not None and child.get("status") == "reverting":
+            child["status"] = "approved"
+    topup["status"] = "approved"
+    topup.pop("spent_topup_reversal", None)
+    topup.pop("spent_topup_review_reason", None)
+    save_json(ORDERS_PATH, orders)
+    queue_spent_topup_reversal(env, order_id, orders)
+
+
 def reserve_spent_topup_debit(order_id: str, uid: str, plan: dict) -> None:
     operation_id = f"spent-topup-reserve:{order_id}"
     with users_file_lock(USERS_PATH):
@@ -1605,9 +1875,15 @@ def reserve_spent_topup_debit(order_id: str, uid: str, plan: dict) -> None:
             return
         account = users[uid]
         balance = int(account.get("balance_toman", 0))
-        if balance != plan["wallet_balance_before"] or len(entries) != plan["wallet_entries_before"]:
-            raise RuntimeError("Wallet changed before reversal reservation")
         debit = int(plan["wallet_debit"])
+        if debit <= 0:
+            return
+        # The snapshot taken at queue time is only a hint now: a later
+        # legitimate top-up must not break the reservation, and a smaller
+        # balance is handled by re-planning in the caller, not by failing
+        # forever on an exact-equality check.
+        if balance < debit:
+            raise RuntimeError("Wallet changed before reversal reservation")
         account["balance_toman"] = balance - debit
         entries.append({"ts": int(time.time()), "delta": -debit, "balance": balance - debit,
                         "note": f"رزرو لغو شارژ #{order_id}", "operation_id": operation_id})
@@ -1618,7 +1894,23 @@ def resume_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
     topup = orders[order_id]
     plan = topup["spent_topup_reversal"]
     uid = str(topup["user_id"])
-    reserve_spent_topup_debit(order_id, uid, plan)
+    try:
+        reserve_spent_topup_debit(order_id, uid, plan)
+    except RuntimeError:
+        # A stale snapshot (e.g. a purchase that landed between the old
+        # queue-time check and the reservation) must not lock the reversal
+        # forever: if no panel change was confirmed and no reserve was
+        # recorded, discard the stale plan and rebuild it from the fresh
+        # ledger. Anything already confirmed keeps its recorded result.
+        with users_file_lock(USERS_PATH):
+            reserve_done = any(
+                entry.get("operation_id") == f"spent-topup-reserve:{order_id}"
+                for entry in load_json(LEDGER_PATH).get(uid, []))
+        if reserve_done or any(item.get("panel_confirmed") for item in plan["changes"]):
+            raise
+        _replan_spent_topup_reversal(env, order_id, orders)
+        plan = topup["spent_topup_reversal"]
+        reserve_spent_topup_debit(order_id, uid, plan)
     for item in plan["changes"]:
         if item.get("panel_confirmed"):
             continue
@@ -1634,6 +1926,20 @@ def resume_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
                 raise RuntimeError("Panel did not confirm wallet reversal")
         item["panel_confirmed"] = True
         save_json(ORDERS_PATH, orders)
+    # Reverse the reseller sales metrics for the reversed orders, mirroring
+    # the non-top-up path. record_reseller_sale is additive, so each item is
+    # guarded by its own flag in the persisted plan, like panel_confirmed.
+    for item in plan["changes"]:
+        if item.get("reseller_metrics_reversed"):
+            continue
+        child = orders[item["order_id"]]
+        child_uid = int(child.get("user_id") or 0)
+        if child.get("type", "").startswith("reseller_") or get_reseller(child_uid):
+            record_reseller_sale(
+                child_uid, -int(item["removed_gb"]),
+                count=-1 if item["action"] == "disable" else 0)
+        item["reseller_metrics_reversed"] = True
+        save_json(ORDERS_PATH, orders)
     marker = f"تسویه لغو شارژ #{order_id}"
     operation_id = f"spent-topup-reversal:{order_id}"
     for item in plan["changes"]:
@@ -1648,8 +1954,17 @@ def resume_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
     with users_file_lock(USERS_PATH):
         users = load_json(USERS_PATH)
         ledger = load_json(LEDGER_PATH)
-        if not any(entry.get("operation_id") == operation_id or entry.get("note") == marker
-                   for entry in ledger.get(uid, [])):
+        owner = plan["revenue_owner"]
+        sales_key = f"sales_{owner}" if owner else ""
+        # The settlement writes to two ledger keys (the user's key and the
+        # sales key); check both, so a future split of the writes can never
+        # apply the refund or the revenue deduction twice.
+        already_settled = (
+            any(entry.get("operation_id") == operation_id or entry.get("note") == marker
+                for entry in ledger.get(uid, []))
+            or (bool(sales_key) and any(entry.get("operation_id") == operation_id
+                                        for entry in ledger.get(sales_key, []))))
+        if not already_settled:
             adjustments = [(uid, uid, "balance_toman", plan["wallet_refund"])]
             owner = plan["revenue_owner"]
             if owner and "sales_balance_toman" in users.get(owner, {}):
@@ -1676,20 +1991,32 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
         balance = int(load_json(USERS_PATH)[uid].get("balance_toman", 0))
         entries = load_json(LEDGER_PATH).get(uid, [])
         entry_count = len(entries)
+    # The credit entry is the anchor: prefer its operation_id (written since
+    # the top-up credit itself carries one), falling back to the note+amount
+    # for top-ups credited before that existed. Exactly one anchor must match.
     anchors = [index for index, entry in enumerate(entries)
-               if entry.get("note") == f"شارژ کیف پول #{order_id}"
-               and entry.get("delta") == topup["total_toman"]]
+               if entry.get("operation_id") == f"topup-credit:{order_id}"]
+    if not anchors:
+        anchors = [index for index, entry in enumerate(entries)
+                   if entry.get("note") == f"شارژ کیف پول #{order_id}"
+                   and entry.get("delta") == topup["total_toman"]]
     if len(anchors) != 1:
         raise ValueError("بررسی دستی: ثبت شارژ در دفتر کیف پول قابل تطبیق نیست")
     candidates = []
+    seq_by_order: dict[str, int] = {}
     seen_orders = set()
     sequence = 0
-    for entry in entries[anchors[0] + 1:]:
+    for entry_index, entry in enumerate(entries[anchors[0] + 1:], start=anchors[0] + 1):
         delta = int(entry.get("delta") or 0)
         if delta >= 0:
             continue
         shares = entry.get("order_shares")
         if not isinstance(shares, dict) or not shares or any(type(value) is not int or value <= 0 for value in shares.values()) or sum(shares.values()) != -delta:
+            # Debits that are definitely not order payments (a manual admin
+            # change, a transfer, reversing another top-up, or this
+            # reversal's own reserve) must not block the cancellation.
+            if _is_non_order_debit_note(entry.get("note") or ""):
+                continue
             raise ValueError("بررسی دستی: برداشت کیف پول شناسهٔ سفارش معتبر ندارد")
         for oid, paid in shares.items():
             item = orders.get(oid, {})
@@ -1700,18 +2027,22 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
                 raise ValueError("بررسی دستی: سهم برداشت با سفارش تأییدشده تطبیق ندارد")
             seen_orders.add(oid)
             sequence += 1
+            seq_by_order[oid] = entry_index
             candidates.append({"id": oid, "sequence": sequence, "paid": paid,
                                "gb": int(item["gb"]), "months": int(item["months"]),
                                "renewal": item["type"] in ("renew", "reseller_renew")})
     plan = plan_topup_recovery(int(topup["total_toman"]), balance, candidates)
     if plan["outstanding"]:
         raise ValueError("سفارش‌های قابل تطبیق برای پوشش کسری کافی نیستند")
-    seen = set()
+    # Running panel state per subscription, so several changes on one shared
+    # subscription chain on each other's expected state instead of comparing
+    # every item against the same queue-time snapshot.
+    panel_state: dict[str, dict] = {}
     for item in plan["changes"]:
         child = orders[item["order_id"]]
         username = child.get("panel_username")
-        if not username or username in seen:
-            raise ValueError("بررسی دستی: چند تغییر برای یک اشتراک یا نام کاربری نامشخص")
+        if not username:
+            raise ValueError("بررسی دستی: نام کاربری اشتراک مشخص نیست")
         rates = child.get("upstream_rates")
         if missing_upstream_rates(DATA_DIR, rates) or (rates is not None and (
                 not isinstance(rates, list) or any(not isinstance(rate, dict)
@@ -1720,28 +2051,62 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
             raise ValueError("بررسی دستی: نرخ بالادست زمان خرید ثبت نشده یا معتبر نیست")
         item["upstream_rates"] = rates or []
         renewal = item["action"] == "reverse_renewal"
-        if not renewal and has_related_order_in_other_bot(env, username):
-            raise ValueError("بررسی دستی: غیرفعال‌کردن اشتراک مشترک ممکن است پرداخت دیگری را از بین ببرد")
-        if not renewal and any(other_id != item["order_id"] and other.get("status") in ("approved", "processing", "reverting")
-               and username == (other.get("panel_username") or other.get("target_username"))
-               and int(other.get("created_at") or 0) >= int(child["created_at"])
-               for other_id, other in orders.items()):
-            raise ValueError("بررسی دستی: اشتراک سفارش جدیدتری دارد")
-        seen.add(username)
+        if not renewal:
+            # Other live orders on the same subscription, in this bot or in
+            # another tenant bot, make it shared: only this order's own
+            # volume is taken back, the subscription stays active.
+            others = [
+                (other_id, other) for other_id, other in orders.items()
+                if other_id != item["order_id"]
+                and other.get("status") in ("approved", "processing", "reverting")
+                and username == (other.get("panel_username") or other.get("target_username"))]
+            try:
+                shared = bool(others) or has_related_order_in_other_bot(env, username)
+            except (OSError, ValueError, AttributeError):
+                raise ValueError("بررسی دستی: سابقهٔ سفارش ربات‌های دیگر قابل بررسی نیست")
+            if shared:
+                # Order of wallet-paid orders comes from the ledger
+                # (seq_by_order), not from created_at. A direct-payment order
+                # on the same subscription has no ledger sequence: if its
+                # created_at falls in the same second, the order cannot be
+                # determined and the case goes to manual review.
+                for other_id, other in others:
+                    if other_id not in seq_by_order and int(other.get("created_at") or 0) == int(child.get("created_at") or 0):
+                        raise ValueError("بررسی دستی: سفارش هم‌زمان روی یک اشتراک؛ ترتیب برداشت مشخص نیست")
+                item["action"] = "reduce"
         item["path"] = f"/api/user/{urllib.parse.quote(username, safe='')}"
-        current = panel_request(env, item["path"])
+        running = panel_state.get(username)
+        if running is None:
+            current = panel_request(env, item["path"])
+            running = {"data_limit": current.get("data_limit"), "expire": current.get("expire"),
+                       "status": current.get("status"), "used_traffic": current.get("used_traffic")}
         if item["action"] == "reverse_renewal":
-            limit, expiry = current.get("data_limit"), current.get("expire")
+            limit, expiry = running["data_limit"], running["expire"]
             if not isinstance(limit, int) or not isinstance(expiry, int):
                 raise ValueError("حجم یا تاریخ انقضا قابل تطبیق نیست")
             remaining = limit - item["removed_gb"] * 1024**3
-            if remaining <= 0 or remaining < int(current.get("used_traffic") or 0):
+            if remaining <= 0 or remaining < int(running.get("used_traffic") or 0):
                 raise ValueError("مصرف اشتراک اجازهٔ بازگردانی خودکار حجم را نمی‌دهد")
             item["before"] = {"data_limit": limit, "expire": expiry}
             item["expected"] = {"data_limit": remaining, "expire": expiry - item["removed_months"] * 86400 * 30}
+            running = {"data_limit": remaining, "expire": expiry - item["removed_months"] * 86400 * 30,
+                       "status": running["status"], "used_traffic": running["used_traffic"]}
+        elif item["action"] == "reduce":
+            limit, expiry = running["data_limit"], running["expire"]
+            if not isinstance(limit, int) or not isinstance(expiry, int):
+                raise ValueError("حجم یا تاریخ انقضا قابل تطبیق نیست")
+            remaining = limit - item["removed_gb"] * 1024**3
+            if remaining <= 0 or remaining < int(running.get("used_traffic") or 0):
+                raise ValueError("مصرف اشتراک اجازهٔ بازگردانی خودکار حجم را نمی‌دهد")
+            item["before"] = {"data_limit": limit, "expire": expiry}
+            item["expected"] = {"data_limit": remaining, "expire": expiry}
+            running = {"data_limit": remaining, "expire": expiry,
+                       "status": running["status"], "used_traffic": running["used_traffic"]}
         else:
-            item["before"] = {"status": current["status"]}
+            item["before"] = {"status": running["status"]}
             item["expected"] = {"status": "disabled"}
+            running = dict(running, status="disabled")
+        panel_state[username] = running
     owner = topup.get("credited_revenue_owner", get_revenue_owner_uid(env))
     if topup.get("pay_method") in ("admin_manual", "admin_miniapp"):
         raise ValueError("لغو شارژ دستیِ خرج‌شده نیاز به بررسی حساب درآمد دارد")
@@ -1750,13 +2115,33 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
     plan["wallet_entries_before"] = entry_count
     plan["wallet_refund"] = sum(item["wallet_refund"] for item in plan["changes"])
     with users_file_lock(USERS_PATH):
-        if (int(load_json(USERS_PATH)[uid].get("balance_toman", 0)) != balance
-                or len(load_json(LEDGER_PATH).get(uid, [])) != entry_count):
+        users = load_json(USERS_PATH)
+        ledger = load_json(LEDGER_PATH)
+        if (int(users[uid].get("balance_toman", 0)) != balance
+                or len(ledger.get(uid, [])) != entry_count):
             raise ValueError("موجودی هنگام آماده‌سازی تغییر کرد؛ لغو را دوباره بزنید")
+        # Reserve the unspent fake share in the SAME lock that validated the
+        # snapshot, so no purchase or top-up can slip between the final check
+        # and the reservation and strand the reversal in "reverting".
+        debit = int(plan["wallet_debit"])
+        reserve_op = f"spent-topup-reserve:{order_id}"
+        reserve_entries = ledger.setdefault(uid, [])
+        wallet_changed = False
+        if debit > 0 and not any(entry.get("operation_id") == reserve_op for entry in reserve_entries):
+            cur_bal = int(users[uid].get("balance_toman", 0))
+            if cur_bal < debit:
+                raise ValueError("موجودی هنگام آماده‌سازی تغییر کرد؛ لغو را دوباره بزنید")
+            users[uid]["balance_toman"] = cur_bal - debit
+            reserve_entries.append({"ts": int(time.time()), "delta": -debit, "balance": cur_bal - debit,
+                                    "note": f"رزرو لغو شارژ #{order_id}", "operation_id": reserve_op})
+            wallet_changed = True
+        plan["wallet_reserved"] = True
         for item in plan["changes"]:
             orders[item["order_id"]]["status"] = "reverting"
         topup.update(status="reverting", spent_topup_reversal=plan)
         save_json(ORDERS_PATH, orders)
+        if wallet_changed:
+            save_wallet_write(USERS_PATH, users, ledger)
 
 
 def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *, rejected_renewal: bool = False) -> tuple[bool, str]:
@@ -1797,14 +2182,29 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
                 return False, "سابقهٔ سفارش ربات‌های دیگر قابل بررسی نیست؛ لغو نیاز به بررسی دستی دارد"
             if shared:
                 return False, "این اشتراک در ربات دیگری هم سفارش دارد؛ لغو نیاز به بررسی دستی دارد"
-        if uname and otype != "topup" and any(
-            other_id != order_id
-            and other.get("status") == "approved"
-            and str(other.get("panel_username") or other.get("target_username") or "") == uname
-            and int(other.get("created_at") or 0) >= int(order.get("created_at") or 0)
-            for other_id, other in orders.items()
-        ):
-            return False, "برای این اشتراک سفارش جدیدتری وجود دارد و لغو نیاز به بررسی دستی دارد"
+        if uname and otype != "topup":
+            # The order of wallet-paid orders comes from the ledger, not from
+            # created_at: two orders created in the same second must not be
+            # mistaken for one another. Direct-payment orders have no ledger
+            # sequence, so they fall back to created_at, and an equal second
+            # goes to manual review instead of being guessed either way.
+            seq_map = _ledger_sequence_by_order(int(order.get("user_id") or 0))
+            for other_id, other in orders.items():
+                if (other_id == order_id or other.get("status") != "approved"
+                        or str(other.get("panel_username") or other.get("target_username") or "") != uname):
+                    continue
+                other_seq = seq_map.get(other_id)
+                self_seq = seq_map.get(order_id)
+                if other_seq is not None and self_seq is not None:
+                    if other_seq > self_seq:
+                        return False, "برای این اشتراک سفارش جدیدتری وجود دارد و لغو نیاز به بررسی دستی دارد"
+                else:
+                    other_ts = int(other.get("created_at") or 0)
+                    self_ts = int(order.get("created_at") or 0)
+                    if other_ts == self_ts:
+                        return False, "سفارش هم‌زمان روی یک اشتراک؛ ترتیب برداشت مشخص نیست و لغو نیاز به بررسی دستی دارد"
+                    if other_ts > self_ts:
+                        return False, "برای این اشتراک سفارش جدیدتری وجود دارد و لغو نیاز به بررسی دستی دارد"
         if otype not in ("topup", "trial") and int(order.get("gb") or 0) > 0 and missing_upstream_rates(DATA_DIR, order.get("upstream_rates")):
             return False, "نرخ عمدهٔ زمان خرید ثبت نشده و لغو نیاز به بررسی دستی دارد"
         orders[order_id]["status"] = "reverting"
@@ -1945,7 +2345,7 @@ def show_reseller_panel(token: str, chat_id: int, env: dict[str, str], user_id: 
     if is_tenant_bot(env) and user_id in get_admin_ids(env):
         up_bal = get_upstream_balance(env) or 0
         sales_bal = get_sales_wallet_balance(user_id)
-        ppg = int(env.get("WHOLESALE_PPG", "5000") or 5000)
+        ppg = _safe_int(env.get("WHOLESALE_PPG", "5000"), 5000)
         parent_u = env.get("PARENT_BOT_USERNAME", "")
         txt = (
             "💼 <b>پنل نمایندگی شما (ادمین این ربات)</b>\n\n"
@@ -2066,7 +2466,7 @@ def provision_tenant_bot(env: dict[str, str], owner_uid: int, bot_token: str) ->
     parent_u = bot_info_cache.get("username", "")
     if not parent_u:
         try:
-            parent_u = tg_api(env["BOT_TOKEN"], "getMe", timeout=8).get("result", {}).get("username", "")
+            parent_u = tg_api(require_bot_token(env), "getMe", timeout=8).get("result", {}).get("username", "")
         except Exception:
             parent_u = ""
     p_adm_user, p_adm_pass = _ensure_tenant_panel_admin(env, owner_uid, sub_uname)
@@ -2098,16 +2498,16 @@ def provision_tenant_bot(env: dict[str, str], owner_uid: int, bot_token: str) ->
         f"ExecStart={sys.executable} {Path(__file__).resolve()}\n"
         "Restart=always\n"
         "RestartSec=5\n"
-        "User=root\n\n"
+        "User=salesbot\n\n"
         "[Install]\n"
         "WantedBy=multi-user.target\n"
     )
-    svc_path.write_text(svc_body, encoding="utf-8")
-    subprocess.run(["systemctl", "daemon-reload"], check=True, timeout=15)
-    subprocess.run(["systemctl", "enable", "--now", svc_name], check=True, timeout=20)
-    subprocess.run(["systemctl", "restart", svc_name], check=True, timeout=20)
+    _write_systemd_unit(svc_path, svc_body)
+    subprocess.run(_systemctl_cmd("daemon-reload"), check=True, timeout=15)
+    subprocess.run(_systemctl_cmd("enable", "--now", svc_name), check=True, timeout=20)
+    subprocess.run(_systemctl_cmd("restart", svc_name), check=True, timeout=20)
 
-    with resellers_lock:
+    with resellers_file_lock():
         data = load_json(RESELLERS_PATH)
         if str(owner_uid) in data:
             data[str(owner_uid)]["sub_bot_username"] = sub_uname
@@ -2181,7 +2581,9 @@ def send_backup_zip(token: str, env: dict[str, str], targets: set[int] | None = 
             targets = {int(raw_cid)}
         else:
             targets = get_admin_ids(env)
-    files = [ENV_PATH, ORDERS_PATH, USERS_PATH, SETTINGS_PATH, COUPONS_PATH, REMINDERS_PATH, META_PATH, RESELLERS_PATH, LEDGER_PATH, TICKETS_PATH, INVOICES_PATH, DATA_DIR / "reseller-user-controls.json"]
+    files = [ORDERS_PATH, USERS_PATH, SETTINGS_PATH, COUPONS_PATH, REMINDERS_PATH, META_PATH, RESELLERS_PATH, LEDGER_PATH, TICKETS_PATH, INVOICES_PATH, DATA_DIR / "reseller-user-controls.json"]
+    # .env files are NEVER included in a backup: they hold the bot token,
+    # the panel password and every tenant token in plain text.
     with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
         zip_path = Path(tmp.name)
     sent = 0
@@ -2205,7 +2607,7 @@ def send_backup_zip(token: str, env: dict[str, str], targets: set[int] | None = 
                 tenant_wallets.update(p.parent for p in TENANTS_DIR.rglob("users.wallet-pending"))
                 for directory in sorted(tenant_wallets):
                     add_wallet_pair(directory)
-                for p in tenant_files + list(TENANTS_DIR.rglob(".env")):
+                for p in tenant_files:
                     if p.name not in ("users.json", "ledger.json"):
                         zf.write(p, arcname=str(p.relative_to(DATA_DIR)))
         now_tehran = (datetime.now(timezone.utc) + timedelta(hours=3, minutes=30)).strftime("%Y-%m-%d %H:%M")
@@ -2221,6 +2623,15 @@ def send_backup_zip(token: str, env: dict[str, str], targets: set[int] | None = 
     return sent
 
 
+def _quote_env_value(value: str) -> str:
+    """Quote a .env value so it survives the next read (M5): values with
+    spaces, '#' or quotes are wrapped in double quotes with escaping."""
+    v = str(value)
+    if not v or any(ch in v for ch in " \t#\"'"):
+        return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return v
+
+
 def restore_from_backup_zip(zip_path: Path, data_dir: Path, bot_script: Path) -> tuple[int, int]:
     """Safely extract backup zip into data_dir and recreate/restart all tenant systemd services."""
     def valid_tenant_path(parts: tuple[str, ...]) -> bool:
@@ -2229,7 +2640,9 @@ def restore_from_backup_zip(zip_path: Path, data_dir: Path, bot_script: Path) ->
             for i, part in enumerate(parts)
         )
 
-    allowed_ext = (".json", ".env")
+    allowed_ext = (".json",)
+    # .env is never restored from a backup zip: a stolen or stale backup
+    # must not be able to overwrite the bot token / panel credentials.
     restored_files = 0
     with zipfile.ZipFile(zip_path, "r") as zf:
         for info in zf.infolist():
@@ -2264,7 +2677,7 @@ def restore_from_backup_zip(zip_path: Path, data_dir: Path, bot_script: Path) ->
             rel_parent = t_dir.parent.parent if t_dir.parent.name == "tenants" else data_dir
             t_env["PARENT_DIR"] = str(rel_parent)
             t_env["ROOT_DIR"] = str(data_dir)
-            env_p.write_text("\n".join(f"{k}={v}" for k, v in t_env.items()) + "\n", encoding="utf-8")
+            env_p.write_text("\n".join(f"{k}={_quote_env_value(v)}" for k, v in t_env.items()) + "\n", encoding="utf-8")
             os.chmod(env_p, 0o600)
 
             svc_name = f"sales-bot-t-{owner_s}.service"
@@ -2280,21 +2693,21 @@ def restore_from_backup_zip(zip_path: Path, data_dir: Path, bot_script: Path) ->
                 f"ExecStart={sys.executable} {bot_script}\n"
                 "Restart=always\n"
                 "RestartSec=5\n"
-                "User=root\n\n"
+                "User=salesbot\n\n"
                 "[Install]\n"
                 "WantedBy=multi-user.target\n"
             )
-            svc_path.write_text(svc_body, encoding="utf-8")
+            _write_systemd_unit(svc_path, svc_body)
             services_started += 1
 
         if services_started > 0:
-            subprocess.run(["systemctl", "daemon-reload"], check=False, timeout=15)
+            subprocess.run(_systemctl_cmd("daemon-reload"), check=False, timeout=15)
             for env_p in tenants_dir.rglob(".env"):
                 owner_s = load_env_file(env_p).get("TENANT_OWNER_ID")
                 if owner_s and owner_s.isdigit():
                     svc_name = f"sales-bot-t-{owner_s}.service"
-                    subprocess.run(["systemctl", "enable", "--now", svc_name], check=False, timeout=15)
-                    subprocess.run(["systemctl", "restart", svc_name], check=False, timeout=15)
+                    subprocess.run(_systemctl_cmd("enable", "--now", svc_name), check=False, timeout=15)
+                    subprocess.run(_systemctl_cmd("restart", svc_name), check=False, timeout=15)
 
     return restored_files, services_started
 
@@ -2338,7 +2751,7 @@ def send_qr_with_sub(token: str, chat_id: int, sub_url: str, caption: str, env: 
         tmp_path = Path(tmp.name)
     try:
         subprocess.run(["qrencode", "-o", str(tmp_path), "-s", "10", "-m", "2", "--", sub_url], check=True, timeout=10)
-        miniapp_base = (env.get("MINIAPP_URL") or "https://drhomes.ir/vpnapp/").strip().rstrip("/")
+        miniapp_base = (env.get("MINIAPP_URL") or "").strip().rstrip("/")
         rows = []
         if sub_url.startswith(("http://", "https://")) and miniapp_base.startswith(("http://", "https://")):
             go_base = f"{miniapp_base}/go"
@@ -2511,7 +2924,9 @@ def reseller_user_controls() -> dict:
 
 def set_reseller_users_status(env: dict, reseller_id: int, status: str) -> str:
     key = str(reseller_id)
-    if status not in ("active", "disabled") or key not in load_json(RESELLERS_PATH):
+    with resellers_file_lock():
+        resellers_known = key in load_json(RESELLERS_PATH)
+    if status not in ("active", "disabled") or not resellers_known:
         raise ValueError("نماینده یا وضعیت معتبر نیست")
     state_path = DATA_DIR / "reseller-user-controls.json"
     with state_path.with_suffix(".lock").open("a+") as lock:
@@ -2670,7 +3085,7 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
     if tenant:
         up_bal = get_upstream_balance(env)
         up_s = f"{up_bal:,} تومان" if up_bal is not None else "-"
-        sales_s = f"{get_sales_wallet_balance(int(env.get('TENANT_OWNER_ID') or 0)):,} ت"
+        sales_s = f"{get_sales_wallet_balance(_safe_int(env.get('TENANT_OWNER_ID'), 0)):,} ت"
         panel_stats_s = f"📦 ساب‌های ربات: <b>{bot_subs:,}</b> | 💼 بالادستی: <b>{up_s}</b> | 💵 فروش: <b>{sales_s}</b>"
     else:
         try:
@@ -2841,7 +3256,7 @@ def show_invoice(
     if not inv_id:
         proof = chat_renew_link_proofs.get(chat_id)
         link_proof = proof[1] if proof and proof[0] == target_username and proof[2] > time.monotonic() else ""
-        quoted_usdt = max(0.01, float(p["usdt_amount"]))
+        quoted_usdt = max(0.01, float(p["usdt_amount"])) if p["usdt_amount"] is not None else None
         inv_id = save_invoice({
             "gb": gb,
             "user_id": chat_id,
@@ -2908,11 +3323,19 @@ def show_invoice(
             txt += f"کسری کیف پول: <b>{total - bal:,} تومان</b>\n"
         txt += "پرداخت گروهی از کیف پول انجام می‌شود."
     else:
-        txt += (
+        rate_line = (
             f"💵 نرخ لحظه‌ای تتر: <code>{p['usdt_rate']:,}</code> تومان\n\n"
-            f"💳 <b>مبلغ قابل پرداخت (تومان):</b> <code>{total:,}</code> تومان\n"
+            if p["usdt_rate"] else "💵 نرخ لحظه‌ای تتر در حال حاضر در دسترس نیست؛ پرداخت تتر فعلاً ممکن نیست.\n\n"
+        )
+        usdt_line = (
             f"🪙 <b>مبلغ قابل پرداخت (تتر BEP20):</b> <code>{p['usdt_amount']:.6f}</code> USDT\n\n"
-            "روش پرداخت را انتخاب کنید:"
+            if p["usdt_amount"] is not None else ""
+        )
+        txt += (
+            rate_line
+            + f"💳 <b>مبلغ قابل پرداخت (تومان):</b> <code>{total:,}</code> تومان\n"
+            + usdt_line
+            + "روش پرداخت را انتخاب کنید:"
         )
     pay_rows = []
     if bal >= total:
@@ -2926,10 +3349,9 @@ def show_invoice(
         ])
     if qty == 1:
         card_lbl = "💳 پرداخت کارت‌به‌کارت (فعال‌سازی آنی)" if get_settings(env).get("card_instant_mode", "all") != "off" else "💳 پرداخت کارت‌به‌کارت"
-        pay_rows.extend([
-            [{"text": card_lbl, "callback_data": f"pay:card:{inv_id}"}],
-            [{"text": "🪙 پرداخت تتر (BEP20 - تایید خودکار)", "callback_data": f"pay:usdt:{inv_id}"}],
-        ])
+        pay_rows.append([{"text": card_lbl, "callback_data": f"pay:card:{inv_id}"}])
+        if p["usdt_amount"] is not None:
+            pay_rows.append([{"text": "🪙 پرداخت تتر (BEP20 - تایید خودکار)", "callback_data": f"pay:usdt:{inv_id}"}])
         if coupon_allowed:
             pay_rows.append([{"text": "🎟 اعمال کد تخفیف", "callback_data": f"coupon:{inv_id}"}])
         pay_rows.append([{"text": "🔙 تغییر مدت", "callback_data": f"{prefix}_gb:{gb}"}, {"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
@@ -3052,7 +3474,9 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
                 raise RuntimeError("Order is not processing")
             orders[order_id]["status"] = "crediting"
             save_json(ORDERS_PATH, orders)
-        _, new_bal = adjust_wallet_balance(order["user_id"], amt, note=f"شارژ کیف پول #{order_id}")
+        _, new_bal = adjust_wallet_balance(
+            order["user_id"], amt, note=f"شارژ کیف پول #{order_id}",
+            operation_id=f"topup-credit:{order_id}")
         credited_at = int(time.time())
         rev_owner = get_revenue_owner_uid(env)
         if rev_owner and str(order["user_id"]) != str(rev_owner):
@@ -3163,8 +3587,12 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
 
 
 def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict) -> None:
-    user_id = m["from"]["id"]
-    username = m["from"].get("username") or "-"
+    sender = m.get("from") or {}
+    user_id = sender.get("id")
+    if not user_id:
+        log.warning("Receipt submission without a sender; update ignored")
+        return
+    username = sender.get("username") or "-"
     is_topup = bool(st.get("is_topup"))
     gb = st.get("gb", 0)
     months = st.get("months", 0)
@@ -3175,9 +3603,12 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
     is_renew = bool(target_username)
     tx_key = extract_tx_key(m)
     if is_topup:
-        rate = int(st.get("usdt_rate") or get_usdt_toman_rate())
+        try:
+            rate = int(st.get("usdt_rate") or get_usdt_toman_rate())
+        except Exception:
+            rate = 0
         amt_tmn = int(st.get("card_toman") or st["topup_toman"])
-        usdt_amount = float(st.get("usdt_amount") or round(amt_tmn / rate, 2))
+        usdt_amount = float(st.get("usdt_amount") or (round(amt_tmn / rate, 2) if rate else 0))
         p = {"total_toman": amt_tmn, "usdt_rate": rate, "usdt_amount": usdt_amount}
     else:
         p = calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=coupon_pct, user_id=user_id)
@@ -3197,9 +3628,12 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
         ok, message, paid_usdt = verify_bsc_usdt_tx(tx_key, cfg["usdt_bep20"], p["usdt_amount"], strict=True)
         if not ok:
             if paid_usdt > 0:
+                # Money arrived but the amount does not match: never cancel
+                # the invoice automatically; flag it for admin review and
+                # keep the payment reference so the admin can reconcile it.
                 user_states.pop(user_id, None)
                 if st.get("payment_ref"):
-                    update_invoice(st["payment_ref"], {"cancelled": True})
+                    update_invoice(st["payment_ref"], {"review_reason": message, "review_tx": tx_key})
             else:
                 user_states[user_id] = st
             send_message(token, m["chat"]["id"], html.escape(message))
@@ -3366,8 +3800,7 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
         f"👤 کاربر: <code>{user_id}</code> (@{html.escape(username)})\n"
         f"{plan_line}"
         f"💰 روش: {method_label}\n"
-        f"💵 مبلغ: <b>{p['total_toman']:,} تومان</b> (<code>{p['usdt_amount']} USDT</code>)"
-        f"{coupon_info}{auto_note}"
+        f"💵 مبلغ: <b>{p['total_toman']:,} تومان</b>" + (f" (<code>{p['usdt_amount']} USDT</code>)" if p.get("usdt_amount") else "") + f"{coupon_info}{auto_note}"
     )
     kb = {
         "inline_keyboard": [
@@ -3412,7 +3845,10 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
 
 def handle_text(token: str, env: dict[str, str], m: dict) -> None:
     chat_id = m["chat"]["id"]
-    user_id = m["from"]["id"]
+    user_id = (m.get("from") or {}).get("id")
+    if not user_id:
+        log.warning("Text message without a sender; update ignored")
+        return
     t = m["text"].strip()
 
     if user_id not in get_admin_ids(env):
@@ -3506,7 +3942,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
         return
 
     if t in ("/app", "/miniapp"):
-        miniapp_url = (env.get("MINIAPP_URL") or "https://drhomes.ir/vpnapp/").strip()
+        miniapp_url = (env.get("MINIAPP_URL") or "").strip()
         if miniapp_url and not is_tenant_bot(env):
             send_message(
                 token,
@@ -3862,29 +4298,30 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             user_states.pop(user_id, None)
             uname_tg = m["from"].get("username") or "-"
             now = int(time.time())
-            tickets = load_json(TICKETS_PATH)
-            existing = sorted(
-                (tk for tk in tickets.values() if int(tk.get("user_id") or 0) == user_id),
-                key=lambda x: int(x.get("updated_at") or 0),
-                reverse=True,
-            )
-            if existing:
-                tk = existing[0]
-                tid = tk["id"]
-                tk["username"] = uname_tg
-                tk["status"] = "waiting_admin"
-                tk["updated_at"] = now
-                tk.setdefault("messages", []).append({"sender": "user", "text": t, "ts": now})
-            else:
-                tid = f"T{secrets.token_hex(3).upper()}"
-                tickets[tid] = {
-                    "id": tid, "user_id": user_id, "username": uname_tg,
-                    "subject": (t[:60] + "...") if len(t) > 60 else t,
-                    "category": "پشتیبانی ربات", "status": "waiting_admin",
-                    "created_at": now, "updated_at": now,
-                    "messages": [{"sender": "user", "text": t, "ts": now}],
-                }
-            save_json(TICKETS_PATH, tickets)
+            with tickets_file_lock():
+                tickets = load_json(TICKETS_PATH)
+                existing = sorted(
+                    (tk for tk in tickets.values() if int(tk.get("user_id") or 0) == user_id),
+                    key=lambda x: int(x.get("updated_at") or 0),
+                    reverse=True,
+                )
+                if existing:
+                    tk = existing[0]
+                    tid = tk["id"]
+                    tk["username"] = uname_tg
+                    tk["status"] = "waiting_admin"
+                    tk["updated_at"] = now
+                    tk.setdefault("messages", []).append({"sender": "user", "text": t, "ts": now})
+                else:
+                    tid = f"T{secrets.token_hex(3).upper()}"
+                    tickets[tid] = {
+                        "id": tid, "user_id": user_id, "username": uname_tg,
+                        "subject": (t[:60] + "...") if len(t) > 60 else t,
+                        "category": "پشتیبانی ربات", "status": "waiting_admin",
+                        "created_at": now, "updated_at": now,
+                        "messages": [{"sender": "user", "text": t, "ts": now}],
+                    }
+                save_json(TICKETS_PATH, tickets)
             kb = {
                 "inline_keyboard": [[
                     {"text": f"↩️ پاسخ به #{tid}", "callback_data": f"adm_tk_reply:{tid}"},
@@ -3907,16 +4344,17 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
         if step == "await_tk_reply" and user_id in get_admin_ids(env):
             user_states.pop(user_id, None)
             tid = st.get("ticket_id", "")
-            tickets = load_json(TICKETS_PATH)
-            tk = tickets.get(tid)
-            if not tk:
-                send_message(token, chat_id, "❌ تیکت یافت نشد.", env=env, user_id=user_id)
-                return
-            now = int(time.time())
-            tk.setdefault("messages", []).append({"sender": "admin", "text": t, "ts": now})
-            tk["status"] = "answered"
-            tk["updated_at"] = now
-            save_json(TICKETS_PATH, tickets)
+            with tickets_file_lock():
+                tickets = load_json(TICKETS_PATH)
+                tk = tickets.get(tid)
+                if not tk:
+                    send_message(token, chat_id, "❌ تیکت یافت نشد.", env=env, user_id=user_id)
+                    return
+                now = int(time.time())
+                tk.setdefault("messages", []).append({"sender": "admin", "text": t, "ts": now})
+                tk["status"] = "answered"
+                tk["updated_at"] = now
+                save_json(TICKETS_PATH, tickets)
             t_uid = int(tk["user_id"])
             try:
                 tk_kb = {"inline_keyboard": [[{"text": f"↩️ پاسخ به تیکت #{tid}", "callback_data": f"usr_tk_reply:{tid}"}]]}
@@ -4522,7 +4960,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         svc = rec.get("sub_bot_service")
         sub_u = rec.get("sub_bot_username")
         if svc and sub_u:
-            st_out = subprocess.run(["systemctl", "is-active", svc], capture_output=True, text=True).stdout.strip()
+            st_out = subprocess.run(_systemctl_cmd("is-active", svc), capture_output=True, text=True).stdout.strip()
             st_lbl = "🟢 فعال" if st_out == "active" else f"🔴 متوقف ({st_out})"
             txt = (
                 f"🤖 <b>ربات اختصاصی شما: @{html.escape(sub_u)}</b>\n\n"
@@ -4565,8 +5003,18 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         if not rec or not rec.get("sub_bot_service"):
             return
         svc = rec["sub_bot_service"]
+        # The service name must be exactly this reseller's tenant unit —
+        # never trust a stored value blindly (it is passed to systemctl,
+        # via sudo when running as salesbot).
+        if svc != f"sales-bot-t-{user_id}.service":
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "❌ سرویس نماینده معتبر نیست", "show_alert": True})
+            return
         cmd = "restart" if data == "res_subbot_restart" else "stop"
-        subprocess.run(["systemctl", cmd, svc], check=False, timeout=15)
+        res = subprocess.run(_systemctl_cmd(cmd, svc), check=False, timeout=15)
+        if res.returncode != 0:
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "❌ دستور روی ربات اعمال نشد؛ با ادمین تماس بگیرید", "show_alert": True})
+            edit_message(token, chat_id, msg_id, f"❌ دستور <code>{cmd}</code> روی ربات شما اعمال نشد. لطفاً با ادمین تماس بگیرید.", reply_markup={"inline_keyboard": [[{"text": "🔙 بازگشت", "callback_data": "res_subbot"}]]})
+            return
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "✅ انجام شد"})
         edit_message(token, chat_id, msg_id, f"✅ دستور <code>{cmd}</code> روی ربات شما اعمال شد.", reply_markup={"inline_keyboard": [[{"text": "🔙 بازگشت", "callback_data": "res_subbot"}]]})
         return
@@ -5000,8 +5448,14 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
     if data.startswith("topup_pay:"):
         _, method, amt_s = data.split(":", 2)
         amt = int(amt_s)
-        rate = get_usdt_toman_rate()
-        usdt_amt = round(amt / rate, 2)
+        try:
+            rate = get_usdt_toman_rate()
+        except Exception:
+            rate = None
+        if method == "usdt" and rate is None:
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "نرخ لحظه‌ای تتر در دسترس نیست؛ لطفاً دقایقی دیگر تلاش کنید", "show_alert": True})
+            return
+        usdt_amt = round(amt / rate, 2) if rate else 0
         cfg = get_settings(env)
         if method == "card" and str(cfg["card_number"]).strip("0") == "":
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "شماره کارت هنوز توسط مدیریت تنظیم نشده است", "show_alert": True})
@@ -5009,7 +5463,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         if method == "usdt" and str(cfg["usdt_bep20"]).lower().startswith("0x000000000"):
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "آدرس تتر هنوز توسط مدیریت تنظیم نشده است", "show_alert": True})
             return
-        payment_ref, quote = save_payment_quote({"user_id": user_id, "method": method}, card_base=amt if method == "card" else None)
+        payment_ref, quote = save_payment_quote({"user_id": user_id, "method": method, "total_toman": amt, "usdt_amount": usdt_amt}, card_base=amt if method == "card" else None)
         card_amt = quote.get("card_toman", amt)
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         user_states[user_id] = {
@@ -5152,6 +5606,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         qty = 1 if target_username else int(inv.get("qty", 1))
         if qty > 1 and method != "wallet":
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "پرداخت گروهی فقط از کیف پول است", "show_alert": True})
+            return
+        if method == "usdt" and p["usdt_amount"] is None:
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "نرخ لحظه‌ای تتر در دسترس نیست؛ لطفاً دقایقی دیگر تلاش کنید", "show_alert": True})
             return
         if method == "wallet":
             claimed = claim_invoice(inv_id)
@@ -5366,10 +5823,11 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
     if data == "adm_reset_sales":
         if user_id not in get_admin_ids(env) or is_tenant_bot(env):
             return
-        cur_cfg = load_json(SETTINGS_PATH)
-        cur_cfg["prev_sales_reset_at"] = int(cur_cfg.get("sales_reset_at") or 0)
-        cur_cfg["sales_reset_at"] = int(time.time())
-        save_json(SETTINGS_PATH, cur_cfg)
+        with settings_file_lock(exclusive=True):
+            cur_cfg = load_json(SETTINGS_PATH)
+            cur_cfg["prev_sales_reset_at"] = int(cur_cfg.get("sales_reset_at") or 0)
+            cur_cfg["sales_reset_at"] = int(time.time())
+            save_json(SETTINGS_PATH, cur_cfg)
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "✅ آمار فروش کل ریست شد"})
         show_admin_panel(token, chat_id, env, message_id=msg_id)
         return
@@ -5377,10 +5835,11 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
     if data == "adm_restore_sales":
         if user_id not in get_admin_ids(env) or is_tenant_bot(env):
             return
-        cur_cfg = load_json(SETTINGS_PATH)
-        cur_cfg["sales_reset_at"] = int(cur_cfg.get("prev_sales_reset_at") or 0)
-        cur_cfg["prev_sales_reset_at"] = 0
-        save_json(SETTINGS_PATH, cur_cfg)
+        with settings_file_lock(exclusive=True):
+            cur_cfg = load_json(SETTINGS_PATH)
+            cur_cfg["sales_reset_at"] = int(cur_cfg.get("prev_sales_reset_at") or 0)
+            cur_cfg["prev_sales_reset_at"] = 0
+            save_json(SETTINGS_PATH, cur_cfg)
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "↩️ آمار فروش قبلی بازگردانی شد"})
         show_admin_panel(token, chat_id, env, message_id=msg_id)
         return
@@ -5405,12 +5864,13 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         if user_id not in get_admin_ids(env):
             return
         tid = data.split(":", 1)[1]
-        tickets = load_json(TICKETS_PATH)
-        tk = tickets.get(tid)
-        if tk:
-            tk["status"] = "closed"
-            tk["updated_at"] = int(time.time())
-            save_json(TICKETS_PATH, tickets)
+        with tickets_file_lock():
+            tickets = load_json(TICKETS_PATH)
+            tk = tickets.get(tid)
+            if tk:
+                tk["status"] = "closed"
+                tk["updated_at"] = int(time.time())
+                save_json(TICKETS_PATH, tickets)
             try:
                 send_message(
                     token,
@@ -5500,7 +5960,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         if user_id not in get_admin_ids(env):
             return
         action, reseller = data.split(":", 1)
-        if not reseller.isascii() or not reseller.isdecimal() or reseller not in load_json(RESELLERS_PATH):
+        with resellers_file_lock():
+            reseller_known = reseller in load_json(RESELLERS_PATH)
+        if not reseller.isascii() or not reseller.isdecimal() or not reseller_known:
             return
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         if action == "adm_rst_ask":
@@ -5524,7 +5986,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         if user_id not in get_admin_ids(env):
             return
         uid = data.split(":", 1)[1]
-        record = load_json(RESELLERS_PATH).get(uid)
+        with resellers_file_lock():
+            record = load_json(RESELLERS_PATH).get(uid)
         if not uid.isascii() or not uid.isdecimal() or not record:
             return
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
@@ -5557,7 +6020,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         if user_id not in get_admin_ids(env):
             return
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
-        with resellers_lock:
+        with resellers_file_lock():
             res_all = load_json(RESELLERS_PATH)
         users = load_json(USERS_PATH)
         entries = sorted((uid for uid in res_all if uid.isascii() and uid.isdecimal()),
@@ -5669,30 +6132,25 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 send_message(token, chat_id, f"✅ واریز سفارش <code>#{order_id}</code> (<code>{order['total_toman']:,}</code> ت) تایید نهایی شد.")
                 return
             if order.get("type") == "topup" and "credited_revenue_owner" in order:
-                cutoff = int(order["credited_at"]) - 1
-                if "rejection_subscriptions" not in order:
-                    order["rejection_subscriptions"] = sorted({
-                        item["panel_username"] for item in orders.values()
-                        if str(item.get("user_id")) == str(order["user_id"])
-                        and item.get("status") == "approved"
-                        and item.get("type") in ("buy", "reseller_buy") and item.get("panel_username")
-                        and int(item.get("created_at") or 0) >= cutoff
-                    })
+                # Ledger-based fake-top-up reversal (replaces the old
+                # created_at-based rejection_subscriptions + full-amount
+                # debit): the unspent fake share is deducted first,
+                # wallet-paid orders are reversed newest-to-oldest from the
+                # withdrawal ledger, and only the healthy share is refunded.
                 order["audit_status"] = "rejecting_topup"
                 save_json(ORDERS_PATH, orders)
                 target_uid = str(order["user_id"])
                 try:
-                    debit_rejected_topup(order_id, order)
-                    disable_rejected_topup_subscriptions(env, order)
+                    done, message = reverse_rejected_topup(env, order_id, orders, token)
                 except Exception:
                     log.exception("Could not finish rejecting wallet top-up %s", order_id)
                     tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "رد رسید ثبت شد؛ ربات مراحل باقی‌مانده را خودکار دوباره بررسی می‌کند.", "show_alert": True})
                     return
-                order["status"] = "rejected"
-                order["audit_status"] = "fake"
-                save_json(ORDERS_PATH, orders)
-                tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "رسید رد شد؛ کاربر مسدود نشد."})
-                send_message(token, int(target_uid), "رسید شارژ تأیید نشد. اعتبار آن کسر شد و رسیدهای بعدی کارت‌به‌کارت نیاز به تأیید دستی دارند.")
+                if done:
+                    tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "رسید رد شد؛ کاربر مسدود نشد."})
+                    send_message(token, int(target_uid), "رسید شارژ تأیید نشد. اعتبار آن کسر شد و رسیدهای بعدی کارت‌به‌کارت نیاز به تأیید دستی دارند.")
+                else:
+                    tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": message[:180], "show_alert": True})
                 return
             order["status"] = "rejected"
             order["audit_status"] = "fake"
@@ -5913,44 +6371,63 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
     if data == "adm_update_bot":
         if user_id not in get_admin_ids(env) or is_tenant_bot(env):
             return
+        # Unsigned auto-update is disabled unless the admin pins the exact
+        # commit to install (UPDATE_PINNED_COMMIT=40-hex sha). Without it,
+        # anyone who can push to the repo (or poison DNS) could make the bot
+        # execute arbitrary code as root.
+        pinned = str(env.get("UPDATE_PINNED_COMMIT") or "").strip()
+        if not re.fullmatch(r"[0-9a-f]{40}", pinned):
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "آپدیت خودکار غیرفعال است؛ ابتدا UPDATE_PINNED_COMMIT را در .env تنظیم کنید", "show_alert": True})
+            return
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "⏳ در حال دانلود آپدیت..."})
         try:
-            url = f"https://raw.githubusercontent.com/sirvan1133/pasarguard-sales-bot/main/bot.py?t={int(time.time())}"
+            url = f"https://raw.githubusercontent.com/sirvan1133/pasarguard-sales-bot/{pinned}/bot.py"
             req = urllib.request.Request(url, headers={"User-Agent": "curl/8.5.0", "Cache-Control": "no-cache"})
             new_code = urllib.request.urlopen(req, timeout=15).read().decode("utf-8")
             cur_path = Path(__file__).resolve()
+            backup_path = cur_path.with_suffix(f".py.bak-{int(time.time())}")
+            backup_path.write_text(cur_path.read_text(encoding="utf-8"), encoding="utf-8")
             tmp_path = cur_path.with_suffix(".py.new")
             tmp_path.write_text(new_code, encoding="utf-8")
             subprocess.run([sys.executable, "-m", "py_compile", str(tmp_path)], check=True, timeout=10)
             os.replace(tmp_path, cur_path)
             os.chmod(cur_path, 0o700)
+            restart_failed = False
             try:
-                base_raw = "https://raw.githubusercontent.com/sirvan1133/pasarguard-sales-bot/main"
-                ts_q = int(time.time())
+                base_raw = f"https://raw.githubusercontent.com/sirvan1133/pasarguard-sales-bot/{pinned}"
                 for rel_p in ("miniapp_server.py", "webapp/index.html"):
                     try:
-                        r_req = urllib.request.Request(f"{base_raw}/{rel_p}?t={ts_q}", headers={"User-Agent": "curl/8.5.0", "Cache-Control": "no-cache"})
+                        r_req = urllib.request.Request(f"{base_raw}/{rel_p}", headers={"User-Agent": "curl/8.5.0", "Cache-Control": "no-cache"})
                         r_txt = urllib.request.urlopen(r_req, timeout=15).read().decode("utf-8")
                         dst = cur_path.parent / rel_p
                         dst.parent.mkdir(parents=True, exist_ok=True)
                         dst.write_text(r_txt, encoding="utf-8")
                     except Exception:
                         pass
-                subprocess.run(["systemctl", "restart", "sales-bot-demo.service", "sales-miniapp.service"], check=False, timeout=15)
+                r_res = subprocess.run(_systemctl_cmd("restart", "sales-bot-demo.service", "sales-miniapp.service"), check=False, timeout=15)
+                if r_res.returncode != 0:
+                    restart_failed = True
                 out = subprocess.run(
-                    ["systemctl", "list-units", "--type=service", "--state=running", "--plain", "--no-legend", "sales-bot-t-*.service"],
+                    _systemctl_cmd("list-units", "--type=service", "--state=running", "--plain", "--no-legend", "sales-bot-t-*.service"),
                     capture_output=True, text=True, timeout=10,
                 ).stdout
                 for line in out.splitlines():
                     svc = line.split()[0] if line.split() else ""
                     if svc.startswith("sales-bot-t-"):
-                        subprocess.run(["systemctl", "restart", svc], check=False, timeout=15)
+                        if subprocess.run(_systemctl_cmd("restart", svc), check=False, timeout=15).returncode != 0:
+                            restart_failed = True
             except Exception:
+                # A restart step raised (e.g. timeout): the restarts are
+                # uncertain, so the admin must be told to check manually.
+                restart_failed = True
                 pass
             meta = load_json(META_PATH)
             meta["pending_update_notify"] = {"chat_id": chat_id, "user_id": user_id}
             save_json(META_PATH, meta)
-            send_message(token, chat_id, "⏳ آخرین نسخه از گیت‌هاب دریافت و کامپایل شد. در حال ری‌استارت...", env=env, user_id=user_id)
+            upd_msg = "⏳ آخرین نسخه از گیت‌هاب دریافت و کامپایل شد. در حال ری‌استارت..."
+            if restart_failed:
+                upd_msg += "\n⚠️ ری‌استارت سرویس‌های دمو/مینی‌اپ (یا یکی از ربات‌های نماینده) ناموفق بود؛ آن‌ها را دستی ری‌استارت کنید: systemctl restart sales-bot-demo.service sales-miniapp.service"
+            send_message(token, chat_id, upd_msg, env=env, user_id=user_id)
             try:
                 ack = tg_api(token, "getUpdates", {"offset": -1, "limit": 1, "timeout": 0}, timeout=5).get("result", [])
                 if ack:
@@ -6246,39 +6723,110 @@ def expiry_reminder_loop(token: str, env: dict[str, str]) -> None:
         time.sleep(6 * 3600)
 
 
-def debit_rejected_topup(order_id: str, order: dict) -> None:
-    target_uid = str(order["user_id"])
-    amount = int(order["total_toman"])
-    if amount <= 0:
-        raise ValueError("Invalid credited top-up amount")
-    revenue_uid = str(order["credited_revenue_owner"] or "")
-    marker = f"رد شارژ فوری #{order_id}"
+def _flag_rejected_topup_user(uid: str) -> None:
+    """Flag the user of a rejected top-up for manual review of later card
+    receipts. The user is not blocked (same as the old path)."""
     with users_file_lock(USERS_PATH):
         users = load_json(USERS_PATH)
-        ledger = load_json(LEDGER_PATH)
-        if any(entry.get("note") == marker for entry in ledger.get(target_uid, [])):
-            return
-        accounts = [(target_uid, target_uid, "balance_toman")]
-        if revenue_uid:
-            accounts.append((f"sales_{revenue_uid}", revenue_uid, "sales_balance_toman"))
-        for key, owner, field in accounts:
-            record = users[owner]
-            record[field] = int(record.get(field, 0)) - amount
-            ledger.setdefault(key, []).append({
-                "ts": int(time.time()), "delta": -amount,
-                "balance": record[field], "note": marker,
-            })
-        users[target_uid]["card_manual_review"] = True
-        save_wallet_write(USERS_PATH, users, ledger)
+        rec = users.setdefault(str(uid), {
+            "first_seen": int(time.time()), "last_seen": int(time.time())})
+        rec["card_manual_review"] = True
+        save_json(USERS_PATH, users)
 
 
-def disable_rejected_topup_subscriptions(env: dict[str, str], order: dict) -> None:
-    for username in order["rejection_subscriptions"]:
+def _finish_legacy_rejected_topup(env: dict[str, str], order_id: str, orders: dict, order: dict) -> None:
+    """Finish a rejection the OLD path already started: its full-debit marker
+    ('رد شارژ فوری #id') is in the ledger, so the ledger route must never run
+    on top of it. Only the panel work remains, done one username at a time
+    with each confirmed disable recorded on the order, so a retry continues
+    from the recorded list instead of re-running all of it."""
+    disabled = set(order.get("rejection_disabled") or [])
+    for username in list(order.get("rejection_subscriptions") or []):
+        if username in disabled:
+            continue
         path = f"/api/user/{urllib.parse.quote(username, safe='')}"
         if panel_request(env, path).get("status") != "disabled":
             panel_request(env, path, method="PUT", body={"status": "disabled"})
             if panel_request(env, path).get("status") != "disabled":
                 raise RuntimeError("Panel did not confirm subscription disablement")
+        disabled.add(username)
+        order["rejection_disabled"] = sorted(disabled)
+        save_json(ORDERS_PATH, orders)
+
+
+def _finalize_rejected_topup(order_id: str, orders: dict) -> tuple[bool, str]:
+    """Mark a fully reversed fake top-up as rejected/fake and flag the user
+    for manual review of later card receipts. Caller holds orders_lock."""
+    order = orders.get(order_id, {})
+    order.update(status="rejected", audit_status="fake")
+    save_json(ORDERS_PATH, orders)
+    _flag_rejected_topup_user(str(order.get("user_id") or ""))
+    return True, "رسید رد شد؛ کاربر مسدود نشد."
+
+
+def reverse_rejected_topup(env: dict[str, str], order_id: str, orders: dict, token: str = "") -> tuple[bool, str]:
+    """Ledger-based reversal of a fake wallet top-up.
+
+    Replaces the old debit_rejected_topup + disable_rejected_topup_subscriptions
+    path (full-amount debit + disabling every subscription created after the
+    top-up, with no per-subscription record or resume): the unspent fake
+    share is deducted from the balance first, wallet-paid orders are checked
+    newest-to-oldest from the withdrawal ledger, a newly created dependent
+    subscription is disabled with only the healthy share refunded, and an
+    old/shared renewal is only reduced. Unmatchable withdrawals stay for
+    manual review with nothing debited or disabled.
+
+    Caller must hold orders_lock and pass the loaded orders dict.
+    Returns (done, message): done is True only when the order is fully
+    settled as rejected/fake; otherwise the order stays audit_status
+    'rejecting_topup' for the retry loop (resume) or manual review.
+    """
+    order = orders.get(order_id)
+    if not order or order.get("type") != "topup":
+        return False, "سفارش شارژ پیدا نشد"
+    if order.get("status") == "rejected" and order.get("audit_status") == "fake":
+        return True, "این شارژ قبلاً رد شده است"
+    if order.get("status") == "reverted":
+        # Already reversed (e.g. the retry loop resumed the panel work after
+        # a cut response). Converge to the same final state as a synchronous
+        # fake rejection: rejected/fake, not reverted.
+        return _finalize_rejected_topup(order_id, orders)
+    if order.get("status") not in ("approved", "reverting"):
+        return False, "این شارژ در وضعیتی نیست که بتوان ردش کرد"
+    uid = str(order["user_id"])
+    with users_file_lock(USERS_PATH):
+        ledger_entries = load_json(LEDGER_PATH).get(uid, [])
+    if any(entry.get("note") == f"رد شارژ فوری #{order_id}" for entry in ledger_entries):
+        # Legacy: the old path already debited the full amount. Never run the
+        # ledger route on top of it — just finish the panel work, recorded.
+        try:
+            _finish_legacy_rejected_topup(env, order_id, orders, order)
+        except Exception:
+            log.exception("Could not finish legacy rejected top-up %s", order_id)
+            return False, "رد رسید ثبت شد؛ ربات مراحل باقی‌مانده را خودکار دوباره بررسی می‌کند"
+        return _finalize_rejected_topup(order_id, orders)
+    if order.get("audit_status") != "rejecting_topup":
+        order["audit_status"] = "rejecting_topup"
+        save_json(ORDERS_PATH, orders)
+    if not order.get("spent_topup_reversal"):
+        try:
+            queue_spent_topup_reversal(env, order_id, orders)
+        except ValueError as exc:
+            if str(exc).startswith("بررسی دستی:"):
+                order["spent_topup_review_reason"] = str(exc)
+                save_json(ORDERS_PATH, orders)
+                return False, str(exc)
+            log.exception("Could not queue rejected top-up reversal %s", order_id)
+            return False, "رد رسید ثبت شد؛ ربات مراحل باقی‌مانده را خودکار دوباره بررسی می‌کند"
+        except Exception:
+            log.exception("Could not queue rejected top-up reversal %s", order_id)
+            return False, "رد رسید ثبت شد؛ ربات مراحل باقی‌مانده را خودکار دوباره بررسی می‌کند"
+    try:
+        resume_spent_topup_reversal(env, order_id, orders)
+    except Exception:
+        log.exception("Rejected top-up reversal %s scheduled for retry", order_id)
+        return False, "رد رسید ثبت شد؛ ربات مراحل باقی‌مانده را خودکار دوباره بررسی می‌کند"
+    return _finalize_rejected_topup(order_id, orders)
 
 
 def retry_rejected_topups(token: str, env: dict[str, str]) -> None:
@@ -6302,10 +6850,14 @@ def retry_rejected_topups(token: str, env: dict[str, str]) -> None:
                 if order.get("audit_status") != "rejecting_topup":
                     continue
                 uid = int(order["user_id"])
-                debit_rejected_topup(oid, order)
-                disable_rejected_topup_subscriptions(env, order)
-                order.update(status="rejected", audit_status="fake")
-                save_json(ORDERS_PATH, orders)
+                done, message = reverse_rejected_topup(env, oid, orders, token)
+                if not done:
+                    # Manual review (reason recorded on the order) or scheduled
+                    # for the next retry cycle — nothing else to do now.
+                    if order.get("spent_topup_review_reason"):
+                        log.warning("Rejected top-up %s needs manual review: %s",
+                                    oid, order["spent_topup_review_reason"])
+                    continue
         except Exception:
             log.exception("Automatic retry failed for top-up rejection %s", oid)
             continue
@@ -6399,7 +6951,16 @@ def backup_and_report_loop(token: str, env: dict[str, str]) -> None:
 
 def main() -> None:
     env = load_env()
-    token = env["BOT_TOKEN"]
+    try:
+        token = require_bot_token(env)
+    except RuntimeError as exc:
+        log.error("%s", exc)
+        sys.exit(2)
+    if not env.get("MINIAPP_URL"):
+        log.warning("MINIAPP_URL is not set; the Mini App button will be hidden until it is configured")
+    import shutil
+    if shutil.which("qrencode") is None:
+        log.warning("qrencode is not installed; QR codes for subscriptions will fail until it is installed (apt install qrencode)")
     try:
         me = tg_api(token, "getMe", timeout=10).get("result", {})
         bot_info_cache["username"] = me.get("username", "")
@@ -6428,7 +6989,7 @@ def main() -> None:
     except Exception as e:
         log.warning("setMyCommands failed: %s", e)
 
-    miniapp_url = (env.get("MINIAPP_URL") or "https://drhomes.ir/vpnapp/").strip()
+    miniapp_url = (env.get("MINIAPP_URL") or "").strip()
     if miniapp_url and not is_tenant_bot(env):
         try:
             tg_api(
@@ -6490,7 +7051,10 @@ def main() -> None:
                         if ref_part.isdigit():
                             ref_by = int(ref_part)
                     track_user(m.get("from", {}), referred_by=ref_by, env=env)
-                    user_id = m["from"]["id"]
+                    user_id = (m.get("from") or {}).get("id")
+                    if not user_id:
+                        # Channel/anonymous post: nothing addressable to do.
+                        continue
                     st = user_states.get(user_id)
                     if "text" in m:
                         handle_text(token, env, m)

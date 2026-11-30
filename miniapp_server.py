@@ -15,19 +15,81 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import bot
+import sales_common
+
+
+class BotUnavailableError(RuntimeError):
+    """Raised when the Mini App needs bot.py but it cannot be imported."""
+
+
+class _LazyBot:
+    """Lazily imports bot.py on first attribute access.
+
+    The Mini App must start (and serve static pages / health checks) even if
+    bot.py is broken or missing: importing bot.py at module level used to
+    take the Mini App down with it. Every bot.* use in this file is inside a
+    request handler, so it goes through this proxy; a failed import surfaces
+    as BotUnavailableError and the handler answers 503 instead of 500.
+    """
+
+    _module = None
+    _error = None
+
+    def _load(self):
+        if self._module is None:
+            if self._error is None:
+                try:
+                    import bot as _bot_module
+                except Exception as exc:  # noqa: BLE001 - surfaced as 503
+                    self._error = exc
+                else:
+                    self._module = _bot_module
+            if self._module is None:
+                raise BotUnavailableError(f"bot module unavailable: {self._error}")
+        return self._module
+
+    def __getattr__(self, name):
+        return getattr(self._load(), name)
+
+
+bot = _LazyBot()
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger("miniapp")
 
 WEBAPP_HTML = Path(__file__).resolve().parent / "webapp" / "index.html"
 SITE_HTML = Path(__file__).resolve().parent / "webapp" / "site.html"
-TICKETS_PATH = bot.DATA_DIR / "tickets.json"
-DEMO_ENV_PATH = Path("/opt/sales-bot-demo/.env")
+TICKETS_PATH = sales_common.data_path("tickets.json")
+DEMO_ENV_PATH = Path(os.environ.get("DEMO_ENV_PATH", "/opt/sales-bot-demo/.env"))
 LISTEN_HOST = os.environ.get("MINIAPP_HOST", "127.0.0.1")
 LISTEN_PORT = int(os.environ.get("MINIAPP_PORT", "8765"))
 DEMO_GREETED_UIDS: set[int] = set()
 INIT_DATA_MAX_AGE_SECONDS = 24 * 60 * 60
+_RATE_LIMITS: dict[str, list[float]] = {}
+
+
+def _check_rate_limit(key: str, limit: int = 10, window_seconds: int = 60) -> bool:
+    """Tiny in-memory per-key rate limit for unauthenticated endpoints."""
+    now = time.time()
+    hits = [t for t in _RATE_LIMITS.get(key, []) if now - t < window_seconds]
+    if len(hits) >= limit:
+        _RATE_LIMITS[key] = hits
+        return False
+    hits.append(now)
+    _RATE_LIMITS[key] = hits
+    return True
+
+
+def _qs_int(qs: dict, key: str, default: int, minimum: int, maximum: int) -> int:
+    """Parse one integer query param; a non-numeric value is a 400, not a 500."""
+    raw = (qs.get(key) or [str(default)])[0]
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        raise ValueError(f"مقدار نامعتبر برای {key}")
+    return max(minimum, min(maximum, value))
+
+
 TENANT_BLOCKED_ADMIN_ACTIONS = frozenset({
     "backup_now", "restore_backup", "update_bot", "reset_sales", "restore_sales",
 })
@@ -38,9 +100,7 @@ def load_demo_token(env: dict[str, str]) -> str:
     if tok:
         return tok
     if DEMO_ENV_PATH.exists():
-        for line in DEMO_ENV_PATH.read_text(encoding="utf-8", errors="ignore").splitlines():
-            if line.startswith("BOT_TOKEN="):
-                return line.split("=", 1)[1].strip()
+        return str(bot.load_env_file(DEMO_ENV_PATH).get("BOT_TOKEN") or "").strip()
     return ""
 
 
@@ -71,7 +131,8 @@ def verify_tg_init_data(init_data: str, bot_token: str) -> dict | None:
 
 def _build_resellers_summary(env: dict[str, str], active_only: bool = True) -> list[dict]:
     """Return active or inactive resellers with accurate account counts, GB, sales totals, and sub-bot stats."""
-    res_map = bot.load_json(bot.RESELLERS_PATH)
+    with bot.resellers_file_lock():
+        res_map = bot.load_json(bot.RESELLERS_PATH)
     users_map = bot.load_json(bot.USERS_PATH)
     orders_map = bot.load_json(bot.ORDERS_PATH)
     out = []
@@ -103,11 +164,13 @@ def _admin_coupons() -> dict:
     }
 
 
-def _safe_usdt_rate() -> int:
+def _safe_usdt_rate() -> int | None:
+    """USDT rate in Toman, or None when no provider answers. Callers must
+    not invent a price: a missing rate is a 503, not a fake 100000 Toman."""
     try:
         return bot.get_usdt_toman_rate()
     except Exception:
-        return 100000
+        return None
 
 
 def _has_usdt_transaction(orders: dict, tx_hash: str) -> bool:
@@ -118,12 +181,69 @@ def _has_usdt_transaction(orders: dict, tx_hash: str) -> bool:
     )
 
 
+def _setup_trial_nginx(new_trial_dom: str, old_trial_dom: str, env: dict) -> str:
+    """Configure Nginx + certbot for the trial subdomain (moved out of the
+    save_settings handler so a failure here cannot turn a successful save
+    into a 500). Returns the message suffix; raises on failure."""
+    import re
+    if new_trial_dom == old_trial_dom:
+        return ""
+    dom = re.sub(r"^https?://", "", new_trial_dom.lower()).split("/")[0].split(":")[0]
+    if not dom:
+        Path("/etc/nginx/sites-enabled/trial-sub").unlink(missing_ok=True)
+        subprocess.run(["systemctl", "reload", "nginx"], capture_output=True, timeout=10)
+        return ""
+    if not re.match(r"^[a-z0-9.-]+\.[a-z]{2,}$", dom):
+        return ""
+    p_url = str(bot.get_panel_config(env).get("panel_url") or "").strip().rstrip("/")
+    p_host = re.sub(r"^https?://", "", p_url).split("/")[0].split(":")[0]
+    if not p_url or not p_host:
+        return ""
+    ng_txt = (
+        "server {\n"
+        "    listen 80;\n"
+        "    listen [::]:80;\n"
+        f"    server_name {dom};\n"
+        "    location /sub/ {\n"
+        f"        proxy_pass {p_url}/sub/;\n"
+        "        proxy_ssl_server_name on;\n"
+        f"        proxy_set_header Host {p_host};\n"
+        "        proxy_set_header X-Real-IP $remote_addr;\n"
+        "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
+        "        proxy_set_header X-Forwarded-Proto $scheme;\n"
+        "    }\n"
+        "}\n"
+    )
+    Path("/etc/nginx/sites-available/trial-sub").write_text(ng_txt, encoding="utf-8")
+    Path("/etc/nginx/sites-enabled/trial-sub").unlink(missing_ok=True)
+    Path("/etc/nginx/sites-enabled/trial-sub").symlink_to("/etc/nginx/sites-available/trial-sub")
+    if subprocess.run(["nginx", "-t"], capture_output=True, timeout=10).returncode == 0:
+        subprocess.run(["systemctl", "reload", "nginx"], capture_output=True, timeout=10)
+        c_res = subprocess.run(
+            ["certbot", "--nginx", "-d", dom, "--non-interactive", "--agree-tos", "--register-unsafely-without-email", "--redirect"],
+            capture_output=True, text=True, timeout=60,
+        )
+        return " + گواهی SSL و Nginx دامنه تست خودکار تنظیم شد" if c_res.returncode == 0 else " + Nginx تنظیم شد (برای SSL، DNS را به IP سرور وصل کنید)"
+    Path("/etc/nginx/sites-enabled/trial-sub").unlink(missing_ok=True)
+    return ""
+
+
 def _decode_b64_tmp_photo(photo_b64: str) -> Path | None:
+    """Decode a data-URI receipt photo to a temp file. Rejects non-images,
+    malformed base64 and anything over 5 MB (was: any bytes accepted)."""
     if not photo_b64:
         return None
     import base64
     try:
-        img_bytes = base64.b64decode(photo_b64.split(",", 1)[-1])
+        img_bytes = base64.b64decode(photo_b64.split(",", 1)[-1], validate=True)
+    except Exception:
+        return None
+    if not img_bytes or len(img_bytes) > 5 * 1024 * 1024:
+        return None
+    if not (img_bytes.startswith(b"\xff\xd8\xff") or img_bytes.startswith(b"\x89PNG")
+            or img_bytes.startswith(b"GIF8") or img_bytes.startswith(b"RIFF")):
+        return None
+    try:
         with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
             tf.write(img_bytes)
             return Path(tf.name)
@@ -246,22 +366,36 @@ class MiniAppHandler(BaseHTTPRequestHandler):
 
     def _send_json(self, code: int, obj: dict) -> None:
         raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(raw)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(raw)
+        except (BrokenPipeError, ConnectionResetError):
+            # Client (nginx / Telegram) closed the connection mid-response.
+            # Nothing left to send and nothing to log: a disconnect is not
+            # a server error (live incident 2026-11-30: one noisy Traceback
+            # in do_GET / _send_json for exactly this case).
+            return
 
     def _read_json(self) -> dict:
-        ln = int(self.headers.get("Content-Length", "0") or 0)
+        raw_len = self.headers.get("Content-Length", "0") or "0"
+        try:
+            ln = int(raw_len)
+        except ValueError as exc:
+            raise ValueError("Content-Length نامعتبر است") from exc
         if ln <= 0 or ln > 8 * 1024 * 1024:
             return {}
-        return json.loads(self.rfile.read(ln).decode("utf-8"))
+        try:
+            return json.loads(self.rfile.read(ln).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise ValueError("بدنه JSON نامعتبر است") from exc
 
     def _auth_user(self, env: dict[str, str]) -> tuple[dict, bool] | tuple[None, bool]:
         init_data = self.headers.get("X-Tg-Init-Data", "")
-        u = verify_tg_init_data(init_data, env["BOT_TOKEN"])
+        u = verify_tg_init_data(init_data, bot.require_bot_token(env))
         if u and u.get("id"):
             return u, False
         demo_tok = "" if bot.is_tenant_bot(env) else load_demo_token(env)
@@ -273,6 +407,30 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         return None, False
 
     def do_GET(self):
+        try:
+            self._handle_get()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except ValueError as e:
+            log.warning("GET validation error %s: %s", self.path, e)
+            try:
+                self._send_json(400, {"error": str(e) or "درخواست نامعتبر است"})
+            except Exception:
+                pass
+        except BotUnavailableError:
+            log.warning("GET while bot.py is unavailable: %s", self.path)
+            try:
+                self._send_json(503, {"error": "ربات در دسترس نیست"})
+            except Exception:
+                pass
+        except Exception:
+            log.exception("Unhandled GET error")
+            try:
+                self._send_json(500, {"error": "خطای داخلی سرور"})
+            except Exception:
+                pass
+
+    def _handle_get(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         if path in ("/vpnapp/site", "/vpnapp/site/", "/vpnapp/site/index.html", "/"):
@@ -280,6 +438,15 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 self.send_error(404)
                 return
             data = SITE_HTML.read_bytes()
+            if b"{{BOT_USERNAME}}" in data:
+                # Landing page links point at this bot; fall back to the
+                # project's demo bot (see README) when BOT_USERNAME is unset
+                # or bot.py is unavailable.
+                try:
+                    bot_u = str(bot.load_env().get("BOT_USERNAME") or "pasarguardsalesbot").strip()
+                except BotUnavailableError:
+                    bot_u = "pasarguardsalesbot"
+                data = data.replace(b"{{BOT_USERNAME}}", bot_u.encode("utf-8"))
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
@@ -288,20 +455,25 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/vpnapp/api/public_calc":
+            if not _check_rate_limit(f"calc:{self.client_address[0]}", limit=30, window_seconds=60):
+                return self._send_json(429, {"error": "درخواست بیش از حد؛ لطفاً یک دقیقه دیگر تلاش کنید"})
             qs = urllib.parse.parse_qs(parsed.query)
-            gb = max(1, min(5000, int((qs.get("gb") or ["50"])[0])))
-            months = max(1, min(24, int((qs.get("months") or ["1"])[0])))
+            gb = _qs_int(qs, "gb", 50, 1, 5000)
+            months = _qs_int(qs, "months", 1, 1, 24)
             env = bot.load_env()
             p = bot.calc_price(gb, months, env=env, is_renew=False, coupon_pct=0.0)
             cfg = bot.get_settings(env)
+            rate = _safe_usdt_rate()
+            if rate is None:
+                return self._send_json(503, {"error": "نرخ لحظه‌ای تتر در دسترس نیست؛ لطفاً دقایقی دیگر تلاش کنید"})
             return self._send_json(200, {
                 "total_toman": int(p["total_toman"]),
                 "usdt_amount": max(0.01, float(p["usdt_amount"])),
-                "usdt_rate": _safe_usdt_rate(),
+                "usdt_rate": rate,
                 "notice_banner": str(cfg.get("notice_banner") or ""),
                 "trial_enabled": bool(cfg.get("trial_enabled", True)),
-                "trial_gb": int(cfg.get("trial_gb", 1)),
-                "trial_hours": int(cfg.get("trial_hours", 24)),
+                "trial_gb": bot._safe_int(cfg.get("trial_gb"), 1),
+                "trial_hours": bot._safe_int(cfg.get("trial_hours"), 24),
             })
 
         if path in ("/vpnapp", "/vpnapp/", "/vpnapp/index.html"):
@@ -335,9 +507,28 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(parsed.query)
             app = (qs.get("app") or [""])[0].strip().lower()
             raw_url = (qs.get("url") or [""])[0].strip()
+            env = bot.load_env()
             if raw_url.startswith("/"):
-                raw_url = str(bot.get_panel_config(bot.load_env()).get("panel_url") or "").strip().rstrip("/") + raw_url
+                raw_url = str(bot.get_panel_config(env).get("panel_url") or "").strip().rstrip("/") + raw_url
             if not raw_url.startswith(("http://", "https://")):
+                self.send_error(400)
+                return
+            # Open-redirect guard: only the panel, the Mini App and the trial
+            # domain may be opened through here — never an arbitrary URL.
+            allowed_hosts: set[str] = set()
+            for base in (
+                str(bot.get_panel_config(env).get("panel_url") or ""),
+                str(env.get("MINIAPP_URL") or ""),
+                str(bot.get_settings(env).get("trial_sub_domain") or ""),
+            ):
+                base = base.strip()
+                if base and "://" not in base:
+                    base = "https://" + base
+                host = urllib.parse.urlparse(base).hostname
+                if host:
+                    allowed_hosts.add(host.lower())
+            host = urllib.parse.urlparse(raw_url).hostname
+            if not host or host.lower() not in allowed_hosts:
                 self.send_error(400)
                 return
             enc = urllib.parse.quote(raw_url, safe="")
@@ -382,15 +573,22 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         if path == "/vpnapp/api/avatar":
             qs = urllib.parse.parse_qs(parsed.query)
             uid_s = (qs.get("uid") or [""])[0].strip()
-            is_d = (qs.get("demo") or ["0"])[0] == "1"
             if not uid_s.isdigit():
                 self.send_error(404)
                 return
             env = bot.load_env()
-            tok = load_demo_token(env) if is_d else env["BOT_TOKEN"]
+            # No more anonymous avatar harvesting: only your own photo, or an
+            # admin's. (Previously any uid could be fetched without auth.)
+            u, is_demo = self._auth_user(env)
+            if not u:
+                return
+            if int(uid_s) != int(u["id"]) and int(u["id"]) not in bot.get_admin_ids(env):
+                self.send_error(403)
+                return
+            tok = load_demo_token(env) if is_demo else bot.require_bot_token(env)
             try:
                 photos = bot.tg_api(tok, "getUserProfilePhotos", {"user_id": int(uid_s), "limit": 1}, timeout=8).get("result", {}).get("photos", [])
-                if not photos:
+                if not photos or not photos[0]:
                     self.send_error(404)
                     return
                 fid = photos[0][-1]["file_id"]
@@ -410,6 +608,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/vpnapp/api/qr":
+            if not _check_rate_limit(f"qr:{self.client_address[0]}", limit=10, window_seconds=60):
+                self._send_json(429, {"error": "درخواست بیش از حد؛ لطفاً یک دقیقه دیگر تلاش کنید"})
+                return
             qs = urllib.parse.parse_qs(parsed.query)
             text = (qs.get("text") or [""])[0][:1000]
             if not text:
@@ -455,7 +656,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "last_name": u.get("last_name", ""),
                         "username": u.get("username", ""),
                         "balance": random.choice([850000, 1250000, 2400000]),
-                        "is_admin": True,
+                        # Demo only: never a real admin. The webapp shows a
+                        # labelled demo preview from is_demo_admin_preview;
+                        # every admin API still refuses demo requests.
+                        "is_admin": False,
+                        "is_demo_admin_preview": True,
                         "is_demo": True,
                     },
                     "settings": {"gb_options": cfg.get("gb_options", bot.DEFAULT_GB_OPTIONS), "notice_banner": "🔥 نسخه نمایشی VPN VIP | تخفیف ویژه خریدهای بالای ۵۰ گیگ فعال است!"},
@@ -463,7 +668,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "card_number": "6037-99**-****-1234",
                         "card_owner": "حساب نمایشی تست",
                         "usdt_bep20": "0xDEMO00000000000000000000000000000000DEMO",
-                        "usdt_rate": bot.get_usdt_toman_rate(),
+                        "usdt_rate": _safe_usdt_rate(),
                     },
                     "subs": [
                         {
@@ -536,7 +741,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     },
                     "referral_link": f"https://t.me/pasarguardsalesbot?start=ref_{uid}",
                 })
-            bot_u = env.get("BOT_USERNAME") or "vpnnnVipbot"
+            # BOT_USERNAME comes from .env (install.sh prompts for it); never
+            # fall back to another project's username.
+            bot_u = str(env.get("BOT_USERNAME") or "").strip()
             if str(uid) not in bot.load_json(bot.USERS_PATH):
                 bot.track_user(u, env=env)
             with bot.users_file_lock(bot.USERS_PATH):
@@ -568,8 +775,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 for t in all_tks:
                     for m in t.get("messages", []):
                         m["time_text"] = fmt_ts(int(m.get("ts", 0)))
-                reset_at = int(cfg.get("sales_reset_at") or 0)
-                appr_reset_at = int(cfg.get("approved_reset_at") or 0)
+                reset_at = bot._safe_int(cfg.get("sales_reset_at"), 0)
+                appr_reset_at = bot._safe_int(cfg.get("approved_reset_at"), 0)
                 totals, sales_tree = bot.admin_sales_report(bot.DATA_DIR, cfg)
                 user_total_tmn = totals["user_total_toman"]
                 res_total_tmn = totals["reseller_total_toman"]
@@ -624,45 +831,45 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "sales_is_reset": reset_at > 0,
                     "approved_is_reset": appr_reset_at > 0,
                     "settings": {
-                        "base_price_per_gb": int(cfg.get("base_price_per_gb", 15000)),
-                        "pct_under_threshold": float(cfg.get("pct_under_threshold", 2.0)),
-                        "pct_over_threshold": float(cfg.get("pct_over_threshold", 1.0)),
-                        "bulk_threshold_gb": int(cfg.get("bulk_threshold_gb", 100)),
-                        "renew_discount_pct": float(cfg.get("renew_discount_pct", 10)),
-                        "global_discount_pct": float(cfg.get("global_discount_pct", 0)),
-                        "referral_reward_pct": float(cfg.get("referral_reward_pct", 20)),
+                        "base_price_per_gb": bot._safe_int(cfg.get("base_price_per_gb"), 15000),
+                        "pct_under_threshold": bot._safe_float(cfg.get("pct_under_threshold"), 2.0),
+                        "pct_over_threshold": bot._safe_float(cfg.get("pct_over_threshold"), 1.0),
+                        "bulk_threshold_gb": bot._safe_int(cfg.get("bulk_threshold_gb"), 100),
+                        "renew_discount_pct": bot._safe_float(cfg.get("renew_discount_pct"), 10),
+                        "global_discount_pct": bot._safe_float(cfg.get("global_discount_pct"), 0),
+                        "referral_reward_pct": bot._safe_float(cfg.get("referral_reward_pct"), 20),
                         "gb_options": ",".join(str(x) for x in cfg.get("gb_options", bot.DEFAULT_GB_OPTIONS)),
                         "trial_enabled": bool(cfg.get("trial_enabled", True)),
-                        "trial_gb": int(cfg.get("trial_gb", 1)),
-                        "trial_hours": int(cfg.get("trial_hours", 24)),
-                        "trial_cooldown_days": int(cfg.get("trial_cooldown_days", 7)),
+                        "trial_gb": bot._safe_int(cfg.get("trial_gb"), 1),
+                        "trial_hours": bot._safe_int(cfg.get("trial_hours"), 24),
+                        "trial_cooldown_days": bot._safe_int(cfg.get("trial_cooldown_days"), 7),
                         "force_join_enabled": bool(cfg.get("force_join_enabled", False)),
                         "force_join_channel": str(cfg.get("force_join_channel", "")),
-                        "reminder_days": int(cfg.get("reminder_days", 3)),
-                        "reminder_pct": int(cfg.get("reminder_pct", 10)),
+                        "reminder_days": bot._safe_int(cfg.get("reminder_days"), 3),
+                        "reminder_pct": bot._safe_int(cfg.get("reminder_pct"), 10),
                         "card_number": str(cfg.get("card_number", "")),
                         "card_owner": str(cfg.get("card_owner", "")),
                         "usdt_bep20": str(cfg.get("usdt_bep20", "")),
                         "card_instant_mode": str(cfg.get("card_instant_mode", "all")),
-                        "trusted_min_orders": int(cfg.get("trusted_min_orders", 1)),
-                        "max_pending_orders": int(cfg.get("max_pending_orders", 2)),
-                        "pending_alert_minutes": int(cfg.get("pending_alert_minutes", 30)),
-                        "reseller_price_per_gb": int(cfg.get("reseller_price_per_gb", 5000)),
-                        "reseller_min_gb": int(cfg.get("reseller_min_gb", 500)),
-                        "reseller_max_gb_per_acc": int(cfg.get("reseller_max_gb_per_acc", 200)),
-                        "reseller_max_months": int(cfg.get("reseller_max_months", 3)),
+                        "trusted_min_orders": bot._safe_int(cfg.get("trusted_min_orders"), 1),
+                        "max_pending_orders": bot._safe_int(cfg.get("max_pending_orders"), 2),
+                        "pending_alert_minutes": bot._safe_int(cfg.get("pending_alert_minutes"), 30),
+                        "reseller_price_per_gb": bot._safe_int(cfg.get("reseller_price_per_gb"), 5000),
+                        "reseller_min_gb": bot._safe_int(cfg.get("reseller_min_gb"), 500),
+                        "reseller_max_gb_per_acc": bot._safe_int(cfg.get("reseller_max_gb_per_acc"), 200),
+                        "reseller_max_months": bot._safe_int(cfg.get("reseller_max_months"), 3),
                         "menu_mode": str(cfg.get("menu_mode", "inline")),
                         "maintenance_mode": bool(cfg.get("maintenance_mode", False)),
                         "maintenance_msg": str(cfg.get("maintenance_msg", "")),
                         "notice_banner": str(cfg.get("notice_banner", "")),
                         "backup_enabled": bool(cfg.get("backup_enabled", True)),
-                        "backup_interval_hours": int(cfg.get("backup_interval_hours", 24)),
+                        "backup_interval_hours": bot._safe_int(cfg.get("backup_interval_hours"), 24),
                         "backup_chat_id": str(cfg.get("backup_chat_id", "")),
                         "backup_bot_token": str(cfg.get("backup_bot_token", "")),
                         "panel_url": str(cfg.get("panel_url", "")),
                         "panel_user": str(cfg.get("panel_user", "")),
                         "panel_pass": str(cfg.get("panel_pass", "")),
-                        "group_id": int(cfg.get("group_id", 1) or 1),
+                        "group_id": bot._safe_int(cfg.get("group_id"), 1),
                         "trial_sub_domain": str(cfg.get("trial_sub_domain", "")),
                     },
                     "pending_orders": pend_list[:15],
@@ -729,15 +936,15 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 "reseller": {
                     "is_reseller": bool(bot.get_reseller(uid)),
                     "price_per_gb": int(bot.get_reseller_price_per_gb(uid, env) if bot.get_reseller(uid) else cfg.get("reseller_price_per_gb", 5000)),
-                    "min_gb": int(cfg.get("reseller_min_gb", 500)),
-                    "min_toman": int(cfg.get("reseller_min_gb", 500)) * int(cfg.get("reseller_price_per_gb", 5000)),
+                    "min_gb": bot._safe_int(cfg.get("reseller_min_gb"), 500),
+                    "min_toman": bot._safe_int(cfg.get("reseller_min_gb"), 500) * bot._safe_int(cfg.get("reseller_price_per_gb"), 5000),
                     "max_months": bot.get_reseller_max_months(env, uid),
-                    "max_acc_gb": int(cfg.get("reseller_max_gb_per_acc", 200)),
+                    "max_acc_gb": bot._safe_int(cfg.get("reseller_max_gb_per_acc"), 200),
                     "accounts_created": int((bot.get_reseller(uid) or {}).get("accounts_created", 0)),
                     "total_gb_sold": int((bot.get_reseller(uid) or {}).get("total_gb_sold", 0)),
                 },
                 "admin_data": adm_data,
-                "referral_link": f"https://t.me/{bot_u}?start=ref_{uid}",
+                "referral_link": f"https://t.me/{bot_u}?start=ref_{uid}" if bot_u else "",
             })
             return
 
@@ -750,9 +957,26 @@ class MiniAppHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             self._handle_post()
-        except Exception as e:
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except ValueError as e:
+            log.warning("POST validation error: %s", e)
+            try:
+                self._send_json(400, {"error": str(e) or "درخواست نامعتبر است"})
+            except Exception:
+                pass
+        except BotUnavailableError:
+            log.warning("POST while bot.py is unavailable: %s", self.path)
+            try:
+                self._send_json(503, {"error": "ربات در دسترس نیست"})
+            except Exception:
+                pass
+        except Exception:
             log.exception("Unhandled POST error")
-            self._send_json(500, {"error": f"خطای داخلی سرور: {e}"})
+            try:
+                self._send_json(500, {"error": "خطای داخلی سرور"})
+            except Exception:
+                pass
 
     def _handle_post(self):
         env = bot.load_env()
@@ -799,66 +1023,74 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     body = {key: value for key, value in body.items() if key not in bot.TENANT_LOCKED_SETTINGS}
                 cur_cfg = bot.load_json(bot.SETTINGS_PATH)
                 old_trial_dom = str(cur_cfg.get("trial_sub_domain") or "").strip()
-                int_fields = ("base_price_per_gb", "bulk_threshold_gb", "trial_gb", "trial_hours", "trial_cooldown_days", "reminder_days", "reminder_pct", "max_pending_orders", "pending_alert_minutes", "reseller_price_per_gb", "reseller_min_gb", "reseller_max_gb_per_acc", "reseller_max_months", "backup_interval_hours", "trusted_min_orders", "group_id")
-                float_fields = ("pct_under_threshold", "pct_over_threshold", "renew_discount_pct", "global_discount_pct", "referral_reward_pct")
+                # Validated ranges: a bad value is a 400, never a 500, and
+                # never a silently stored absurd price/percent.
+                int_ranges = {
+                    "base_price_per_gb": (100, 10_000_000), "bulk_threshold_gb": (1, 10000),
+                    "trial_gb": (0, 10000), "trial_hours": (1, 24 * 30),
+                    "trial_cooldown_days": (0, 365), "reminder_days": (0, 30),
+                    "reminder_pct": (0, 100), "max_pending_orders": (1, 50),
+                    "pending_alert_minutes": (0, 1440), "reseller_price_per_gb": (100, 10_000_000),
+                    "reseller_min_gb": (1, 100000), "reseller_max_gb_per_acc": (1, 10000),
+                    "reseller_max_months": (1, 12), "backup_interval_hours": (1, 720),
+                    "trusted_min_orders": (0, 1000), "group_id": (0, 2 ** 31 - 1),
+                }
+                float_ranges = {
+                    "pct_under_threshold": (0, 100), "pct_over_threshold": (0, 100),
+                    "renew_discount_pct": (0, 90), "global_discount_pct": (0, 90),
+                    "referral_reward_pct": (0, 100),
+                }
                 bool_fields = ("trial_enabled", "force_join_enabled", "maintenance_mode", "backup_enabled")
                 str_fields = ("force_join_channel", "card_number", "card_owner", "usdt_bep20", "card_instant_mode", "menu_mode", "maintenance_msg", "backup_chat_id", "backup_bot_token", "panel_url", "panel_user", "panel_pass", "notice_banner", "trial_sub_domain")
-                for k in int_fields:
+                # Unknown keys used to be silently dropped while the client
+                # got a 200 "saved successfully" — a typo'd setting name
+                # looked saved but never took effect. Fail fast with 400
+                # before anything is written.
+                known_keys = set(int_ranges) | set(float_ranges) | set(bool_fields) | set(str_fields) | {"gb_options"}
+                unknown_keys = sorted(set(body) - known_keys)
+                if unknown_keys:
+                    log.warning("save_settings rejected unknown keys: %s", ", ".join(unknown_keys))
+                    return self._send_json(400, {"error": f"کلیدهای ناشناخته در تنظیمات: {', '.join(unknown_keys)}"})
+                patch: dict = {}
+                for k, (lo, hi) in int_ranges.items():
                     if k in body and body[k] != "":
-                        cur_cfg[k] = int(body[k])
-                for k in float_fields:
+                        try:
+                            value = int(float(str(body[k]).strip()))
+                        except (TypeError, ValueError):
+                            raise ValueError(f"مقدار نامعتبر برای {k}")
+                        if not lo <= value <= hi:
+                            raise ValueError(f"مقدار {k} باید بین {lo} و {hi} باشد")
+                        patch[k] = value
+                for k, (lo, hi) in float_ranges.items():
                     if k in body and body[k] != "":
-                        cur_cfg[k] = float(body[k])
+                        try:
+                            value = float(str(body[k]).strip())
+                        except (TypeError, ValueError):
+                            raise ValueError(f"مقدار نامعتبر برای {k}")
+                        if not lo <= value <= hi:
+                            raise ValueError(f"مقدار {k} باید بین {lo} و {hi} باشد")
+                        patch[k] = value
                 for k in bool_fields:
                     if k in body:
-                        cur_cfg[k] = bool(body[k])
+                        patch[k] = bool(body[k])
                 for k in str_fields:
                     if k in body:
-                        cur_cfg[k] = str(body[k]).strip()
+                        patch[k] = str(body[k]).strip()
                 if "gb_options" in body:
                     opts = [int(x.strip()) for x in str(body["gb_options"]).split(",") if x.strip().isdigit() and int(x.strip()) > 0]
                     if opts:
-                        cur_cfg["gb_options"] = opts
-                bot.save_json(bot.SETTINGS_PATH, cur_cfg)
+                        patch["gb_options"] = opts
+                cur_cfg = bot.apply_settings_patch(patch)
                 new_trial_dom = str(cur_cfg.get("trial_sub_domain") or "").strip()
                 extra_msg = ""
-                if new_trial_dom != old_trial_dom:
-                    import re
-                    dom = re.sub(r"^https?://", "", new_trial_dom.lower()).split("/")[0].split(":")[0]
-                    if not dom:
-                        Path("/etc/nginx/sites-enabled/trial-sub").unlink(missing_ok=True)
-                        subprocess.run(["systemctl", "reload", "nginx"], capture_output=True, timeout=10)
-                    elif re.match(r"^[a-z0-9.-]+\.[a-z]{2,}$", dom):
-                        p_url = str(bot.get_panel_config(env).get("panel_url") or "").strip().rstrip("/")
-                        p_host = re.sub(r"^https?://", "", p_url).split("/")[0].split(":")[0]
-                        if p_url and p_host:
-                            ng_txt = (
-                                "server {\n"
-                                "    listen 80;\n"
-                                "    listen [::]:80;\n"
-                                f"    server_name {dom};\n"
-                                "    location /sub/ {\n"
-                                f"        proxy_pass {p_url}/sub/;\n"
-                                "        proxy_ssl_server_name on;\n"
-                                f"        proxy_set_header Host {p_host};\n"
-                                "        proxy_set_header X-Real-IP $remote_addr;\n"
-                                "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
-                                "        proxy_set_header X-Forwarded-Proto $scheme;\n"
-                                "    }\n"
-                                "}\n"
-                            )
-                            Path("/etc/nginx/sites-available/trial-sub").write_text(ng_txt, encoding="utf-8")
-                            Path("/etc/nginx/sites-enabled/trial-sub").unlink(missing_ok=True)
-                            Path("/etc/nginx/sites-enabled/trial-sub").symlink_to("/etc/nginx/sites-available/trial-sub")
-                            if subprocess.run(["nginx", "-t"], capture_output=True, timeout=10).returncode == 0:
-                                subprocess.run(["systemctl", "reload", "nginx"], capture_output=True, timeout=10)
-                                c_res = subprocess.run(
-                                    ["certbot", "--nginx", "-d", dom, "--non-interactive", "--agree-tos", "--register-unsafely-without-email", "--redirect"],
-                                    capture_output=True, text=True, timeout=60,
-                                )
-                                extra_msg = " + گواهی SSL و Nginx دامنه تست خودکار تنظیم شد" if c_res.returncode == 0 else " + Nginx تنظیم شد (برای SSL، DNS را به IP سرور وصل کنید)"
-                            else:
-                                Path("/etc/nginx/sites-enabled/trial-sub").unlink(missing_ok=True)
+                # Settings are already saved at this point; the Nginx/certbot
+                # setup runs as the unprivileged service user and may fail
+                # (needs root) — that must be a warning, never a 500.
+                try:
+                    extra_msg = _setup_trial_nginx(new_trial_dom, old_trial_dom, env)
+                except Exception as e:
+                    log.warning("trial nginx setup failed: %s", e)
+                    extra_msg = " + هشدار: تنظیم خودکار Nginx دامنه تست ناموفق بود (به دسترسی root نیاز دارد)"
                 return self._send_json(200, {"message": f"✅ تمام تنظیمات با موفقیت ذخیره شد{extra_msg}"})
             if path == "/vpnapp/api/admin/wallet_adjust":
                 t_uid = int(body.get("user_id") or 0)
@@ -943,15 +1175,16 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if path == "/vpnapp/api/admin/ticket_reply":
                 tid = str(body.get("ticket_id") or "").strip()
                 text = str(body.get("text") or "").strip()[:2000]
-                tickets = load_tickets()
-                tk = tickets.get(tid)
-                if not tk or not text:
-                    return self._send_json(404, {"error": "تیکت یا متن نامعتبر است"})
-                now = int(time.time())
-                tk.setdefault("messages", []).append({"sender": "admin", "text": text, "ts": now})
-                tk["status"] = "answered"
-                tk["updated_at"] = now
-                save_tickets(tickets)
+                with bot.tickets_file_lock():
+                    tickets = load_tickets()
+                    tk = tickets.get(tid)
+                    if not tk or not text:
+                        return self._send_json(404, {"error": "تیکت یا متن نامعتبر است"})
+                    now = int(time.time())
+                    tk.setdefault("messages", []).append({"sender": "admin", "text": text, "ts": now})
+                    tk["status"] = "answered"
+                    tk["updated_at"] = now
+                    save_tickets(tickets)
                 try:
                     tk_kb = {"inline_keyboard": [[{"text": f"↩️ پاسخ به تیکت #{tid}", "callback_data": f"usr_tk_reply:{tid}"}]]}
                     bot.send_message(token, int(tk["user_id"]), f"🎫 <b>پاسخ پشتیبانی به تیکت <code>#{tid}</code></b>\n📌 {html.escape(tk['subject'])}\n\n💬 {html.escape(text)}", reply_markup=tk_kb)
@@ -990,12 +1223,13 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(200, {"message": f"🗑 کد تخفیف {code} حذف شد"})
             if path == "/vpnapp/api/admin/reset_sales":
                 kind = str(body.get("kind") or "sales")
-                cur_cfg = bot.load_json(bot.SETTINGS_PATH)
-                key = "approved_reset_at" if kind == "approved" else "sales_reset_at"
-                prev_key = f"prev_{key}"
-                cur_cfg[prev_key] = int(cur_cfg.get(key) or 0)
-                cur_cfg[key] = int(time.time())
-                bot.save_json(bot.SETTINGS_PATH, cur_cfg)
+                with bot.settings_file_lock(exclusive=True):
+                    cur_cfg = bot.load_json(bot.SETTINGS_PATH)
+                    key = "approved_reset_at" if kind == "approved" else "sales_reset_at"
+                    prev_key = f"prev_{key}"
+                    cur_cfg[prev_key] = int(cur_cfg.get(key) or 0)
+                    cur_cfg[key] = int(time.time())
+                    bot.save_json(bot.SETTINGS_PATH, cur_cfg)
                 lbl = "تعداد تاییدشده" if kind == "approved" else "فروش کل"
                 return self._send_json(200, {"message": f"✅ آمار {lbl} به ۰ ریست شد"})
             if path == "/vpnapp/api/admin/restore_sales":
@@ -1137,11 +1371,17 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     zp.unlink(missing_ok=True)
                 return self._send_json(200, {"message": f"♻️ بازیابی انجام شد: {restored} فایل بازگردانی و {started} سرویس راه‌اندازی شد"})
             if path == "/vpnapp/api/admin/update_bot":
+                # Unsigned auto-update is disabled unless the admin pins the
+                # exact commit to install (UPDATE_PINNED_COMMIT=40-hex sha).
+                import re as _re
+                pinned = str(env.get("UPDATE_PINNED_COMMIT") or "").strip()
+                if not _re.fullmatch(r"[0-9a-f]{40}", pinned):
+                    return self._send_json(403, {"error": "آپدیت خودکار غیرفعال است؛ ابتدا UPDATE_PINNED_COMMIT را در .env تنظیم کنید"})
                 repo_dir = Path(__file__).resolve().parent
                 if not (repo_dir / ".git").exists():
                     subprocess.run(["git", "init"], cwd=str(repo_dir), capture_output=True, text=True, timeout=15)
                     subprocess.run(["git", "remote", "add", "origin", "https://github.com/sirvan1133/pasarguard-sales-bot.git"], cwd=str(repo_dir), capture_output=True, text=True, timeout=15)
-                res = subprocess.run(["bash", "-c", "git fetch origin main && git reset --hard origin/main"], cwd=str(repo_dir), capture_output=True, text=True, timeout=25)
+                res = subprocess.run(["bash", "-c", f"git fetch origin {pinned} && git reset --hard {pinned}"], cwd=str(repo_dir), capture_output=True, text=True, timeout=25)
                 if res.returncode != 0:
                     return self._send_json(500, {"error": res.stderr or res.stdout or "خطا در آپدیت از گیت‌هاب"})
                 subprocess.Popen(["bash", "-c", "sleep 1 && systemctl restart sales-bot.service sales-bot-demo.service sales-miniapp.service"])
@@ -1157,8 +1397,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         if path == "/vpnapp/api/reseller_apply":
             cfg = bot.get_settings(env)
             bal = bot.get_wallet_balance(uid)
-            min_gb = int(cfg.get("reseller_min_gb", 500))
-            min_tmn = min_gb * int(cfg.get("reseller_price_per_gb", 5000))
+            min_gb = bot._safe_int(cfg.get("reseller_min_gb"), 500)
+            min_tmn = min_gb * bot._safe_int(cfg.get("reseller_price_per_gb"), 5000)
             if bal < min_tmn:
                 return self._send_json(400, {"error": f"ابتدا باید حداقل {min_tmn:,} تومان ({min_gb} گیگ) کیف پول خود را شارژ کنید"})
             uname_tg = u.get("username") or "-"
@@ -1193,10 +1433,13 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 if not ok_c:
                     return self._send_json(400, {"error": err_c})
             p = bot.calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=cpct, user_id=uid)
+            if p["usdt_amount"] is None:
+                return self._send_json(503, {"error": "نرخ لحظه‌ای تتر در دسترس نیست؛ لطفاً دقایقی دیگر تلاش کنید"})
             if qty > 1:
                 p["raw_total_toman"] = int(p["raw_total_toman"]) * qty
                 p["total_toman"] = int(p["total_toman"]) * qty
-                p["usdt_amount"] = round(float(p["usdt_amount"]) * qty, 2)
+                # Exact amount from the recorded rate, never randomised.
+                p["usdt_amount"] = round(int(p["total_toman"]) / int(p["usdt_rate"]), 2)
             p["qty"] = qty
             p["wallet_balance"] = bot.get_wallet_balance(uid)
             if is_renew:
@@ -1364,17 +1607,23 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 price = bot.calc_price(gb, months, env=env, is_renew=bool(target), coupon_pct=pct, user_id=uid)
                 amount = int(price["total_toman"])
                 rate = price["usdt_rate"]
+                # USDT buy with no live rate must not silently issue a 0-USDT
+                # quote (the top-up branch already returns 503 in this case).
+                if method == "usdt" and rate is None:
+                    return self._send_json(503, {"error": "نرخ لحظه‌ای تتر در دسترس نیست؛ لطفاً دقایقی دیگر تلاش کنید"})
                 extra = {"gb": gb, "months": months, "target_username": target, "coupon": coupon,
                          "coupon_pct": pct, "renew_link_proof": proof}
             else:
                 amount = int(body.get("amount") or 0)
                 if amount < 10000:
                     return self._send_json(400, {"error": "حداقل شارژ ۱۰٬۰۰۰ تومان است"})
-                rate = bot.get_usdt_toman_rate() if method == "usdt" else 0
+                rate = _safe_usdt_rate() if method == "usdt" else 0
+                if method == "usdt" and rate is None:
+                    return self._send_json(503, {"error": "نرخ لحظه‌ای تتر در دسترس نیست؛ لطفاً دقایقی دیگر تلاش کنید"})
                 extra = {}
             quote_id, invoice = bot.save_payment_quote({
                 **extra, "kind": kind, "user_id": uid, "method": method,
-                "total_toman": amount, "usdt_amount": max(0.01, round(amount / rate, 2)) if rate else 0,
+                "total_toman": amount, "usdt_amount": round(amount / rate, 2) if rate else 0,
                 "usdt_rate": rate,
             }, card_base=amount if method == "card" else None)
             return self._send_json(200, {"quote_id": quote_id, "card_toman": invoice.get("card_toman"),
@@ -1482,7 +1731,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     tx_hash, str(cfg.get("usdt_bep20") or ""), p["usdt_amount"], strict=True,
                 )
                 if observed > 0 and not ok_tx:
-                    bot.update_invoice(quote_id, {"cancelled": True})
+                    # Money arrived but the amount does not match: flag the
+                    # invoice for admin review instead of cancelling it.
+                    bot.update_invoice(quote_id, {"review_reason": reason_tx, "review_tx": tx_hash})
                     return self._send_json(400, {"error": reason_tx})
                 if ok_tx and not bot.claim_invoice(quote_id):
                     return self._send_json(409, {"error": "این فاکتور قبلاً ثبت شده است"})
@@ -1680,7 +1931,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             cfg = bot.get_settings(env)
             if not cfg.get("trial_enabled", True):
                 return self._send_json(400, {"error": "تست رایگان در حال حاضر غیرفعال است"})
-            cooldown_days = int(cfg.get("trial_cooldown_days", 7))
+            cooldown_days = bot._safe_int(cfg.get("trial_cooldown_days"), 7)
             now = int(time.time())
             with bot.users_file_lock(bot.USERS_PATH):
                 users = bot.load_json(bot.USERS_PATH)
@@ -1691,8 +1942,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     return self._send_json(400, {"error": f"شما قبلاً تست رایگان گرفته‌اید ({rem_d} روز دیگر مجدد مجاز هستید)"})
                 urec["last_trial_at"] = now
                 bot.save_json(bot.USERS_PATH, users)
-            t_gb = max(1, int(cfg.get("trial_gb", 1)))
-            t_hrs = max(1, int(cfg.get("trial_hours", 24)))
+            t_gb = max(1, bot._safe_int(cfg.get("trial_gb"), 1))
+            t_hrs = max(1, bot._safe_int(cfg.get("trial_hours"), 24))
             oid = f"TR{secrets.token_hex(3).upper()}"
             try:
                 pu = bot.create_panel_user(env, oid, uid, t_gb, 1, "trial_miniapp", hours=t_hrs, custom_prefix=f"trial_{uid}")
@@ -1805,7 +2056,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     tx_hash, str(cfg.get("usdt_bep20") or ""), usdt_amt, strict=True,
                 )
                 if observed > 0 and not ok_tx:
-                    bot.update_invoice(quote_id, {"cancelled": True})
+                    # Money arrived but the amount does not match: flag the
+                    # invoice for admin review instead of cancelling it.
+                    bot.update_invoice(quote_id, {"review_reason": reason_tx, "review_tx": tx_hash})
                     return self._send_json(400, {"error": reason_tx})
                 if ok_tx and not bot.claim_invoice(quote_id):
                     return self._send_json(409, {"error": "این فاکتور قبلاً ثبت شده است"})
@@ -1887,66 +2140,69 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if not subject or not message:
                 return self._send_json(400, {"error": "موضوع و پیام الزامی است"})
             now = int(time.time())
-            tickets = load_tickets()
-            existing = sorted(
-                (x for x in tickets.values() if int(x.get("user_id") or 0) == uid),
-                key=lambda x: int(x.get("updated_at") or 0),
-                reverse=True,
-            )
-            if existing:
-                tk = existing[0]
-                tid = tk["id"]
-                msg_txt = f"📌 {subject}\n{message}" if subject and subject != tk.get("subject") else message
-                tk["username"] = u.get("username", "") or tk.get("username", "")
-                tk["status"] = "waiting_admin"
-                tk["updated_at"] = now
-                tk.setdefault("messages", []).append({"sender": "user", "text": msg_txt, "ts": now})
+            with bot.tickets_file_lock():
+                tickets = load_tickets()
+                existing = sorted(
+                    (x for x in tickets.values() if int(x.get("user_id") or 0) == uid),
+                    key=lambda x: int(x.get("updated_at") or 0),
+                    reverse=True,
+                )
+                if existing:
+                    tk = existing[0]
+                    tid = tk["id"]
+                    msg_txt = f"📌 {subject}\n{message}" if subject and subject != tk.get("subject") else message
+                    tk["username"] = u.get("username", "") or tk.get("username", "")
+                    tk["status"] = "waiting_admin"
+                    tk["updated_at"] = now
+                    tk.setdefault("messages", []).append({"sender": "user", "text": msg_txt, "ts": now})
+                    save_tickets(tickets)
+                    notify_admins_ticket(env, tk, msg_txt, is_new=False)
+                    return self._send_json(200, {"ticket": tk})
+                tid = f"T{secrets.token_hex(3).upper()}"
+                tk = {
+                    "id": tid, "user_id": uid, "username": u.get("username", ""),
+                    "subject": subject, "category": category, "status": "waiting_admin",
+                    "created_at": now, "updated_at": now,
+                    "messages": [{"sender": "user", "text": message, "ts": now}],
+                }
+                tickets[tid] = tk
                 save_tickets(tickets)
-                notify_admins_ticket(env, tk, msg_txt, is_new=False)
+                notify_admins_ticket(env, tk, message, is_new=True)
                 return self._send_json(200, {"ticket": tk})
-            tid = f"T{secrets.token_hex(3).upper()}"
-            tk = {
-                "id": tid, "user_id": uid, "username": u.get("username", ""),
-                "subject": subject, "category": category, "status": "waiting_admin",
-                "created_at": now, "updated_at": now,
-                "messages": [{"sender": "user", "text": message, "ts": now}],
-            }
-            tickets[tid] = tk
-            save_tickets(tickets)
-            notify_admins_ticket(env, tk, message, is_new=True)
-            return self._send_json(200, {"ticket": tk})
 
         if path == "/vpnapp/api/tickets/reply":
             tid = str(body.get("ticket_id") or "").strip()
             text = str(body.get("text") or "").strip()[:2000]
             if not tid or not text:
                 return self._send_json(400, {"error": "متن پاسخ خالی است"})
-            tickets = load_tickets()
-            tk = tickets.get(tid)
-            if not tk or int(tk.get("user_id", 0)) != uid:
-                return self._send_json(404, {"error": "تیکت یافت نشد"})
-            now = int(time.time())
-            tk.setdefault("messages", []).append({"sender": "user", "text": text, "ts": now})
-            tk["status"] = "waiting_admin"
-            tk["updated_at"] = now
-            save_tickets(tickets)
-            notify_admins_ticket(env, tk, text, is_new=False)
-            return self._send_json(200, {"ok": True})
+            with bot.tickets_file_lock():
+                tickets = load_tickets()
+                tk = tickets.get(tid)
+                if not tk or int(tk.get("user_id", 0)) != uid:
+                    return self._send_json(404, {"error": "تیکت یافت نشد"})
+                now = int(time.time())
+                tk.setdefault("messages", []).append({"sender": "user", "text": text, "ts": now})
+                tk["status"] = "waiting_admin"
+                tk["updated_at"] = now
+                save_tickets(tickets)
+                notify_admins_ticket(env, tk, text, is_new=False)
+                return self._send_json(200, {"ok": True})
 
         if path == "/vpnapp/api/tickets/close":
             tid = str(body.get("ticket_id") or "").strip()
-            tickets = load_tickets()
-            tk = tickets.get(tid)
-            is_adm = uid in bot.get_admin_ids(env)
-            urec_self = bot.load_json(bot.USERS_PATH).get(str(uid), {})
-            if not is_adm and urec_self.get("silent_block"):
-                return self._send_json(503, {"error": "در حال حاضر سرویس در دسترس نیست"})
-            blk, blk_rem = (False, 0) if is_adm else bot.is_user_blocked(uid)
-            if not tk or (int(tk.get("user_id", 0)) != uid and not is_adm):
-                return self._send_json(404, {"error": "تیکت یافت نشد"})
-            tk["status"] = "closed"
-            tk["updated_at"] = int(time.time())
-            save_tickets(tickets)
+            with bot.tickets_file_lock():
+                tickets = load_tickets()
+                tk = tickets.get(tid)
+                is_adm = uid in bot.get_admin_ids(env)
+                urec_self = bot.load_json(bot.USERS_PATH).get(str(uid), {})
+                if not is_adm and urec_self.get("silent_block"):
+                    return self._send_json(503, {"error": "در حال حاضر سرویس در دسترس نیست"})
+                blk, blk_rem = (False, 0) if is_adm else bot.is_user_blocked(uid)
+                if not tk or (int(tk.get("user_id", 0)) != uid and not is_adm):
+                    return self._send_json(404, {"error": "تیکت یافت نشد"})
+                tk["status"] = "closed"
+                tk["updated_at"] = int(time.time())
+                save_tickets(tickets)
             if is_adm and int(tk.get("user_id", 0)) != uid:
                 try:
                     bot.send_message(
@@ -1961,25 +2217,36 @@ class MiniAppHandler(BaseHTTPRequestHandler):
 
         if path == "/vpnapp/api/tickets/reopen":
             tid = str(body.get("ticket_id") or "").strip()
-            tickets = load_tickets()
-            tk = tickets.get(tid)
-            is_adm = uid in bot.get_admin_ids(env)
-            urec_self = bot.load_json(bot.USERS_PATH).get(str(uid), {})
-            if not is_adm and urec_self.get("silent_block"):
-                return self._send_json(503, {"error": "در حال حاضر سرویس در دسترس نیست"})
-            blk, blk_rem = (False, 0) if is_adm else bot.is_user_blocked(uid)
-            if not tk or (int(tk.get("user_id", 0)) != uid and not is_adm):
-                return self._send_json(404, {"error": "تیکت یافت نشد"})
-            last_sender = (tk.get("messages") or [{}])[-1].get("sender")
-            tk["status"] = "answered" if last_sender == "admin" else "waiting_admin"
-            tk["updated_at"] = int(time.time())
-            save_tickets(tickets)
+            with bot.tickets_file_lock():
+                tickets = load_tickets()
+                tk = tickets.get(tid)
+                is_adm = uid in bot.get_admin_ids(env)
+                urec_self = bot.load_json(bot.USERS_PATH).get(str(uid), {})
+                if not is_adm and urec_self.get("silent_block"):
+                    return self._send_json(503, {"error": "در حال حاضر سرویس در دسترس نیست"})
+                blk, blk_rem = (False, 0) if is_adm else bot.is_user_blocked(uid)
+                if not tk or (int(tk.get("user_id", 0)) != uid and not is_adm):
+                    return self._send_json(404, {"error": "تیکت یافت نشد"})
+                last_sender = (tk.get("messages") or [{}])[-1].get("sender")
+                tk["status"] = "answered" if last_sender == "admin" else "waiting_admin"
+                tk["updated_at"] = int(time.time())
+                save_tickets(tickets)
             return self._send_json(200, {"ok": True})
 
         self._send_json(404, {"error": "Not found"})
 
 
 def main():
+    try:
+        bot.require_bot_token(bot.load_env())
+    except BotUnavailableError as e:
+        # The Mini App can still serve the landing page and answer 503 for
+        # bot-dependent endpoints while bot.py is broken; do not take the
+        # whole Mini App down with it.
+        log.error("Mini App starting without bot.py (%s); bot-dependent endpoints will answer 503", e)
+    except RuntimeError as e:
+        log.error("%s", e)
+        raise SystemExit(2)
     srv = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), MiniAppHandler)
     log.info("MiniApp server listening on %s:%s", LISTEN_HOST, LISTEN_PORT)
     srv.serve_forever()
