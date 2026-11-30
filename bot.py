@@ -2602,7 +2602,7 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
         send_message(token, chat_id, txt, reply_markup=kb)
 
 
-def renewal_preview(user: dict, gb: int, months: int) -> str:
+def renewal_preview(user: dict, gb: int, months: int, *, breakdown: bool = False) -> str:
     limit = int(user.get("data_limit") or 0)
     remaining = max(0, limit - int(user.get("used_traffic") or 0))
     raw = user.get("expire")
@@ -2613,6 +2613,16 @@ def renewal_preview(user: dict, gb: int, months: int) -> str:
     now = int(time.time())
     tz = timezone(timedelta(hours=3, minutes=30))
     date = lambda ts: datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%d %H:%M")
+    if breakdown:
+        added_days = months * 30
+        remaining_days = max(0, expiry - now) / 86400
+        remaining_gb = remaining / 1024**3
+        quota = (f"{gb} گیگابایت + {remaining_gb:.2f} گیگابایت باقی‌مانده = {gb + remaining_gb:.2f} گیگابایت"
+                 if limit else f"حجم فعلی نامحدود؛ پس از تمدید {gb} گیگابایت باقی‌مانده")
+        duration = (f"{months} ماه ({added_days} روز) + {remaining_days:.2f} روز باقی‌مانده = "
+                    f"{added_days + remaining_days:.2f} روز" if expiry else
+                    f"انقضای فعلی ثبت نشده؛ {added_days} روز از زمان تمدید")
+        return f"📦 حجم: {quota}\n⏳ مدت اعتبار: {duration}\n📅 انقضای جدید: {date(max(now, expiry) + added_days * 86400)}"
     return (
         f"فعلی: {f'{remaining / 1024**3:g} گیگ باقی‌مانده' if limit else 'حجم نامحدود'} · انقضا: {date(expiry) if expiry else 'بدون تاریخ'}\n"
         f"پس از تمدید: {remaining / 1024**3 + gb:g} گیگ باقی‌مانده · انقضا: {date(max(now, expiry) + months * 30 * 86400)}"
@@ -2657,6 +2667,7 @@ def show_invoice(
         quoted_usdt = float(inv_old.get("usdt_amount") or max(0.01, float(p["usdt_amount"])))
     p["usdt_amount"] = quoted_usdt
     title = f"🔄 <b>پیش‌فاکتور تمدید ({html.escape(target_username)})</b>" if is_renew else "🧾 <b>پیش‌فاکتور اشتراک جدید</b>"
+    plan_lines = f"📦 حجم: <b>{gb} گیگابایت</b>\n⏳ مدت اعتبار: <b>{months} ماه</b> ({months * 30} روز)\n"
     if is_renew:
         preview_user = None
         try:
@@ -2670,7 +2681,7 @@ def show_invoice(
             preview_user = snapshot[3]
             title += "\nبر اساس آخرین استعلام این لینک:"
         if preview_user is not None:
-            title += "\n\n" + html.escape(renewal_preview(preview_user, gb, months))
+            plan_lines = html.escape(renewal_preview(preview_user, gb, months, breakdown=True)) + "\n"
         else:
             title += "\nاطلاعات فعلی اشتراک در دسترس نیست. لینک ساب را دوباره وارد کنید."
     disc_lines = []
@@ -2689,8 +2700,7 @@ def show_invoice(
     )
     txt = (
         f"{title}\n\n"
-        f"📦 حجم: <b>{p['gb']} گیگابایت</b>\n"
-        f"⏳ مدت اعتبار: <b>{p['months']} ماه</b> ({p['months'] * 30} روز)\n"
+        f"{plan_lines}"
         f"{duration_fee}"
         f"{disc_block}"
     )
