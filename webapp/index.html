@@ -2371,7 +2371,8 @@
         for (const item of result.entries) {
           const isWallet = item.kind === 'wallet';
           const note = item.note || '';
-          const title = isWallet ? clearWalletNoteTitle(note) : (types[item.type] || 'سفارش');
+          const orderIds = item.order_ids || [];
+          const title = orderIds.length ? 'برداشت خرید گروهی' : isWallet ? clearWalletNoteTitle(note) : (types[item.type] || 'سفارش');
           // A top-up order card is the deposit itself: "واریز ۲٬۰۰۰٬۰۰۰ تومان",
           // not "مبلغ سفارش". Its wallet credit is merged into this card.
           const amountLabel = isWallet ? (Number(item.amount) < 0 ? 'مبلغ کسرشده' : 'مبلغ اضافه‌شده')
@@ -2379,6 +2380,10 @@
           const card = activityRecord(title, item.amount, item.time, isWallet ? '' : item.status, amountLabel);
           const context = card.querySelector('.activity-context');
           if (isWallet) {
+            if (orderIds.length) {
+              appendReportText(context, 'span', `سفارش‌ها (${orderIds.length.toLocaleString('fa-IR')})`, 'report-meta');
+              for (const id of orderIds) appendReportText(context, 'bdi', '#' + id, 'report-ref');
+            }
             if (item.balance != null) {
               appendReportText(context, 'span', `موجودی بعد: ${Number(item.balance).toLocaleString('fa-IR')} تومان`, 'report-meta');
             }
@@ -2678,22 +2683,27 @@
       const box = document.getElementById('admLookupOut');
       if (!q) return showToast('آیدی یا نام کاربری را وارد کنید');
       box.innerHTML = '⏳ در حال جستجو...';
+      const asText = value => {
+        const element = document.createElement('span');
+        element.textContent = String(value ?? '');
+        return element.innerHTML;
+      };
       try {
         const res = await api('admin/user_lookup', 'POST', { query: q });
         if (res.panel_user) {
           const p = res.panel_user;
-          box.innerHTML = `<div class="stat-box">🆔 <strong>${p.username}</strong> (${p.status})<div class="muted">مصرف: ${p.used_gb} / ${p.limit_gb || '∞'} GB</div></div>`;
+          box.innerHTML = `<div class="stat-box">🆔 <strong>${asText(p.username)}</strong> (${asText(p.status)})<div class="muted">مصرف: ${asText(p.used_gb)} / ${asText(p.limit_gb || '∞')} GB</div></div>`;
         } else {
           const blkTxt = res.silent_block ? '👻 مسدود بی‌صدا (شبح)' : (res.blocked ? (res.blocked_rem_hours ? `⛔ مسدود (${res.blocked_rem_hours} ساعت)` : '⛔ مسدود دائم') : '✅ فعال');
           const blkBtn = res.blocked
-            ? `<button class="btn btn-success btn-sm" style="flex:1" onclick="admToggleBlock(${res.user_id}, 'normal')">🔓 رفع مسدودیت</button>`
-            : `<button class="btn btn-danger btn-sm" style="flex:1" onclick="admToggleBlock(${res.user_id}, 'normal')">⛔ مسدود عادی</button>`;
+            ? `<button class="btn btn-success btn-sm" style="flex:1" onclick="admToggleBlock(${Number(res.user_id)}, 'normal')">🔓 رفع مسدودیت</button>`
+            : `<button class="btn btn-danger btn-sm" style="flex:1" onclick="admToggleBlock(${Number(res.user_id)}, 'normal')">⛔ مسدود عادی</button>`;
           const sbBtn = res.silent_block
-            ? `<button class="btn btn-success btn-sm" style="flex:1" onclick="admToggleBlock(${res.user_id}, 'silent')">🔓 رفع شبح</button>`
-            : `<button class="btn btn-dark btn-sm" style="flex:1" onclick="admToggleBlock(${res.user_id}, 'silent')">👻 مسدود بی‌صدا</button>`;
-          box.innerHTML = `<div class="stat-box">👤 کاربر <strong>${res.user_id}</strong>${res.username ? ' (@' + res.username + ')' : ''}<div class="muted" style="margin-top:4px">وضعیت: <strong>${blkTxt}</strong> | موجودی: <strong>${(res.balance || 0).toLocaleString()} ت</strong> | سفارش‌ها: <strong>${res.orders_count}</strong> | نماینده: <strong>${res.is_reseller ? 'بله' : 'خیر'}</strong> | سرویس‌ها: <strong>${(res.subs || []).length}</strong></div><div class="btn-row" style="margin-top:8px">${blkBtn}${sbBtn}</div></div>`;
+            ? `<button class="btn btn-success btn-sm" style="flex:1" onclick="admToggleBlock(${Number(res.user_id)}, 'silent')">🔓 رفع شبح</button>`
+            : `<button class="btn btn-dark btn-sm" style="flex:1" onclick="admToggleBlock(${Number(res.user_id)}, 'silent')">👻 مسدود بی‌صدا</button>`;
+          box.innerHTML = `<div class="stat-box">👤 کاربر <strong>${Number(res.user_id)}</strong>${res.username ? ' (@' + asText(res.username) + ')' : ''}<div class="muted" style="margin-top:4px">وضعیت: <strong>${asText(blkTxt)}</strong> | موجودی: <strong>${Number(res.balance || 0).toLocaleString()} ت</strong> | سفارش‌ها: <strong>${asText(res.orders_count)}</strong> | نماینده: <strong>${res.is_reseller ? 'بله' : 'خیر'}</strong> | سرویس‌ها: <strong>${(res.subs || []).length}</strong></div><div class="btn-row" style="margin-top:8px">${blkBtn}${sbBtn}</div></div>`;
         }
-      } catch (e) { box.innerHTML = `❌ ${e.message}`; }
+      } catch (e) { box.textContent = `❌ ${e.message}`; }
     }
     async function admToggleBlock(uid, mode = 'normal') {
       try {

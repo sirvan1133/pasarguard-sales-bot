@@ -1090,14 +1090,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     delta = bot._safe_int(row.get("delta"), 0)
                     if delta >= 0 or sum(bot._safe_int(v, 0) for v in shares.values()) != -delta:
                         continue
-                    merged = False
-                    for order_id, share in shares.items():
-                        entry = own_orders.get(order_id)
-                        if (entry and "wallet_balance" not in entry and share > 0
-                                and share == entry["amount"]):
+                    linked = [(own_orders.get(oid), share) for oid, share in shares.items()]
+                    if all(entry and "wallet_balance" not in entry and type(share) is int
+                           and share > 0 and share == entry["amount"] for entry, share in linked):
+                        for entry, _ in linked:
                             _attach_balance(entry, row)
-                            merged = True
-                    if merged and all(oid in own_orders for oid in shares):
                         consumed.add(row_index)
                 for row_index, row in enumerate(ledger_rows):
                     if row_index in consumed:
@@ -1155,7 +1152,13 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 for row_index, row in enumerate(ledger_rows):
                     if row_index in consumed:
                         continue
+                    shares = row.get("order_shares")
+                    grouped_orders = []
+                    if isinstance(shares, dict) and len(shares) > 1:
+                        if all(type(share) is int and share > 0 for share in shares.values()) and sum(shares.values()) == -bot._safe_int(row.get("delta"), 0):
+                            grouped_orders = list(shares)
                     entries.append({"kind": "wallet", "note": row.get("note"), "amount": row.get("delta", 0),
+                                    "order_ids": grouped_orders,
                                     "balance": row.get("balance"), "ts": bot._safe_int(row.get("ts"), 0)})
                 entries.sort(key=lambda entry: entry["ts"], reverse=True)
                 page_count = max(1, (len(entries) + 19) // 20)
