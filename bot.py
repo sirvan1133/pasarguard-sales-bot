@@ -2692,9 +2692,19 @@ def is_card_instant_eligible(env: dict[str, str], user_id: int, exclude_order_id
                 and o.get("status") == "approved"
                 and o.get("id") != exclude_order_id
                 and o.get("type") != "trial"
+                and o.get("audit_status") not in ("pending_review", "rejecting_topup", "fake")
             )
         return ok_cnt >= min_ok
     return False
+
+
+def has_used_instant_topup(orders: dict, user_id: int) -> bool:
+    return any(
+        str(order.get("user_id")) == str(user_id)
+        and order.get("type") == "topup"
+        and order.get("audit_status") in ("pending_review", "verified", "rejecting_topup", "fake")
+        for order in orders.values()
+    )
 
 
 def wallet_topup_message(amount: int, balance: int) -> str:
@@ -2936,6 +2946,7 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
                 ok_cnt = sum(
                     1 for o in load_json(ORDERS_PATH).values()
                     if o.get("user_id") == user_id and o.get("status") == "approved" and o.get("id") != order_id and o.get("type") != "trial"
+                    and o.get("audit_status") not in ("pending_review", "rejecting_topup", "fake")
                 )
                 is_trusted = ok_cnt >= min_ok
         if is_trusted:
@@ -2943,9 +2954,12 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
                 orders = load_json(ORDERS_PATH)
                 if orders.get(order_id, {}).get("status") != "pending":
                     return
-                orders[order_id]["status"] = "processing"
-                orders[order_id]["audit_status"] = "pending_review"
-                save_json(ORDERS_PATH, orders)
+                is_trusted = not is_topup or not has_used_instant_topup(orders, user_id)
+                if is_trusted:
+                    orders[order_id]["status"] = "processing"
+                    orders[order_id]["audit_status"] = "pending_review"
+                    save_json(ORDERS_PATH, orders)
+        if is_trusted:
             try:
                 uname = fulfill_approved_order(token, env, order_id, order)
                 type_label = "👛 شارژ کیف پول" if is_topup else (f"🔄 تمدید (<code>{html.escape(target_username)}</code>)" if is_renew else "🛒 خرید جدید")
@@ -5331,11 +5345,10 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                         account["card_manual_review"] = True
                         save_wallet_write(USERS_PATH, users, ledger)
                 try:
-                    for username in order["rejection_subscriptions"]:
-                        panel_request(env, f"/api/user/{urllib.parse.quote(username)}", method="PUT", body={"status": "disabled"})
+                    disable_rejected_topup_subscriptions(env, order)
                 except Exception:
                     log.exception("Could not finish rejecting wallet top-up %s", order_id)
-                    tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "کسر ثبت شد؛ برای تکمیل قطع ساب‌ها دوباره رد رسید را بزنید.", "show_alert": True})
+                    tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "کسر ثبت شد؛ ربات قطع ساب‌ها را خودکار دوباره بررسی می‌کند.", "show_alert": True})
                     return
                 order["status"] = "rejected"
                 order["audit_status"] = "fake"
@@ -5894,6 +5907,56 @@ def expiry_reminder_loop(token: str, env: dict[str, str]) -> None:
         time.sleep(6 * 3600)
 
 
+def disable_rejected_topup_subscriptions(env: dict[str, str], order: dict) -> None:
+    for username in order["rejection_subscriptions"]:
+        path = f"/api/user/{urllib.parse.quote(username, safe='')}"
+        if panel_request(env, path).get("status") != "disabled":
+            panel_request(env, path, method="PUT", body={"status": "disabled"})
+            if panel_request(env, path).get("status") != "disabled":
+                raise RuntimeError("Panel did not confirm subscription disablement")
+
+
+def retry_rejected_topups(token: str, env: dict[str, str]) -> None:
+    pending_ids = [
+        oid for oid, order in load_json(ORDERS_PATH).items()
+        if order.get("audit_status") == "rejecting_topup"
+    ]
+    for oid in pending_ids:
+        try:
+            with orders_lock:
+                orders = load_json(ORDERS_PATH)
+                order = orders.get(oid, {})
+                if order.get("audit_status") != "rejecting_topup":
+                    continue
+                uid = int(order["user_id"])
+                marker = f"رد شارژ فوری #{oid}"
+                with users_file_lock(USERS_PATH):
+                    debited = any(entry.get("note") == marker
+                                  for entry in load_json(LEDGER_PATH).get(str(uid), []))
+                if not debited:
+                    log.error("Top-up rejection %s has no committed wallet debit", oid)
+                    continue
+                disable_rejected_topup_subscriptions(env, order)
+                order.update(status="rejected", audit_status="fake")
+                save_json(ORDERS_PATH, orders)
+        except Exception:
+            log.exception("Automatic retry failed for top-up rejection %s", oid)
+            continue
+        try:
+            send_message(token, uid, "رسید شارژ تأیید نشد. اعتبار آن کسر شد و رسیدهای بعدی کارت‌به‌کارت نیاز به تأیید دستی دارند.")
+        except Exception:
+            log.exception("Could not notify customer of rejected top-up %s", oid)
+
+
+def rejected_topup_retry_loop(token: str, env: dict[str, str]) -> None:
+    while True:
+        try:
+            retry_rejected_topups(token, env)
+        except Exception:
+            log.exception("Could not scan rejected top-ups")
+        time.sleep(60)
+
+
 def backup_and_report_loop(token: str, env: dict[str, str]) -> None:
     """Sends a daily backup zip and nightly sales report (23:55 Tehran time) to admins."""
     time.sleep(90)
@@ -6012,6 +6075,7 @@ def main() -> None:
 
     threading.Thread(target=expiry_reminder_loop, args=(token, env), daemon=True).start()
     threading.Thread(target=backup_and_report_loop, args=(token, env), daemon=True).start()
+    threading.Thread(target=rejected_topup_retry_loop, args=(token, env), daemon=True).start()
 
     meta = load_json(META_PATH)
     upd_notify = meta.pop("pending_update_notify", None)

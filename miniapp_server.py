@@ -1819,6 +1819,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             instant_topup = method == "card" and bot.is_card_instant_eligible(env, uid, oid)
             with bot.orders_lock:
                 orders = bot.load_json(bot.ORDERS_PATH)
+                instant_topup = instant_topup and not bot.has_used_instant_topup(orders, uid)
                 orders[oid] = {
                     "id": oid, "user_id": uid, "username": u.get("username", ""),
                     "type": "topup", "gb": 0, "months": 0, "total_toman": pay_tmn,
