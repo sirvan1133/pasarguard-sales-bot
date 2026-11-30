@@ -1901,8 +1901,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             photo_b64 = str(body.get("photo_b64") or "").strip() if method == "card" else ""
             if method == "usdt" and not note:
                 return self._send_json(400, {"error": "لطفاً هش (0x...) یا لینک تراکنش را وارد کنید"})
-            if method == "card" and not note and not photo_b64:
-                return self._send_json(400, {"error": "لطفاً عکس رسید یا کد پیگیری را وارد کنید"})
+            if method == "card" and not photo_b64:
+                note = bot.bank_tracking_code(note)
+                if not note:
+                    return self._send_json(400, {"error": "لطفاً عکس فیش یا کد پیگیری عددی بانک را بفرستید"})
             ok_lim, msg_lim = bot.check_reseller_gb_limit(env, uid, gb)
             if not ok_lim:
                 return self._send_json(400, {"error": msg_lim})
@@ -2248,8 +2250,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             photo_b64 = str(body.get("photo_b64") or "").strip() if method == "card" else ""
             if method == "usdt" and not note:
                 return self._send_json(400, {"error": "لطفاً هش (0x...) یا لینک تراکنش را وارد کنید"})
-            if method == "card" and not note and not photo_b64:
-                return self._send_json(400, {"error": "لطفاً عکس رسید یا کد پیگیری را وارد کنید"})
+            if method == "card" and not photo_b64:
+                note = bot.bank_tracking_code(note)
+                if not note:
+                    return self._send_json(400, {"error": "لطفاً عکس فیش یا کد پیگیری عددی بانک را بفرستید"})
             cfg = bot.get_settings(env)
             quote_id = str(body.get("quote_id") or "")
             quote = _receipt_quote(bot.get_invoice(quote_id))

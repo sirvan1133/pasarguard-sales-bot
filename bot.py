@@ -3767,6 +3767,11 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
     return uname
 
 
+def bank_tracking_code(value: str) -> str:
+    code = value.strip().translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+    return code if re.fullmatch(r"[0-9]{6,25}", code) else ""
+
+
 def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict) -> None:
     sender = m.get("from") or {}
     user_id = sender.get("id")
@@ -3783,6 +3788,13 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
     coupon_pct = float(st.get("coupon_pct", 0.0) or 0.0)
     is_renew = bool(target_username)
     tx_key = extract_tx_key(m)
+    if pay_method == "card":
+        tx_key = bank_tracking_code(m.get("text") or m.get("caption") or "")
+        document = m.get("document") or {}
+        if not tx_key and not m.get("photo") and not str(document.get("mime_type") or "").startswith("image/"):
+            user_states[user_id] = st
+            send_message(token, m["chat"]["id"], "📎 عکس فیش یا کد پیگیری عددی بانک را بفرستید. هنوز رسیدی ثبت نشده است.")
+            return
     if is_topup:
         try:
             rate = int(st.get("usdt_rate") or get_usdt_toman_rate())
