@@ -1063,15 +1063,98 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     child_orders = child / "orders.json"
                     if not child_orders.is_symlink():
                         add_orders(child_orders, "ربات اختصاصی", False)
-                for row in bot.load_json(bot.LEDGER_PATH).get(reseller_id, []):
+                # Merge each ledger row into the order card it belongs to, so one
+                # wallet payment (or one top-up) shows as ONE card, not two.
+                # A row that cannot be matched to exactly one order stays its
+                # own wallet card — a guessed match would be worse than a
+                # duplicate. Rows are consumed only when the match is exact:
+                #   (a) order_shares: the row names the order(s) it paid for;
+                #   (b) old debits without order_shares: note "پرداخت فاکتور …"
+                #       and the same second + same amount as exactly one
+                #       wallet-paid order of this reseller;
+                #   (c) top-up credits: operation_id / note names the top-up
+                #       order, or a manual admin credit ("تنظیم دستی ادمین …")
+                #       pairs with the one admin top-up order of the same
+                #       amount created after it (within a day).
+                ledger_rows = bot.load_json(bot.LEDGER_PATH).get(reseller_id, [])
+                consumed = set()
+
+                def _attach_balance(entry, row):
+                    entry["wallet_balance"] = row.get("balance")
+                    entry["ts"] = bot._safe_int(row.get("ts"), 0) or entry["ts"]
+
+                for row_index, row in enumerate(ledger_rows):
                     shares = row.get("order_shares")
-                    if isinstance(shares, dict) and len(shares) == 1:
-                        order_id, share = next(iter(shares.items()))
+                    if not isinstance(shares, dict) or not shares:
+                        continue
+                    delta = bot._safe_int(row.get("delta"), 0)
+                    if delta >= 0 or sum(bot._safe_int(v, 0) for v in shares.values()) != -delta:
+                        continue
+                    merged = False
+                    for order_id, share in shares.items():
                         entry = own_orders.get(order_id)
-                        if entry and "wallet_balance" not in entry and share == entry["amount"] == -bot._safe_int(row.get("delta"), 0) and share > 0:
-                            entry["wallet_balance"] = row.get("balance")
-                            entry["ts"] = bot._safe_int(row.get("ts"), 0) or entry["ts"]
+                        if (entry and "wallet_balance" not in entry and share > 0
+                                and share == entry["amount"]):
+                            _attach_balance(entry, row)
+                            merged = True
+                    if merged and all(oid in own_orders for oid in shares):
+                        consumed.add(row_index)
+                for row_index, row in enumerate(ledger_rows):
+                    if row_index in consumed:
+                        continue
+                    if isinstance(row.get("order_shares"), dict) and row.get("order_shares"):
+                        continue
+                    note = str(row.get("note") or "")
+                    if not note.startswith("پرداخت فاکتور"):
+                        continue
+                    if bot._is_non_order_debit_note(note):
+                        continue
+                    delta = bot._safe_int(row.get("delta"), 0)
+                    if delta >= 0:
+                        continue
+                    row_ts = bot._safe_int(row.get("ts"), 0)
+                    candidates = [e for e in own_orders.values()
+                                  if "wallet_balance" not in e
+                                  and e.get("pay_method") in ("wallet", "wallet_miniapp",
+                                                             "reseller_wallet", "reseller_miniapp")
+                                  and e["amount"] == -delta
+                                  and abs(bot._safe_int(e.get("ts"), 0) - row_ts) <= 1]
+                    if len(candidates) == 1:
+                        _attach_balance(candidates[0], row)
+                        consumed.add(row_index)
+                for row_index, row in enumerate(ledger_rows):
+                    if row_index in consumed:
+                        continue
+                    delta = bot._safe_int(row.get("delta"), 0)
+                    if delta <= 0:
+                        continue
+                    note = str(row.get("note") or "")
+                    op_id = str(row.get("operation_id") or "")
+                    row_ts = bot._safe_int(row.get("ts"), 0)
+                    candidates = []
+                    for entry in own_orders.values():
+                        if entry.get("type") != "topup" or "wallet_balance" in entry:
                             continue
+                        if entry["amount"] != delta:
+                            continue
+                        if (op_id == f"topup-credit:{entry['id']}"
+                                or note == f"شارژ کیف پول #{entry['id']}"
+                                or f"(#{entry['id']})" in note):
+                            candidates.append(entry)
+                    if not candidates and note.startswith("تنظیم دستی ادمین"):
+                        manual = [e for e in own_orders.values()
+                                  if e.get("type") == "topup" and "wallet_balance" not in e
+                                  and e.get("pay_method") in ("admin_manual", "admin_miniapp")
+                                  and e["amount"] == delta
+                                  and 0 <= bot._safe_int(e.get("ts"), 0) - row_ts <= 86400]
+                        if len(manual) == 1:
+                            candidates = manual
+                    if len(candidates) == 1:
+                        _attach_balance(candidates[0], row)
+                        consumed.add(row_index)
+                for row_index, row in enumerate(ledger_rows):
+                    if row_index in consumed:
+                        continue
                     entries.append({"kind": "wallet", "note": row.get("note"), "amount": row.get("delta", 0),
                                     "balance": row.get("balance"), "ts": bot._safe_int(row.get("ts"), 0)})
                 entries.sort(key=lambda entry: entry["ts"], reverse=True)
@@ -1175,7 +1258,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         )
                     except Exception:
                         pass
-                return self._send_json(200, {"message": f"✅ موجودی کاربر {t_uid} به {new_b:,} تومان تغییر یافت"})
+                if delta > 0:
+                    msg = f"✅ {delta:,} تومان به کیف پول کاربر {t_uid} اضافه شد؛ موجودی بعد: {new_b:,} تومان"
+                else:
+                    msg = f"✅ {abs(delta):,} تومان از کیف پول کاربر {t_uid} کسر شد؛ موجودی بعد: {new_b:,} تومان"
+                return self._send_json(200, {"message": msg})
             if path == "/vpnapp/api/admin/broadcast":
                 msg_txt = str(body.get("text") or "").strip()[:3500]
                 if not msg_txt:

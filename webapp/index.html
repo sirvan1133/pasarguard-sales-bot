@@ -680,9 +680,9 @@
       </div>
 
       <div id="adminSalesWalletCard" class="card" style="display:none;border-color:rgba(52,227,161,.35);background:linear-gradient(135deg,rgba(16,42,42,.75),rgba(17,24,46,.85))">
-        <div class="card-title"><span>💵 کیف پول درآمد شما (فروش و شارژ دستی)</span></div>
+        <div class="card-title"><span>💵 کیف فروش شما (درآمد فروش و شارژ دستی)</span></div>
         <div id="adminSalesBalBig" style="font-size:24px;font-weight:800;color:#34e3a1;margin:6px 0">0 تومان</div>
-        <div class="muted" style="font-size:11.5px;margin-bottom:8px">شامل فروش‌های مستقیم و مبالغی که به کیف پول کاربران و نمایندگان اضافه می‌کنید.</div>
+        <div class="muted" style="font-size:11.5px;margin-bottom:8px">موجودی فعلی کیف فروش شما: درآمد فروش مستقیم به کاربران عادی و نماینده‌ها، به‌علاوهٔ شارژهای دستی که به کیف پول کاربران و نمایندگان اضافه کرده‌اید.</div>
         <input id="adminSalesSearch" type="text" placeholder="🔍 جستجو در تراکنش‌های درآمد (آیدی، توضیح یا مبلغ)..." oninput="renderAdminSalesLedger()" style="margin-bottom:8px" />
         <div id="adminSalesLedgerBox" style="max-height:240px;overflow-y:auto"></div>
       </div>
@@ -922,17 +922,18 @@
         <div class="stat-box" style="padding:12px 14px">
           <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:10px">
             <div>
-              <div class="lbl">💰 فروش نمایندگان</div>
+              <div class="lbl">💰 فروش نمایندگان (فقط نماینده‌ها)</div>
               <div class="val" id="admTotal" style="font-size:16px;overflow-wrap:anywhere">0 ت</div>
             </div>
             <div>
-              <div class="lbl">✅ سفارش‌های تأییدشده</div>
+              <div class="lbl">✅ سفارش‌های تاییدشدهٔ نمایندگان</div>
               <div class="val" id="admAppr" style="font-size:16px">0</div>
             </div>
           </div>
           <div class="muted" style="display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;border-top:1px solid rgba(255,255,255,.08);margin-top:9px;padding-top:8px">
             <span>🟢 نمایندگان فعال <strong id="admActiveResCnt" style="color:#34e3a1">0</strong></span>
             <span>🔴 نمایندگان غیرفعال <strong id="admInactiveResCnt" style="color:#ff5f7e">0</strong></span>
+            <span>ℹ️ فروش مستقیم به کاربران عادی در این دو عدد نیست</span>
           </div>
         </div>
       </div>
@@ -2058,16 +2059,16 @@
       if (!res.is_reseller) {
         title.innerText = '🤝 درخواست پنل نمایندگی';
         body.innerHTML = `
-          <div>• تعرفه ثابت نماینده: <strong>${(res.price_per_gb || 0).toLocaleString()} تومان / گیگ</strong></div>
-          <div>• حداقل شارژ اولیه: <strong>${res.min_gb || 0} گیگ</strong> (${(res.min_toman || 0).toLocaleString()} تومان)</div>
-          <div>• موجودی فعلی شما: <strong>${(usr?.balance || 0).toLocaleString()} تومان</strong></div>
+          <div>• تعرفه ثابت نماینده: <strong>${(res.price_per_gb || 0).toLocaleString()} تومان / گیگابایت</strong></div>
+          <div>• حداقل شارژ اولیه: <strong>${res.min_gb || 0} گیگابایت</strong> (${(res.min_toman || 0).toLocaleString()} تومان)</div>
+          <div>• موجودی فعلی کیف پول شما: <strong>${(usr?.balance || 0).toLocaleString()} تومان</strong></div>
           <button class="btn btn-primary" style="margin-top:10px" onclick="applyReseller()">📩 ارسال درخواست نمایندگی به ادمین</button>`;
       } else {
         title.innerText = '💼 پنل نمایندگی شما';
         const estGb = res.price_per_gb > 0 ? Math.floor((usr?.balance || 0) / res.price_per_gb) : 0;
         body.innerHTML = `
-          <div>• تعرفه شما: <strong>${(res.price_per_gb || 0).toLocaleString()} ت/گیگ</strong> | ظرفیت فعلی: <strong>~${estGb} GB</strong></div>
-          <div>• اکانت‌های ساخته‌شده: <strong>${res.accounts_created || 0}</strong> | کل فروش: <strong>${res.total_gb_sold || 0} GB</strong></div>`;
+          <div>• تعرفه شما: <strong>${(res.price_per_gb || 0).toLocaleString()} تومان/گیگابایت</strong> | ظرفیت فعلی با موجودی شما: <strong>~${estGb} گیگابایت</strong></div>
+          <div>• اکانت‌های ساخته‌شده توسط شما: <strong>${res.accounts_created || 0} اکانت</strong> | کل حجم فروخته‌شده: <strong>${res.total_gb_sold || 0} گیگابایت</strong></div>`;
       }
     }
 
@@ -2106,7 +2107,7 @@
         document.getElementById('homeUsersCnt').innerText = (adm.users_count || 0).toLocaleString();
       }
       document.getElementById('admDemoBanner').style.display = usr.is_demo ? 'block' : 'none';
-      document.getElementById('admTotal').innerText = `${(adm.reseller_total_toman || 0).toLocaleString()} ت`;
+      document.getElementById('admTotal').innerText = `${(adm.reseller_total_toman || 0).toLocaleString()} تومان`;
       document.getElementById('admPend').innerText = adm.pending_count || 0;
       document.getElementById('admAppr').innerText = (adm.reseller_approved_count || 0).toLocaleString();
       const arcEl = document.getElementById('admActiveResCnt');
@@ -2183,9 +2184,9 @@
         line.className = 'stat-box report-entry';
         line.style.marginInlineStart = `${Math.min(4, row.depth) * 6}px`;
         const name = row.username ? '@' + row.username.replace(/^@/, '') + ' (' + row.user_id + ')' : row.user_id;
-        appendReportText(line, 'strong', `${name} · ${row.dedicated ? 'اختصاصی' : 'عادی'}`, 'report-ref');
-        appendReportText(line, 'span', `فروش مستقیم ${Number(row.total_toman).toLocaleString('fa-IR')} تومان · ${row.approved_count} سفارش`, 'report-money');
-        if (row.dedicated) appendReportText(line, 'span', `فروش شاخه ${Number(row.branch_total_toman).toLocaleString('fa-IR')} تومان · ${row.branch_approved_count} سفارش`, 'report-branch');
+        appendReportText(line, 'strong', `${name} · ${row.dedicated ? 'اختصاصی (ربات اختصاصی دارد)' : 'عادی (بدون ربات اختصاصی)'}`, 'report-ref');
+        appendReportText(line, 'span', `فروش مستقیم این نماینده در ربات اصلی: ${Number(row.total_toman).toLocaleString('fa-IR')} تومان · ${row.approved_count} سفارش تاییدشده`, 'report-money');
+        if (row.dedicated) appendReportText(line, 'span', `فروش ربات اختصاصی زیرمجموعهٔ این نماینده: ${Number(row.branch_total_toman).toLocaleString('fa-IR')} تومان · ${row.branch_approved_count} سفارش تاییدشده`, 'report-branch');
         salesTree.append(line);
       }
       if (!salesRows.length) salesTree.textContent = 'نماینده‌ای در این شاخه ثبت نشده است.';
@@ -2202,7 +2203,7 @@
         const summary = document.createElement('summary');
         const label = String(admin.id) === botOwnerId ? 'صاحب ربات' : 'ادمین';
         appendReportText(summary, 'strong', `${label} · ${admin.id}`);
-        appendReportText(summary, 'span', `${admin.entries.length.toLocaleString('fa-IR')} فعالیت`, 'report-meta');
+        appendReportText(summary, 'span', `${admin.entries.length.toLocaleString('fa-IR')} شارژ دستی کیف پول`, 'report-meta');
         card.append(summary);
         const history = document.createElement('div');
         history.className = 'reseller-sub-body admin-activity-history';
@@ -2210,7 +2211,7 @@
         addActivityCopyBox(history, admin.id, admin.username);
         if (!admin.entries.length) appendReportText(history, 'span', 'فعالیتی با آیدی این ادمین ثبت نشده است.');
         for (const item of admin.entries) {
-          const entry = activityRecord('شارژ دستی', item.amount, item.time, item.status);
+          const entry = activityRecord('شارژ دستی کیف پول', item.amount, item.time, item.status, 'مبلغ شارژ');
           appendReportText(entry.querySelector('.activity-context'), 'span', `کاربر ${item.user_id} · #${item.order_id}`, 'report-ref');
           history.append(entry);
         }
@@ -2226,8 +2227,12 @@
         heading.textContent = '🔎 سفارش‌های مالی نیازمند بررسی';
         reviewBox.append(heading);
         for (const row of reviewRows) {
+          const typeLabels = {buy:'خرید سرویس', renew:'تمدید اشتراک', topup:'شارژ کیف پول', reseller_buy:'ساخت سرویس (نماینده)', reseller_renew:'تمدید (نماینده)', trial:'تست'};
+          const payLabels = {wallet:'کیف پول', wallet_miniapp:'کیف پول (مینی‌اپ)', card:'کارت‌به‌کارت', card_miniapp:'کارت‌به‌کارت (مینی‌اپ)', usdt:'تتر', usdt_miniapp:'تتر (مینی‌اپ)', admin_manual:'شارژ دستی ادمین', admin_miniapp:'شارژ دستی ادمین (مینی‌اپ)'};
+          const reason = String(row.reason || '');
+          const reasonLine = reason.startsWith('بررسی دستی:') ? 'دلیل بررسی دستی: ' + reason.slice('بررسی دستی:'.length).trim() : 'وضعیت: ' + reason;
           const item = document.createElement('div');
-          item.textContent = `#${row.id} | کاربر ${row.user_id} | ${Number(row.total_toman).toLocaleString()} تومان | ${row.reason}${row.tx_hash ? ' | ' + row.tx_hash : ''}`;
+          item.textContent = `#${row.id} | ${typeLabels[row.type] || 'سفارش'} | کاربر ${row.user_id} | ${Number(row.total_toman).toLocaleString()} تومان | روش پرداخت: ${payLabels[row.pay_method] || row.pay_method || '-'} | تاریخ ثبت سفارش: ${row.time_text || '-'} | ${reasonLine}${row.tx_hash ? ' | شناسه پرداخت: ' + row.tx_hash : ''}`;
           reviewBox.append(item);
         }
       }
@@ -2330,7 +2335,34 @@
         const result = await api('admin/reseller_activity', 'POST', {user_id: row.user_id, page});
         if (request !== activityRequest) return;
         list.replaceChildren();
-        const types = {buy:'خرید سرویس',renew:'تمدید',reseller_buy:'ساخت سرویس',reseller_renew:'تمدید',topup:'شارژ کیف پول',trial:'تست'};
+        const types = {buy:'خرید سرویس',renew:'تمدید اشتراک',reseller_buy:'ساخت سرویس (نماینده)',reseller_renew:'تمدید (نماینده)',topup:'شارژ کیف پول',trial:'تست'};
+        // One card per payment: the backend merges each wallet debit/credit
+        // into its order card. A wallet row that stays separate is a real
+        // manual adjustment (or an unmatchable old row), so its title must
+        // say what it is in plain words, never the raw ledger note.
+        const clearWalletNoteTitle = note => {
+          const n = String(note || '');
+          if (n.startsWith('تنظیم دستی ادمین')) return 'تغییر دستی موجودی';
+          if (n.startsWith('پرداخت فاکتور')) return 'گردش کیف پول · برداشت';
+          if (n.startsWith('بازگردانی سفارش #')) return 'بازگردانی وجه سفارش لغوشده';
+          if (n.startsWith('بازگردانی شارژ #')) return 'بازگردانی شارژ ردشده';
+          if (n.startsWith('کسر شارژ جعلی #')) return 'کسر شارژ ردشده (فیش جعلی)';
+          if (n.startsWith('رزرو لغو شارژ #')) return 'رزرو مبلغ برای لغو شارژ';
+          if (n.startsWith('رد شارژ فوری #')) return 'رد شارژ فوری';
+          if (n.startsWith('انتقال به ')) return 'انتقال کیف پول';
+          if (n.startsWith('شارژ کیف پول #')) return 'شارژ کیف پول';
+          if (n.startsWith('شارژ تتر از مینی‌اپ')) return 'شارژ کیف پول با تتر';
+          if (n.startsWith('برگشت تمدید تکراری #')) return 'برگشت وجه تمدید تکراری';
+          if (n.startsWith('برگشت خرید گروهی #')) return 'برگشت وجه خرید گروهی';
+          if (n.startsWith('خرید گروهی #')) return 'خرید گروهی سرویس';
+          if (n === 'تغییر دستی مدیریت' || n === 'تغییر دکمه‌ای مدیریت') return 'تغییر دستی موجودی توسط مدیریت';
+          if (n.startsWith('ساخت نماینده ')) return 'ساخت نماینده';
+          if (n.startsWith('ساخت گروهی ')) return 'ساخت گروهی نماینده';
+          if (n.startsWith('برگشت وجه خطای موجودی بالادست')) return 'برگشت وجه (خطای موجودی بالادست)';
+          if (n.startsWith('برگشت وجه خطای ساخت از مینی‌اپ')) return 'برگشت وجه (خطای ساخت، مینی‌اپ)';
+          if (n.startsWith('حذف و برگشت وجه ')) return 'حذف اشتراک و برگشت وجه';
+          return n || 'تراکنش کیف پول';
+        };
         const paymentMethods = new Map([
           ['wallet', 'کیف پول'], ['wallet_miniapp', 'کیف پول'],
           ['card', 'کارت‌به‌کارت'], ['card_miniapp', 'کارت‌به‌کارت'],
@@ -2339,25 +2371,25 @@
         for (const item of result.entries) {
           const isWallet = item.kind === 'wallet';
           const note = item.note || '';
-          const title = isWallet ? (note.startsWith('تنظیم دستی ادمین') ? 'تغییر دستی موجودی'
-            : note.startsWith('پرداخت فاکتور') ? 'گردش کیف پول · برداشت' : note || 'تراکنش کیف پول')
-            : (types[item.type] || 'سفارش');
-          const amountLabel = isWallet ? (Number(item.amount) < 0 ? 'مبلغ کسرشده' : 'مبلغ اضافه‌شده') : 'مبلغ سفارش';
+          const title = isWallet ? clearWalletNoteTitle(note) : (types[item.type] || 'سفارش');
+          // A top-up order card is the deposit itself: "واریز ۲٬۰۰۰٬۰۰۰ تومان",
+          // not "مبلغ سفارش". Its wallet credit is merged into this card.
+          const amountLabel = isWallet ? (Number(item.amount) < 0 ? 'مبلغ کسرشده' : 'مبلغ اضافه‌شده')
+            : (item.type === 'topup' ? 'واریز' : 'مبلغ سفارش');
           const card = activityRecord(title, item.amount, item.time, isWallet ? '' : item.status, amountLabel);
           const context = card.querySelector('.activity-context');
           if (isWallet) {
             if (item.balance != null) {
-              const label = Number(item.amount) < 0 ? 'موجودی بعد از برداشت' : 'موجودی بعد از واریز';
-              appendReportText(context, 'span', `${label} · ${Number(item.balance).toLocaleString('fa-IR')} تومان`, 'report-meta');
+              appendReportText(context, 'span', `موجودی بعد: ${Number(item.balance).toLocaleString('fa-IR')} تومان`, 'report-meta');
             }
           } else {
             const payment = paymentMethods.get(item.pay_method);
             if (payment) appendReportText(context, 'span', `روش پرداخت · ${payment}`, 'report-branch');
-            for (const value of [item.scope, item.username, item.id && '#' + item.id].filter(Boolean)) {
+            for (const value of [item.scope || 'ربات اصلی', item.username, item.id && '#' + item.id].filter(Boolean)) {
               appendReportText(context, 'bdi', value, 'report-ref');
             }
             if (item.wallet_balance != null) {
-              appendReportText(context, 'span', `موجودی بعد از پرداخت · ${Number(item.wallet_balance).toLocaleString('fa-IR')} تومان`, 'report-meta');
+              appendReportText(context, 'span', `موجودی بعد: ${Number(item.wallet_balance).toLocaleString('fa-IR')} تومان`, 'report-meta');
             }
           }
           list.append(card);
@@ -2412,8 +2444,8 @@
       const offset = (approvedOrderPage - 1) * pageSize;
       const shown = filtered.slice(offset, offset + pageSize);
       let html = shown.length ? shown.map(o => {
-        const typeLbl = o.type === 'topup' ? 'شارژ کیف‌پول' : (o.type === 'renew' ? 'تمدید' : 'خرید');
-        const pmLbl = o.pay_method === 'card' ? 'کارت‌به‌کارت' : (o.pay_method === 'usdt' ? 'تتر' : o.pay_method);
+        const typeLbl = {buy:'خرید سرویس', renew:'تمدید اشتراک', topup:'شارژ کیف پول', reseller_buy:'ساخت سرویس (نماینده)', reseller_renew:'تمدید (نماینده)', trial:'تست'}[o.type] || 'سفارش';
+        const pmLbl = {wallet:'کیف پول', wallet_miniapp:'کیف پول (مینی‌اپ)', card:'کارت‌به‌کارت', card_miniapp:'کارت‌به‌کارت (مینی‌اپ)', usdt:'تتر', usdt_miniapp:'تتر (مینی‌اپ)', admin_manual:'شارژ دستی ادمین', admin_miniapp:'شارژ دستی ادمین (مینی‌اپ)'}[o.pay_method] || o.pay_method;
         const names = [
           ['نام کاربری اشتراک', o.panel_username],
           ['تلگرام', o.tg_username && o.tg_username !== '-' ? '@' + String(o.tg_username).replace(/^@/, '') : ''],
@@ -2431,7 +2463,7 @@
           </div>
           ${names}
           <div class="approved-order-line approved-order-footer">
-            <time class="report-meta" dir="ltr">${o.time_text || ''}</time>
+            <span class="report-meta">تاریخ ثبت سفارش: <time dir="ltr">${o.time_text || '-'}</time></span>
             <button class="btn btn-danger btn-sm" onclick="admRevertOrder('${o.id}', ${Number(o.total_toman || 0)})">🚫 لغو سفارش</button>
           </div>
         </div>`;
@@ -2446,7 +2478,7 @@
     }
 
     async function admRevertOrder(oid, amt) {
-      if (!confirm(`آیا مطمئن هستید سفارش #${oid} به مبلغ ${Number(amt || 0).toLocaleString()} تومان لغو شود؟\n(مبلغ از حسابداری و کیف پول/سرویس مربوطه کسر/برگردانده می‌شود)`)) return;
+      if (!confirm(`سفارش #${oid} به مبلغ ${Number(amt || 0).toLocaleString()} تومان لغو شود؟\nلغو یعنی: اشتراک غیرفعال می‌شود (در تمدید، فقط حجم و مدت اضافه‌شده کم می‌شود) و مبلغ در حسابداری برگشت می‌خورد؛ اگر پرداخت کارت‌به‌کارت یا تتر بوده، برگشت وجه به خود کاربر با پشتیبانی هماهنگ می‌شود.`)) return;
       try {
         const res = await api('admin/revert_order', 'POST', { order_id: oid });
         showToast(res.message);
@@ -2529,20 +2561,20 @@
           const format = value => Number(value || 0).toLocaleString('fa-IR');
           const rate = format(r.custom_price_per_gb || r.effective_price_per_gb);
           const subBotLine = safeSubU
-            ? `<div class="muted">ربات <b dir="ltr">@${safeSubU}</b> · <strong class="reseller-value">${format(r.sub_bot_users_count)}</strong> کاربر</div>
-               <div class="muted">فروش ربات <strong class="reseller-value">${format(r.sub_bot_sales_toman)}</strong> تومان</div>`
+            ? `<div class="muted">ربات اختصاصی این نماینده: <b dir="ltr">@${safeSubU}</b> · کاربران ربات اختصاصی: <strong class="reseller-value">${format(r.sub_bot_users_count)}</strong> کاربر</div>
+               <div class="muted">فروش ربات اختصاصی (سفارش‌های تاییدشدهٔ مشتریان آن ربات): <strong class="reseller-value">${format(r.sub_bot_sales_toman)}</strong> تومان</div>`
             : '';
           return `<details class="stat-box reseller-card reseller-sub">
             <summary><strong dir="ltr">${Number(r.user_id)}</strong><span class="muted">${safeU ? `<bdi dir="ltr">@${safeU}</bdi>` : 'بدون نام کاربری'}</span></summary>
             <div class="reseller-sub-body">
             <div class="reseller-section reseller-finance" aria-label="حساب مالی">
-              <div class="muted">موجودی کیف پول<strong class="reseller-value">${format(r.balance)}&nbsp;تومان</strong></div>
-              <div class="muted">کل شارژ تأییدشده<strong class="reseller-value">${format(r.topup_toman)}&nbsp;تومان</strong></div>
-              <div class="muted">هزینهٔ خرید اشتراک<strong class="reseller-value">${format(r.total_spent_toman)}&nbsp;تومان</strong></div>
-              <div class="muted">تعرفهٔ هر گیگ · ${r.custom_price_per_gb ? 'ویژه' : 'پیش‌فرض'}<strong class="reseller-value">${rate}&nbsp;تومان</strong></div>
+              <div class="muted">موجودی کیف پول این نماینده<strong class="reseller-value">${format(r.balance)}&nbsp;تومان</strong></div>
+              <div class="muted">مجموع شارژهای تاییدشدهٔ کیف پول این نماینده<strong class="reseller-value">${format(r.topup_toman)}&nbsp;تومان</strong></div>
+              <div class="muted">مجموع هزینهٔ خرید اشتراک توسط این نماینده<strong class="reseller-value">${format(r.total_spent_toman)}&nbsp;تومان</strong></div>
+              <div class="muted">تعرفهٔ این نماینده به ازای هر گیگابایت · ${r.custom_price_per_gb ? 'ویژه' : 'پیش‌فرض'}<strong class="reseller-value">${rate}&nbsp;تومان</strong></div>
             </div>
             <div class="reseller-section" aria-label="کاربران و اشتراک‌ها">
-              <div class="muted reseller-summary-line"><span>اشتراک‌های ثبت‌شده <strong class="reseller-value">${format(r.accounts_created)}</strong></span><span>حجم خریداری‌شده <strong class="reseller-value">${format(r.total_gb_sold)}&nbsp;گیگ</strong></span></div>
+              <div class="muted reseller-summary-line"><span>اشتراک‌های ساخته‌شده توسط این نماینده <strong class="reseller-value">${format(r.accounts_created)}</strong></span><span>کل حجم فروخته‌شده <strong class="reseller-value">${format(r.total_gb_sold)}&nbsp;گیگابایت</strong></span></div>
               ${r.users_suspended ? `<div class="muted"><strong class="reseller-value">${format(r.suspended_count)}</strong> اشتراک تعلیق‌شده</div>` : ''}
               ${subBotLine}
             </div>
