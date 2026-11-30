@@ -701,7 +701,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         demo_env = dict(env)
                         demo_env["DEMO_MODE"] = "1"
                         demo_env["BOT_TOKEN"] = load_demo_token(env)
-                        bot.send_message(demo_env["BOT_TOKEN"], uid, "📌 <b>منوی دسترسی سریع:</b>", reply_markup=bot.build_home_inline_keyboard(uid, demo_env))
+                        bot.send_message(demo_env["BOT_TOKEN"], uid, bot.home_menu_text(uid), reply_markup=bot.build_home_inline_keyboard(uid, demo_env))
                     except Exception:
                         pass
                 return self._send_json(200, {
@@ -811,7 +811,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     bot.save_json(bot.USERS_PATH, users)
             if need_greet:
                 try:
-                    bot.send_message(env["BOT_TOKEN"], uid, "📌 <b>منوی دسترسی سریع:</b>", reply_markup=bot.build_home_inline_keyboard(uid, env))
+                    bot.send_message(env["BOT_TOKEN"], uid, bot.home_menu_text(uid), reply_markup=bot.build_home_inline_keyboard(uid, env))
                 except Exception:
                     pass
             is_adm = uid in bot.get_admin_ids(env)
@@ -1069,7 +1069,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if is_demo:
                 target_env["DEMO_MODE"] = "1"
                 target_env["BOT_TOKEN"] = token
-            bot.send_message(token, uid, "📌 <b>منوی دسترسی سریع:</b>", reply_markup=bot.build_home_inline_keyboard(uid, target_env))
+            bot.send_message(token, uid, bot.home_menu_text(uid), reply_markup=bot.build_home_inline_keyboard(uid, target_env))
             return self._send_json(200, {"ok": True})
 
         if path.startswith("/vpnapp/api/admin/"):

@@ -247,6 +247,14 @@ def main_keyboard(user_id: int, env: dict[str, str]) -> dict:
     return {"keyboard": rows, "resize_keyboard": True, "is_persistent": True}
 
 
+def home_menu_text(user_id: int) -> str:
+    title = "📌 <b>منوی دسترسی سریع:</b>"
+    alias = get_default_purchase_alias(user_id)
+    if alias:
+        title += f"\n<blockquote>نام پیش‌فرض: <code>{html.escape(alias)}</code></blockquote>"
+    return title
+
+
 def build_home_inline_keyboard(user_id: int, env: dict[str, str]) -> dict:
     is_res = bool(get_reseller(user_id)) or (is_tenant_bot(env) and user_id in get_admin_ids(env))
     res_lbl = "💼 پنل نمایندگی" if is_res else "🤝 درخواست نمایندگی"
@@ -279,6 +287,8 @@ def build_home_inline_keyboard(user_id: int, env: dict[str, str]) -> dict:
     if user_id in get_admin_ids(env):
         adm_lbl = "👑 پنل ادمین (نمایشی)" if is_demo_mode(env) else "👑 پنل ادمین"
         rows.append([{"text": adm_lbl, "callback_data": "adm_open", "style": "primary"}])
+    if get_default_purchase_alias(user_id):
+        rows.append([{"text": "🗑 حذف نام پیش‌فرض", "callback_data": "home_clear_purchase_alias"}])
     return {"inline_keyboard": rows}
 
 
@@ -3562,14 +3572,14 @@ def show_invoice(
     p["usdt_amount"] = quoted_usdt
     invoice = get_invoice(inv_id) or {}
     default_alias = get_default_purchase_alias(chat_id) if not is_renew else ""
-    if default_alias and "subscription_alias" not in invoice:
-        invoice = update_invoice(inv_id, {"subscription_alias": default_alias}) or invoice
     if not is_renew and "subscription_alias" not in invoice:
-        text = "🏷 <b>نام سرویس شما</b>\nمی‌توانید همین حالا با نام خودکار ادامه دهید یا نام خودتان را وارد کنید."
-        keyboard = {"inline_keyboard": [[
-            {"text": "ادامه با نام خودکار", "callback_data": f"purchase_auto:{inv_id}"},
-            {"text": "وارد کردن نام", "callback_data": f"purchase_alias:{inv_id}"},
-        ]]}
+        text = "🏷 <b>نام سرویس چه باشد؟</b>"
+        choices = [
+            {"text": "خودکار", "callback_data": f"purchase_auto:{inv_id}"},
+            {"text": "دلخواه", "callback_data": f"purchase_alias:{inv_id}"},
+        ]
+        rows = [[{"text": default_alias, "callback_data": f"purchase_saved:{inv_id}"}], choices] if default_alias else [choices]
+        keyboard = {"inline_keyboard": rows}
         if message_id is None:
             send_message(token, chat_id, text, reply_markup=keyboard)
         else:
@@ -3650,10 +3660,6 @@ def show_invoice(
     elif qty > 1:
         pay_rows.append([{"text": "➕ شارژ کیف پول", "callback_data": "wallet_topup"}])
     if not is_renew:
-        pay_rows.append([{"text": "✏️ نام دلخواه", "callback_data": f"purchase_alias:{inv_id}"},
-                         {"text": "نام خودکار", "callback_data": f"purchase_auto:{inv_id}"}])
-        if default_alias:
-            pay_rows.append([{"text": "حذف نام ذخیره‌شده", "callback_data": f"purchase_default_clear:{inv_id}"}])
         pay_rows.append([
             {"text": f"{n} عدد", "callback_data": f"shopqty:{inv_id}:{n}"}
             for n in (1, 2, 5, 10, 20)
@@ -4334,7 +4340,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
         lbl = {"both": "کیبورد + شیشه‌ای", "inline": "فقط شیشه‌ای", "keyboard": "فقط کیبوردی"}[nxt]
         send_message(token, chat_id, f"✅ حالت منوی ربات برای همه کاربران به <b>{lbl}</b> تغییر یافت.", env=env, user_id=user_id)
         if nxt in ("both", "inline"):
-            send_message(token, chat_id, "📌 <b>منوی دسترسی سریع:</b>", reply_markup=build_home_inline_keyboard(user_id, env))
+            send_message(token, chat_id, home_menu_text(user_id), reply_markup=build_home_inline_keyboard(user_id, env))
         return
 
     if t in ("/app", "/miniapp"):
@@ -4367,7 +4373,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             send_message(
                 token,
                 chat_id,
-                "📌 <b>منوی دسترسی سریع:</b>",
+                home_menu_text(user_id),
                 reply_markup=build_home_inline_keyboard(user_id, env),
             )
         return
@@ -4608,7 +4614,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             user_states[user_id] = {"step": "renew_selected", "target_username": target_username} if target_username else {}
             if not target_username:
                 user_states.pop(user_id, None)
-            send_message(token, chat_id, f"⏳ حجم انتخابی: <b>{gb} گیگ</b>\nمدت زمان را انتخاب کنید:", reply_markup=build_month_keyboard(gb, env=env, prefix=prefix, user_id=user_id))
+            send_message(token, chat_id, "⏳ مدت زمان را انتخاب کنید:", reply_markup=build_month_keyboard(gb, env=env, prefix=prefix, user_id=user_id))
             return
 
         if step == "await_custom_month":
@@ -4649,6 +4655,10 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 return
             new_id = save_invoice({**invoice, "subscription_alias": alias})
             user_states.pop(user_id, None)
+            if get_default_purchase_alias(user_id):
+                show_invoice(token, chat_id, invoice["gb"], invoice["months"], env=env, inv_id=new_id,
+                             coupon_code=invoice.get("coupon_code", ""), coupon_pct=invoice.get("coupon_pct", 0))
+                return
             send_message(
                 token, chat_id,
                 f"🏷 نام انتخاب‌شده <code>{html.escape(alias)}</code> است. برای خریدهای بعدی هم ذخیره شود؟",
@@ -5244,15 +5254,21 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             show_receipt_requests(token, chat_id, user_id, page=int(value))
         return
 
+    if data == "home_clear_purchase_alias":
+        set_default_purchase_alias(user_id, "")
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "نام پیش‌فرض حذف شد."})
+        edit_message(token, chat_id, msg_id, home_menu_text(user_id), reply_markup=build_home_inline_keyboard(user_id, env))
+        return
+
     if data == "home_back":
         user_states.pop(user_id, None)
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         mode = get_user_menu_mode(user_id, env)
         if mode in ("both", "inline"):
             if cb.get("message", {}).get("text"):
-                edit_message(token, chat_id, msg_id, "📌 <b>منوی دسترسی سریع:</b>", reply_markup=build_home_inline_keyboard(user_id, env))
+                edit_message(token, chat_id, msg_id, home_menu_text(user_id), reply_markup=build_home_inline_keyboard(user_id, env))
             else:
-                send_message(token, chat_id, "📌 <b>منوی دسترسی سریع:</b>", reply_markup=build_home_inline_keyboard(user_id, env))
+                send_message(token, chat_id, home_menu_text(user_id), reply_markup=build_home_inline_keyboard(user_id, env))
         else:
             send_message(token, chat_id, "🏠 <b>منوی اصلی:</b>", env=env, user_id=user_id)
         return
@@ -5367,7 +5383,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         if not ok_lim:
             send_message(token, chat_id, f"❌ {msg_lim}", env=env, user_id=user_id)
             return
-        edit_message(token, chat_id, msg_id, f"⏳ حجم انتخابی: <b>{gb} گیگابایت</b>\nمدت زمان را انتخاب کنید:", reply_markup=build_month_keyboard(gb, env=env, prefix=prefix, user_id=user_id))
+        edit_message(token, chat_id, msg_id, "⏳ مدت زمان را انتخاب کنید:", reply_markup=build_month_keyboard(gb, env=env, prefix=prefix, user_id=user_id))
         return
 
     if data.startswith("buy_m:") or data.startswith("ren_m:"):
@@ -6049,7 +6065,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                      coupon_code=inv.get("coupon_code", ""), coupon_pct=inv.get("coupon_pct", 0), inv_id=inv_id)
         return
 
-    if data.startswith(("purchase_alias:", "purchase_auto:", "purchase_default:", "purchase_default_clear:", "purchase_once:")):
+    if data.startswith(("purchase_alias:", "purchase_auto:", "purchase_default:", "purchase_default_clear:", "purchase_once:", "purchase_saved:")):
         action, inv_id = data.split(":", 1)
         invoice = get_invoice(inv_id)
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
@@ -6062,7 +6078,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             return
         if action in ("purchase_default", "purchase_default_clear"):
             alias = str(invoice.get("subscription_alias") or "") if action == "purchase_default" else ""
-            if action == "purchase_default" and not alias:
+            if action == "purchase_default" and (not alias or get_default_purchase_alias(user_id)):
                 return
             set_default_purchase_alias(user_id, alias)
             send_message(token, chat_id, f"✅ نام <code>{html.escape(alias)}</code> برای خریدهای بعدی ذخیره شد." if alias
@@ -6070,9 +6086,14 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             show_invoice(token, chat_id, invoice["gb"], invoice["months"], message_id=msg_id, env=env, inv_id=inv_id,
                          coupon_code=invoice.get("coupon_code", ""), coupon_pct=invoice.get("coupon_pct", 0))
             return
-        if action == "purchase_auto":
+        if action in ("purchase_auto", "purchase_saved"):
+            alias = get_default_purchase_alias(user_id) if action == "purchase_saved" else ""
+            if action == "purchase_saved" and not alias:
+                show_invoice(token, chat_id, invoice["gb"], invoice["months"], message_id=msg_id, env=env, inv_id=inv_id,
+                             coupon_code=invoice.get("coupon_code", ""), coupon_pct=invoice.get("coupon_pct", 0))
+                return
             user_states.pop(user_id, None)
-            new_id = save_invoice({**invoice, "subscription_alias": ""})
+            new_id = save_invoice({**invoice, "subscription_alias": alias})
             show_invoice(token, chat_id, invoice["gb"], invoice["months"], message_id=msg_id, env=env, inv_id=new_id,
                          coupon_code=invoice.get("coupon_code", ""), coupon_pct=invoice.get("coupon_pct", 0))
         else:
