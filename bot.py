@@ -450,7 +450,8 @@ def calc_price(
         surcharge_pct = 0.0
         renew_pct = 0.0
         global_pct = 0.0
-        total_discount_pct = min(90.0, float(coupon_pct or 0.0))
+        coupon_pct = 0.0
+        total_discount_pct = 0.0
     else:
         base_price = int(cfg["base_price_per_gb"])
         threshold = int(cfg["bulk_threshold_gb"])
@@ -3418,7 +3419,8 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
         if not check_force_join(token, env, chat_id, user_id):
             return
         cfg = get_settings(env)
-        disc = cfg["renew_discount_pct"]
+        disc = 0 if get_reseller(user_id) else float(cfg["renew_discount_pct"])
+        discount_label = f" (با {disc:g}٪ تخفیف ویژه)" if disc > 0 else ""
         orders = load_json(ORDERS_PATH)
         my_unames = []
         seen_u = set()
@@ -3433,7 +3435,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
         send_message(
             token,
             chat_id,
-            f"🔄 <b>تمدید اشتراک (با {disc}٪ تخفیف ویژه)</b>\n\nاشتراک مورد نظر را انتخاب کنید یا لینک کامل سابسکریپشن را وارد کنید:",
+            f"🔄 <b>تمدید اشتراک{discount_label}</b>\n\nاشتراک مورد نظر را انتخاب کنید یا لینک کامل سابسکریپشن را وارد کنید:",
             reply_markup={"inline_keyboard": buttons},
         )
         return
@@ -5964,14 +5966,15 @@ def expiry_reminder_loop(token: str, env: dict[str, str]) -> None:
                         rem_gb = round((limit - used) / (1024**3), 2)
                         reasons.append(f"📉 فقط <b>{rem_gb} GB</b> حجم باقی مانده")
                 if reasons:
-                    kb = {"inline_keyboard": [[{"text": f"🔄 تمدید با {disc}٪ تخفیف", "callback_data": f"ren_pick:{uname}"}]]}
+                    discount_text = f" با <b>{disc}٪ تخفیف ویژه</b>" if disc > 0 and not get_reseller(int(o["user_id"])) else ""
+                    kb = {"inline_keyboard": [[{"text": "🔄 تمدید اشتراک", "callback_data": f"ren_pick:{uname}"}]]}
                     try:
                         send_message(
                             token,
                             o["user_id"],
                             f"⚠️ <b>یادآوری تمدید اشتراک <code>{html.escape(uname)}</code></b>\n\n"
                             + "\n".join(reasons)
-                            + f"\n\nهمین حالا با <b>{disc}٪ تخفیف ویژه</b> تمدید کنید تا قطعی نداشته باشید:",
+                            + f"\n\nهمین حالا{discount_text} تمدید کنید تا قطعی نداشته باشید:",
                             reply_markup=kb,
                         )
                         reminders[uname] = now
