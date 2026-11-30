@@ -2550,7 +2550,8 @@
               ${resellerUserActions(r)}
               ${deleted
                 ? `<button class="btn btn-success btn-sm" onclick="admRestoreReseller(${Number(r.user_id)}, '${r.custom_price_per_gb ? Number(r.custom_price_per_gb) : ''}')">♻️ بازگردانی</button>
-                   ${state.user.is_admin && !state.admin?.is_tenant ? `<button class="btn btn-danger btn-sm" onclick="admRemoveReseller(${Number(r.user_id)})">حذف همیشگی</button>` : ''}`
+                   ${r.management_removed ? '<div class="muted">حذف‌شده از مدیریت — سوابق مالی محفوظ است.</div>' : ''}
+                   ${!r.management_removed && state.user.is_admin && !state.admin?.is_tenant ? `<button class="btn btn-danger btn-sm" onclick="admRemoveReseller(${Number(r.user_id)})">حذف همیشگی</button>` : ''}`
                 : `<button class="btn btn-danger btn-sm" onclick="admDelReseller(${Number(r.user_id)})">لغو نمایندگی</button>`}
             </div>
             </div>

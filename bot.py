@@ -1669,13 +1669,21 @@ def deactivate_reseller(user_id: int) -> None:
             raise ValueError("سرویس نماینده معتبر نیست")
         try:
             subprocess.run(_systemctl_cmd("disable", "--now", expected), check=True, timeout=15)
-        except subprocess.CalledProcessError:
-            state = subprocess.run(
-                ["systemctl", "show", "--property=LoadState", "--property=ActiveState", expected],
-                capture_output=True, text=True, timeout=5,
-            )
-            if not {"LoadState=not-found", "ActiveState=inactive"}.issubset(state.stdout.splitlines()):
-                raise
+        except subprocess.CalledProcessError as exc:
+            # The unit may already be gone (e.g. deleted by hand): a
+            # read-only `show` through _systemctl_cmd decides. The state
+            # query itself must never mask the original disable failure.
+            try:
+                state = subprocess.run(
+                    _systemctl_cmd("show", "--property=LoadState", "--property=ActiveState", expected),
+                    capture_output=True, text=True, timeout=5,
+                )
+            except Exception:
+                raise exc
+            # A unit with no loaded definition is gone, whatever its
+            # ActiveState line says; anything else fails closed.
+            if "LoadState=not-found" not in state.stdout.splitlines():
+                raise exc
     set_reseller(user_id, active=False)
 
 
