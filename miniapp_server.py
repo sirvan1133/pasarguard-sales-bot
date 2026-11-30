@@ -1721,14 +1721,15 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             created_items = []
             renewal_started = False
             try:
-                for oid in order_ids:
+                for position, oid in enumerate(order_ids, 1):
+                    alias = bot.batch_purchase_alias(purchase_alias, position, qty)
                     if target_un:
                         with bot.orders_lock:
                             orders = bot.load_json(bot.ORDERS_PATH)
                             orders[oid] = {
                                 "id": oid, "user_id": uid, "type": "renew", "status": "processing",
                                 "start_fresh": start_fresh,
-                                "subscription_alias": purchase_alias,
+                                "subscription_alias": alias,
                                 "target_username": target_un, "total_toman": unit_cost,
                                 "pay_method": "wallet_miniapp", "gb": gb, "months": months,
                                 "upstream_rates": upstream_rates, "created_at": int(time.time()),
@@ -1750,14 +1751,14 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             "id": oid, "user_id": uid, "username": u.get("username", ""),
                             "type": "renew" if target_un else "buy", "gb": gb, "months": months,
                             "start_fresh": start_fresh,
-                            "subscription_alias": purchase_alias,
+                            "subscription_alias": alias,
                             "total_toman": unit_cost, "usdt_amount": p["usdt_amount"],
                             "pay_method": "wallet_miniapp", "status": "approved", "upstream_rates": upstream_rates,
                             "panel_username": uname, "sub_url": sub_url, "created_at": int(time.time()),
                             "renewed_by_link": bool(renew_link),
                         }
                         bot.save_json(bot.ORDERS_PATH, orders)
-                    created_items.append((oid, uname, sub_url))
+                    created_items.append((oid, uname, sub_url, alias))
             except bot.RenewalCooldownError as e:
                 bot.refund_upstream_chain(bot.DATA_DIR, gb, note=f"برگشت تمدید تکراری #{oid}", rates=upstream_rates)
                 bot.adjust_wallet_balance(uid, unit_cost, f"برگشت تمدید تکراری #{oid}")
@@ -1784,10 +1785,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 bot.record_reseller_sale(uid, gb * ok_cnt, count=0 if target_un else ok_cnt)
             if ok_cnt > 0:
                 bot.grant_referral_reward(token, env, uid)
-            for oid, uname, sub_url in created_items:
+            for oid, uname, sub_url, alias in created_items:
                 bot.send_purchase_subscription(
                     token, uid, env, uid, oid, uname, sub_url, gb, months,
-                    p, is_renewal=bool(target_un),
+                    p, is_renewal=bool(target_un), alias=alias,
                 )
             return self._send_json(200, {"message": f"{ok_cnt} سرویس با موفقیت ساخته شد", "balance": new_bal})
 

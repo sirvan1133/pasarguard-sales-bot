@@ -1055,6 +1055,13 @@ def normalize_purchase_alias(value: str) -> str:
     return alias
 
 
+def batch_purchase_alias(brand: str, position: int, quantity: int) -> str:
+    if not brand or quantity == 1:
+        return brand
+    suffix = f"_{position:02d}"
+    return brand[:48 - len(suffix)] + suffix
+
+
 def get_default_purchase_alias(user_id: int) -> str:
     return str(load_json(USERS_PATH).get(str(user_id), {}).get("default_purchase_alias") or "")
 
@@ -3035,8 +3042,11 @@ def send_purchase_subscription(
     token: str, chat_id: int, env: dict[str, str], user_id: int,
     order_id: str, username: str, sub_url: str, gb: int, months: int,
     price: dict, is_renewal: bool = False,
+    alias: str = "",
 ) -> None:
     heading = "✅ <b>اشتراک تمدید شد</b>\n" if is_renewal else ""
+    if alias:
+        heading += f"🏷 <b>{html.escape(alias)}</b>\n"
     duration_fee = ""
     if not price["is_reseller_rate"]:
         duration_fee = f"📈 سود ماهانه (افزایش مدت): <b>{price['surcharge_pct']}٪</b>\n"
@@ -5039,7 +5049,10 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             if bal < cost:
                 send_message(token, chat_id, f"❌ موجودی کیف پول کافی نیست.\nمبلغ: <b>{cost:,} تومان</b> | موجودی: <b>{bal:,} تومان</b>", env=env, user_id=user_id)
                 return
-            inv_id = save_invoice({"res_bulk": True, "cnt": cnt, "gb": gb, "months": months, "cost": cost})
+            brand = get_default_purchase_alias(user_id)
+            inv_id = save_invoice({"res_bulk": True, "cnt": cnt, "gb": gb, "months": months,
+                                   "cost": cost, "subscription_alias": brand})
+            brand_line = f"\n• نام سرویس‌ها: <code>{html.escape(batch_purchase_alias(brand, 1, cnt))}</code> …" if brand else ""
             kb = {"inline_keyboard": [[{"text": f"✅ تایید و ساخت {cnt} اکانت ({cost:,} ت)", "callback_data": f"res_do_bulk:{inv_id}"}]]}
             send_message(
                 token,
@@ -5048,7 +5061,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 f"• تعداد: <b>{cnt} اکانت</b>\n"
                 f"• هر اکانت: <b>{gb} گیگ / {months} ماه</b>\n"
                 f"• هزینهٔ کل ({ppg:,} ت/گیگ): <b>{cost:,} تومان</b>\n"
-                f"• موجودی فعلی: <b>{bal:,} تومان</b>",
+                f"• موجودی فعلی: <b>{bal:,} تومان</b>{brand_line}",
                 reply_markup=kb,
             )
             return
@@ -5684,7 +5697,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         edit_message(token, chat_id, msg_id, f"⏳ در حال ساخت {cnt} اکانت...")
         created_items = []
         created_ok = 0
-        for oid in order_ids:
+        for position, oid in enumerate(order_ids, 1):
+            alias = batch_purchase_alias(str(inv.get("subscription_alias") or ""), position, cnt)
             pref = f"r_{str(user_id)[-4:]}_{oid.lower()}"
             try:
                 u = create_panel_user(env, oid, user_id, gb, months, "reseller_wallet", custom_prefix=pref)
@@ -5694,6 +5708,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     orders = load_json(ORDERS_PATH)
                     orders[oid] = {
                         "id": oid, "type": "reseller_buy", "target_username": "",
+                        "subscription_alias": alias,
                         "user_id": user_id, "tg_username": cb["from"].get("username") or "-",
                         "gb": gb, "months": months, "pay_method": "reseller_wallet",
                         "upstream_rates": upstream_rates, "tx_key": f"res:{oid}", "total_toman": unit_cost, "usdt_amount": 0, "usdt_rate": 0,
@@ -5701,7 +5716,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     }
                     save_json(ORDERS_PATH, orders)
                 created_ok += 1
-                created_items.append((oid, uname, full_sub))
+                created_items.append((oid, uname, full_sub, alias))
             except Exception as e:
                 log.exception("Bulk creation failed for order %s", oid)
         if created_ok < cnt:
@@ -5712,10 +5727,10 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             record_reseller_sale(user_id, created_ok * gb, count=created_ok)
         send_message(token, chat_id, f"✅ <b>{created_ok} از {cnt} اکانت ساخته شد</b> (موجودی: <b>{new_bal:,} ت</b>)\n\n", env=env, user_id=user_id)
         price = {"is_reseller_rate": True, "total_toman": unit_cost}
-        for oid, uname, sub_url in created_items:
+        for oid, uname, sub_url, alias in created_items:
             send_purchase_subscription(
                 token, chat_id, env, user_id, oid, uname, sub_url, gb, months,
-                price,
+                price, alias=alias,
             )
         return
 
@@ -6119,7 +6134,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     return
                 tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"در حال ساخت {qty} اشتراک"})
                 created = 0
-                for oid in order_ids:
+                for position, oid in enumerate(order_ids, 1):
+                    alias = batch_purchase_alias(purchase_alias, position, qty)
                     upstream_rates = []
                     ok_up, _ = charge_upstream_chain(DATA_DIR, gb, rates=upstream_rates)
                     if not ok_up:
@@ -6136,7 +6152,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                         orders = load_json(ORDERS_PATH)
                         orders[oid] = {
                             "id": oid, "type": "buy", "user_id": user_id, "gb": gb, "upstream_rates": upstream_rates,
-                            "subscription_alias": purchase_alias,
+                            "subscription_alias": alias,
                             "months": months, "pay_method": "wallet", "total_toman": unit_cost,
                             "status": "approved", "panel_username": username, "sub_url": sub_url,
                             "created_at": int(time.time()),
@@ -6144,7 +6160,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                         save_json(ORDERS_PATH, orders)
                     created += 1
                     send_purchase_subscription(token, chat_id, env, user_id, oid, username, sub_url,
-                                               gb, months, p)
+                                               gb, months, p, alias=alias)
                 if created < qty:
                     adjust_wallet_balance(user_id, (qty - created) * unit_cost, note=f"برگشت خرید گروهی #{inv_id}")
                 finish_coupon(coupon_code, user_id, inv_id, used=bool(created))
