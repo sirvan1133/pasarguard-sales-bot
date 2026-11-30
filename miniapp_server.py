@@ -1246,7 +1246,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             coupon_ref = secrets.token_hex(12)
             if not bot.reserve_coupon(coupon, uid, coupon_ref, cpct):
                 return self._send_json(409, {"error": "کد تخفیف دیگر قابل استفاده نیست"})
-            ok_ded, new_bal = bot.adjust_wallet_balance(uid, -total_cost, f"خرید/تمدید {qty}×({gb}GB/{months}M) از مینی‌اپ")
+            order_ids = [secrets.token_hex(4).upper() for _ in range(qty)]
+            ok_ded, new_bal = bot.adjust_wallet_balance(uid, -total_cost, f"خرید/تمدید {qty}×({gb}GB/{months}M) از مینی‌اپ",
+                                                       order_shares=dict.fromkeys(order_ids, unit_cost))
             if not ok_ded:
                 bot.finish_coupon(coupon, uid, coupon_ref, used=False)
                 return self._send_json(400, {"error": "موجودی کیف پول کافی نیست"})
@@ -1259,8 +1261,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             created_items = []
             renewal_started = False
             try:
-                for _i in range(qty):
-                    oid = secrets.token_hex(4).upper()
+                for oid in order_ids:
                     if target_un:
                         with bot.orders_lock:
                             orders = bot.load_json(bot.ORDERS_PATH)

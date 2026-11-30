@@ -1116,8 +1116,13 @@ def get_wallet_balance(user_id: int) -> int:
         return int(load_json(USERS_PATH).get(str(user_id), {}).get("balance_toman", 0))
 
 
-def adjust_wallet_balance_at(users_path: Path, user_id: int, delta: int, note: str = "", allow_grace: bool = False) -> tuple[bool, int]:
+def adjust_wallet_balance_at(users_path: Path, user_id: int, delta: int, note: str = "", allow_grace: bool = False, *, order_shares: dict[str, int] | None = None, operation_id: str = "") -> tuple[bool, int]:
     """Cross-process file-locked wallet adjustment + ledger logging (with optional 24h reseller grace)."""
+    if order_shares is not None and (
+        delta >= 0 or not order_shares or any(not key or type(value) is not int or value <= 0 for key, value in order_shares.items())
+        or sum(order_shares.values()) != -delta
+    ):
+        raise ValueError("Wallet order shares must match the debit")
     uid = str(user_id)
     now = int(time.time())
     notify_low = False
@@ -1128,6 +1133,11 @@ def adjust_wallet_balance_at(users_path: Path, user_id: int, delta: int, note: s
         users = load_json(users_path)
         u = users.setdefault(uid, {"first_seen": now, "last_seen": now, "username": ""})
         cur = int(u.get("balance_toman", 0))
+        ledger_path = users_path.parent / "ledger.json"
+        ledger = load_json(ledger_path)
+        entries = ledger.get(uid, [])
+        if operation_id and any(entry.get("operation_id") == operation_id for entry in entries):
+            return True, cur
         new_bal = cur + delta
         if new_bal < 0 and delta < 0:
             if not allow_grace:
@@ -1155,10 +1165,11 @@ def adjust_wallet_balance_at(users_path: Path, user_id: int, delta: int, note: s
                     u["low_bal_alert_ts"] = now
                     notify_low = True
 
-            ledger_path = users_path.parent / "ledger.json"
-            ledger = load_json(ledger_path)
-            entries = ledger.get(uid, [])
             entries.append({"ts": now, "delta": int(delta), "balance": new_bal, "note": note or ("شارژ" if delta > 0 else "برداشت")})
+            if operation_id:
+                entries[-1]["operation_id"] = operation_id
+            if order_shares is not None:
+                entries[-1]["order_shares"] = dict(order_shares)
             ledger[uid] = entries
             save_wallet_write(users_path, users, ledger)
 
@@ -1199,8 +1210,8 @@ def adjust_wallet_balance_at(users_path: Path, user_id: int, delta: int, note: s
     return True, new_bal
 
 
-def adjust_wallet_balance(user_id: int, delta: int, note: str = "") -> tuple[bool, int]:
-    return adjust_wallet_balance_at(USERS_PATH, user_id, delta, note=note)
+def adjust_wallet_balance(user_id: int, delta: int, note: str = "", *, order_shares: dict[str, int] | None = None) -> tuple[bool, int]:
+    return adjust_wallet_balance_at(USERS_PATH, user_id, delta, note=note, order_shares=order_shares)
 
 
 def transfer_wallet_balance(sender_id: int, recipient_id: int, amount: int) -> tuple[bool, int, int]:
@@ -1584,6 +1595,170 @@ def has_related_order_in_other_bot(env: dict[str, str], username: str) -> bool:
     return False
 
 
+def reserve_spent_topup_debit(order_id: str, uid: str, plan: dict) -> None:
+    operation_id = f"spent-topup-reserve:{order_id}"
+    with users_file_lock(USERS_PATH):
+        users = load_json(USERS_PATH)
+        ledger = load_json(LEDGER_PATH)
+        entries = ledger.setdefault(uid, [])
+        if any(entry.get("operation_id") == operation_id for entry in entries):
+            return
+        account = users[uid]
+        balance = int(account.get("balance_toman", 0))
+        if balance != plan["wallet_balance_before"] or len(entries) != plan["wallet_entries_before"]:
+            raise RuntimeError("Wallet changed before reversal reservation")
+        debit = int(plan["wallet_debit"])
+        account["balance_toman"] = balance - debit
+        entries.append({"ts": int(time.time()), "delta": -debit, "balance": balance - debit,
+                        "note": f"رزرو لغو شارژ #{order_id}", "operation_id": operation_id})
+        save_wallet_write(USERS_PATH, users, ledger)
+
+
+def resume_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
+    topup = orders[order_id]
+    plan = topup["spent_topup_reversal"]
+    uid = str(topup["user_id"])
+    reserve_spent_topup_debit(order_id, uid, plan)
+    for item in plan["changes"]:
+        if item.get("panel_confirmed"):
+            continue
+        path = item["path"]
+        expected = item["expected"]
+        current = panel_request(env, path)
+        if not all(current.get(key) == value for key, value in expected.items()):
+            if not all(current.get(key) == value for key, value in item["before"].items()):
+                raise RuntimeError("Subscription changed during wallet reversal")
+            panel_request(env, path, method="PUT", body=expected)
+            current = panel_request(env, path)
+            if not all(current.get(key) == value for key, value in expected.items()):
+                raise RuntimeError("Panel did not confirm wallet reversal")
+        item["panel_confirmed"] = True
+        save_json(ORDERS_PATH, orders)
+    marker = f"تسویه لغو شارژ #{order_id}"
+    operation_id = f"spent-topup-reversal:{order_id}"
+    for item in plan["changes"]:
+        for index, rate in enumerate(item.get("upstream_rates", [])):
+            effect_id = f"{operation_id}:{item['order_id']}:upstream:{index}"
+            ok, _ = adjust_wallet_balance_at(
+                Path(rate["wallet"]), rate["owner"], item["removed_gb"] * rate["ppg"],
+                note=f"بازگردانی بالادست سفارش #{item['order_id']}", operation_id=effect_id,
+            )
+            if not ok:
+                raise RuntimeError("Upstream reversal was not recorded")
+    with users_file_lock(USERS_PATH):
+        users = load_json(USERS_PATH)
+        ledger = load_json(LEDGER_PATH)
+        if not any(entry.get("operation_id") == operation_id or entry.get("note") == marker
+                   for entry in ledger.get(uid, [])):
+            adjustments = [(uid, uid, "balance_toman", plan["wallet_refund"])]
+            owner = plan["revenue_owner"]
+            if owner and "sales_balance_toman" in users.get(owner, {}):
+                adjustments.append((f"sales_{owner}", owner, "sales_balance_toman", -int(topup["total_toman"])))
+            for key, account_id, field, delta in adjustments:
+                account = users[account_id]
+                account[field] = int(account.get(field, 0)) + delta
+                ledger.setdefault(key, []).append({"ts": int(time.time()), "delta": delta,
+                                                     "balance": account[field], "note": marker,
+                                                     "operation_id": operation_id})
+            save_wallet_write(USERS_PATH, users, ledger)
+    for item in plan["changes"]:
+        orders[item["order_id"]].update(status="reverted", reverted_at=int(time.time()))
+    topup.update(status="reverted", reverted_at=int(time.time()))
+    save_json(ORDERS_PATH, orders)
+
+
+def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
+    from topup_recovery import plan_topup_recovery
+
+    topup = orders[order_id]
+    uid = str(topup["user_id"])
+    with users_file_lock(USERS_PATH):
+        balance = int(load_json(USERS_PATH)[uid].get("balance_toman", 0))
+        entries = load_json(LEDGER_PATH).get(uid, [])
+        entry_count = len(entries)
+    anchors = [index for index, entry in enumerate(entries)
+               if entry.get("note") == f"شارژ کیف پول #{order_id}"
+               and entry.get("delta") == topup["total_toman"]]
+    if len(anchors) != 1:
+        raise ValueError("بررسی دستی: ثبت شارژ در دفتر کیف پول قابل تطبیق نیست")
+    candidates = []
+    seen_orders = set()
+    sequence = 0
+    for entry in entries[anchors[0] + 1:]:
+        delta = int(entry.get("delta") or 0)
+        if delta >= 0:
+            continue
+        shares = entry.get("order_shares")
+        if not isinstance(shares, dict) or not shares or any(type(value) is not int or value <= 0 for value in shares.values()) or sum(shares.values()) != -delta:
+            raise ValueError("بررسی دستی: برداشت کیف پول شناسهٔ سفارش معتبر ندارد")
+        for oid, paid in shares.items():
+            item = orders.get(oid, {})
+            if (oid in seen_orders or str(item.get("user_id")) != uid or item.get("total_toman") != paid
+                    or item.get("status") != "approved"
+                    or item.get("pay_method") not in ("wallet", "wallet_miniapp", "reseller_wallet", "reseller_miniapp")
+                    or item.get("type") not in ("buy", "renew", "reseller_buy", "reseller_renew")):
+                raise ValueError("بررسی دستی: سهم برداشت با سفارش تأییدشده تطبیق ندارد")
+            seen_orders.add(oid)
+            sequence += 1
+            candidates.append({"id": oid, "sequence": sequence, "paid": paid,
+                               "gb": int(item["gb"]), "months": int(item["months"]),
+                               "renewal": item["type"] in ("renew", "reseller_renew")})
+    plan = plan_topup_recovery(int(topup["total_toman"]), balance, candidates)
+    if plan["outstanding"]:
+        raise ValueError("سفارش‌های قابل تطبیق برای پوشش کسری کافی نیستند")
+    seen = set()
+    for item in plan["changes"]:
+        child = orders[item["order_id"]]
+        username = child.get("panel_username")
+        if not username or username in seen:
+            raise ValueError("بررسی دستی: چند تغییر برای یک اشتراک یا نام کاربری نامشخص")
+        rates = child.get("upstream_rates")
+        if missing_upstream_rates(DATA_DIR, rates) or (rates is not None and (
+                not isinstance(rates, list) or any(not isinstance(rate, dict)
+                or not rate.get("wallet") or type(rate.get("owner")) is not int or rate["owner"] <= 0
+                or type(rate.get("ppg")) is not int or rate["ppg"] <= 0 for rate in rates))):
+            raise ValueError("بررسی دستی: نرخ بالادست زمان خرید ثبت نشده یا معتبر نیست")
+        item["upstream_rates"] = rates or []
+        renewal = item["action"] == "reverse_renewal"
+        if not renewal and has_related_order_in_other_bot(env, username):
+            raise ValueError("بررسی دستی: غیرفعال‌کردن اشتراک مشترک ممکن است پرداخت دیگری را از بین ببرد")
+        if not renewal and any(other_id != item["order_id"] and other.get("status") in ("approved", "processing", "reverting")
+               and username == (other.get("panel_username") or other.get("target_username"))
+               and int(other.get("created_at") or 0) >= int(child["created_at"])
+               for other_id, other in orders.items()):
+            raise ValueError("بررسی دستی: اشتراک سفارش جدیدتری دارد")
+        seen.add(username)
+        item["path"] = f"/api/user/{urllib.parse.quote(username, safe='')}"
+        current = panel_request(env, item["path"])
+        if item["action"] == "reverse_renewal":
+            limit, expiry = current.get("data_limit"), current.get("expire")
+            if not isinstance(limit, int) or not isinstance(expiry, int):
+                raise ValueError("حجم یا تاریخ انقضا قابل تطبیق نیست")
+            remaining = limit - item["removed_gb"] * 1024**3
+            if remaining <= 0 or remaining < int(current.get("used_traffic") or 0):
+                raise ValueError("مصرف اشتراک اجازهٔ بازگردانی خودکار حجم را نمی‌دهد")
+            item["before"] = {"data_limit": limit, "expire": expiry}
+            item["expected"] = {"data_limit": remaining, "expire": expiry - item["removed_months"] * 86400 * 30}
+        else:
+            item["before"] = {"status": current["status"]}
+            item["expected"] = {"status": "disabled"}
+    owner = topup.get("credited_revenue_owner", get_revenue_owner_uid(env))
+    if topup.get("pay_method") in ("admin_manual", "admin_miniapp"):
+        raise ValueError("لغو شارژ دستیِ خرج‌شده نیاز به بررسی حساب درآمد دارد")
+    plan["revenue_owner"] = str(owner) if owner and str(owner) != str(topup["user_id"]) else ""
+    plan["wallet_balance_before"] = balance
+    plan["wallet_entries_before"] = entry_count
+    plan["wallet_refund"] = sum(item["wallet_refund"] for item in plan["changes"])
+    with users_file_lock(USERS_PATH):
+        if (int(load_json(USERS_PATH)[uid].get("balance_toman", 0)) != balance
+                or len(load_json(LEDGER_PATH).get(uid, [])) != entry_count):
+            raise ValueError("موجودی هنگام آماده‌سازی تغییر کرد؛ لغو را دوباره بزنید")
+        for item in plan["changes"]:
+            orders[item["order_id"]]["status"] = "reverting"
+        topup.update(status="reverting", spent_topup_reversal=plan)
+        save_json(ORDERS_PATH, orders)
+
+
 def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *, rejected_renewal: bool = False) -> tuple[bool, str]:
     """Revert an approved order and reverse all wallet, revenue, panel, and reseller accounting."""
     with orders_lock:
@@ -1593,6 +1768,22 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
             return False, "سفارش تاییدشده با این کد پیدا نشد"
         order = dict(order)
         otype = str(order.get("type") or "buy")
+        if otype == "topup" and not rejected_renewal:
+            balance = get_wallet_balance(int(order["user_id"]))
+            if balance < int(order.get("total_toman") or 0):
+                try:
+                    queue_spent_topup_reversal(env, order_id, orders)
+                except (ValueError, OSError, KeyError, TypeError) as exc:
+                    if isinstance(exc, ValueError) and str(exc).startswith("بررسی دستی:"):
+                        orders[order_id]["spent_topup_review_reason"] = str(exc)
+                        save_json(ORDERS_PATH, orders)
+                    return False, str(exc)
+                try:
+                    resume_spent_topup_reversal(env, order_id, orders)
+                except Exception:
+                    log.exception("Wallet reversal %s scheduled for retry", order_id)
+                    return True, "لغو ثبت شد و ربات مراحل باقی‌مانده را دوباره بررسی می‌کند"
+                return True, "شارژ و سفارش‌های وابسته لغو شدند؛ فقط اعتبار سالم تسویه شد"
         is_renewal = otype in ("renew", "reseller_renew")
         if rejected_renewal and (not is_renewal or order.get("audit_status") != "pending_review"):
             return False, "این تمدید دیگر در انتظار بررسی رسید نیست"
@@ -2379,10 +2570,10 @@ def finance_review_orders(orders: dict) -> list[dict]:
     }
     return [
         {"id": str(oid), "user_id": o.get("user_id"), "total_toman": int(o.get("total_toman") or 0),
-         "reason": o.get("review_reason") or labels[o["status"]],
+         "reason": o.get("spent_topup_review_reason") or o.get("review_reason") or labels[o["status"]],
          "pay_method": str(o.get("pay_method") or ""), "tx_hash": str(o.get("tx_hash") or o.get("tx_key") or "")}
         for oid, o in sorted(orders.items(), key=lambda pair: int(pair[1].get("created_at") or 0), reverse=True)
-        if o.get("status") in labels
+        if o.get("status") in labels or (o.get("status") == "approved" and o.get("spent_topup_review_reason"))
     ]
 
 
@@ -4486,7 +4677,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             return
         ppg = get_reseller_price_per_gb(user_id, env)
         cost = gb * ppg
-        ok_bal, new_bal = adjust_wallet_balance(user_id, -cost)
+        order_id = secrets.token_hex(4).upper()
+        ok_bal, new_bal = adjust_wallet_balance(user_id, -cost, order_shares={order_id: cost})
         if not ok_bal:
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"موجودی کافی نیست (نیاز: {cost:,} ت)", "show_alert": True})
             return
@@ -4500,7 +4692,6 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         try:
             u = renew_panel_user(env, renew_u, gb, months)
             full_sub = normalize_sub_url(env, u.get("subscription_url") or "", is_trial=False)
-            order_id = secrets.token_hex(4).upper()
             with orders_lock:
                 orders = load_json(ORDERS_PATH)
                 orders[order_id] = {
@@ -4534,7 +4725,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             return
         gb, months, cost = int(inv["gb"]), int(inv["months"]), int(inv["cost"])
         custom_u = inv.get("custom_u", "")
-        ok_bal, new_bal = adjust_wallet_balance(user_id, -cost, note=f"ساخت نماینده {gb}GB/{months}M")
+        order_id = secrets.token_hex(4).upper()
+        ok_bal, new_bal = adjust_wallet_balance(user_id, -cost, note=f"ساخت نماینده {gb}GB/{months}M",
+                                               order_shares={order_id: cost})
         if not ok_bal:
             update_invoice(inv_id, {"paid": False})
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "موجودی کافی نیست", "show_alert": True})
@@ -4547,7 +4740,6 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             send_message(token, chat_id, err_up, env=env, user_id=user_id)
             return
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "⏳ در حال ساخت..."})
-        order_id = secrets.token_hex(4).upper()
         prefix_u = custom_u if custom_u else f"r_{str(user_id)[-4:]}_{order_id.lower()}"
         try:
             u = create_panel_user(env, order_id, user_id, gb, months, "reseller_wallet", custom_prefix=prefix_u)
@@ -4597,7 +4789,10 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "منقضی یا قبلاً پرداخت شده", "show_alert": True})
             return
         cnt, gb, months, cost = int(inv["cnt"]), int(inv["gb"]), int(inv["months"]), int(inv["cost"])
-        ok_bal, new_bal = adjust_wallet_balance(user_id, -cost, note=f"ساخت گروهی {cnt}×{gb}GB")
+        order_ids = [secrets.token_hex(4).upper() for _ in range(cnt)]
+        unit_cost = cost // cnt
+        ok_bal, new_bal = adjust_wallet_balance(user_id, -cost, note=f"ساخت گروهی {cnt}×{gb}GB",
+                                               order_shares=dict.fromkeys(order_ids, unit_cost))
         if not ok_bal:
             update_invoice(inv_id, {"paid": False})
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "موجودی کافی نیست", "show_alert": True})
@@ -4611,11 +4806,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             return
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "⏳ در حال ساخت گروهی..."})
         edit_message(token, chat_id, msg_id, f"⏳ در حال ساخت {cnt} اکانت...")
-        unit_cost = cost // cnt
         created_items = []
         created_ok = 0
-        for _ in range(cnt):
-            oid = secrets.token_hex(4).upper()
+        for oid in order_ids:
             pref = f"r_{str(user_id)[-4:]}_{oid.lower()}"
             try:
                 u = create_panel_user(env, oid, user_id, gb, months, "reseller_wallet", custom_prefix=pref)
@@ -4971,7 +5164,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 return
             if qty > 1:
                 unit_cost = p["total_toman"]
-                ok, _ = adjust_wallet_balance(user_id, -qty * unit_cost, note=f"خرید گروهی #{inv_id}")
+                order_ids = [secrets.token_hex(4).upper() for _ in range(qty)]
+                ok, _ = adjust_wallet_balance(user_id, -qty * unit_cost, note=f"خرید گروهی #{inv_id}",
+                                              order_shares=dict.fromkeys(order_ids, unit_cost))
                 if not ok:
                     finish_coupon(coupon_code, user_id, inv_id, used=False)
                     update_invoice(inv_id, {"paid": False})
@@ -4979,8 +5174,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     return
                 tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"در حال ساخت {qty} اشتراک"})
                 created = 0
-                for _ in range(qty):
-                    oid = secrets.token_hex(4).upper()
+                for oid in order_ids:
                     upstream_rates = []
                     ok_up, _ = charge_upstream_chain(DATA_DIR, gb, rates=upstream_rates)
                     if not ok_up:
@@ -5014,13 +5208,14 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     grant_referral_reward(token, env, user_id)
                 edit_message(token, chat_id, msg_id, f"✅ {created} از {qty} اشتراک ساخته شد.")
                 return
-            ok_bal, new_bal = adjust_wallet_balance(user_id, -p["total_toman"], note=f"پرداخت فاکتور {gb}GB/{months}M")
+            order_id = secrets.token_hex(4).upper()
+            ok_bal, new_bal = adjust_wallet_balance(user_id, -p["total_toman"], note=f"پرداخت فاکتور {gb}GB/{months}M",
+                                                    order_shares={order_id: p["total_toman"]})
             if not ok_bal:
                 finish_coupon(coupon_code, user_id, inv_id, used=False)
                 update_invoice(inv_id, {"paid": False})
                 tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "موجودی کیف پول کافی نیست", "show_alert": True})
                 return
-            order_id = secrets.token_hex(4).upper()
             order = {
                 "id": order_id,
                 "type": "renew" if target_username else "buy",
@@ -6087,6 +6282,14 @@ def disable_rejected_topup_subscriptions(env: dict[str, str], order: dict) -> No
 
 
 def retry_rejected_topups(token: str, env: dict[str, str]) -> None:
+    with orders_lock:
+        orders = load_json(ORDERS_PATH)
+        for oid, entry in orders.items():
+            if entry.get("status") == "reverting" and entry.get("spent_topup_reversal"):
+                try:
+                    resume_spent_topup_reversal(env, oid, orders)
+                except Exception:
+                    log.exception("Could not resume spent wallet reversal %s", oid)
     pending_ids = [
         oid for oid, order in load_json(ORDERS_PATH).items()
         if order.get("audit_status") == "rejecting_topup"
