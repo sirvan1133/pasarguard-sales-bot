@@ -633,7 +633,7 @@
           <button class="btn btn-sm" onclick="loadBootstrap()">🔄 بروزرسانی</button>
         </div>
         <form onsubmit="event.preventDefault(); startLinkRenew()" class="btn-row renew-link-form">
-          <input id="renewLinkInput" type="text" dir="auto" placeholder="آیدی یا لینک ساب" aria-label="آیدی یا لینک ساب" autocomplete="off" required>
+          <input id="renewLinkInput" type="url" dir="ltr" placeholder="لینک سابسکریپشن" aria-label="لینک سابسکریپشن" autocomplete="off" required>
           <button class="btn btn-sm" type="submit">🔄 تمدید</button>
         </form>
         <div id="subsList"><div class="muted">در حال دریافت...</div></div>
@@ -1628,16 +1628,11 @@
       const input = document.getElementById('renewLinkInput');
       const value = input.value.trim();
       if (!value) return;
-      if (/^https?:\/\//i.test(value)) {
-        startRenew('تمدید با لینک اشتراک (کیف پول)', value);
-      } else {
-        const sub = state.subs.find(item => item.username === value);
-        if (!sub) {
-          showToast('برای اشتراکی خارج از سرویس‌های من، لینک کامل ساب را وارد کنید.');
-          return;
-        }
-        startRenew(sub.username);
+      if (!/^https?:\/\//i.test(value)) {
+        showToast('لینک کامل سابسکریپشن را وارد کنید.');
+        return;
       }
+      startRenew('تمدید با لینک اشتراک (کیف پول)', value);
       input.value = '';
     }
     function startRenew(uname, link = '') {

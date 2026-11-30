@@ -1214,13 +1214,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             renew_link = str(body.get("renew_link") or "").strip()
             if renew_link:
                 try:
-                    supplied = urllib.parse.urlsplit(renew_link)
-                    if supplied.scheme not in ("https", "http") or not supplied.hostname or "/sub/" not in supplied.path or len(renew_link) > 2048:
-                        raise ValueError
-                    panel_user = bot.resolve_user_for_renew(env, supplied.path)
-                    current_path = urllib.parse.urlsplit(panel_user.get("subscription_url") or "").path
-                    if not current_path or supplied.path != current_path:
-                        raise ValueError
+                    panel_user, _ = bot.validate_renewal_link(env, renew_link)
                     target_un = panel_user["username"]
                 except Exception:
                     return self._send_json(400, {"error": "لینک فعال اشتراک این پنل را وارد کنید"})

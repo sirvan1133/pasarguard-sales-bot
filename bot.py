@@ -3428,12 +3428,12 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 seen_u.add(un)
                 my_unames.append(un)
         buttons = [[{"text": f"🔄 {un}", "callback_data": f"ren_pick:{un}"}] for un in my_unames[:8]]
-        buttons.append([{"text": "✏️ وارد کردن نام کاربری یا لینک ساب", "callback_data": "ren_custom"}])
+        buttons.append([{"text": "✏️ وارد کردن لینک سابسکریپشن", "callback_data": "ren_custom"}])
         buttons.append([{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
         send_message(
             token,
             chat_id,
-            f"🔄 <b>تمدید اشتراک (با {disc}٪ تخفیف ویژه)</b>\n\nاشتراک مورد نظر را انتخاب کنید یا نام کاربری/لینک ساب خود را وارد کنید:",
+            f"🔄 <b>تمدید اشتراک (با {disc}٪ تخفیف ویژه)</b>\n\nاشتراک مورد نظر را انتخاب کنید یا لینک کامل سابسکریپشن را وارد کنید:",
             reply_markup={"inline_keyboard": buttons},
         )
         return
@@ -3494,14 +3494,9 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             user_states.pop(user_id, None)
             try:
                 chat_renew_link_proofs.pop(user_id, None)
-                if t.lower().startswith(("http://", "https://")):
-                    u, proof = validate_renewal_link(env, t)
-                    uname = u["username"]
-                    chat_renew_link_proofs[user_id] = (uname, proof, time.monotonic() + PAYMENT_QUOTE_TTL)
-                else:
-                    uname = resolve_user_for_renew(env, t)["username"]
-                    if not can_renew_subscription(env, user_id, uname):
-                        raise ValueError("اشتراک متعلق به این حساب نیست")
+                u, proof = validate_renewal_link(env, t)
+                uname = u["username"]
+                chat_renew_link_proofs[user_id] = (uname, proof, time.monotonic() + PAYMENT_QUOTE_TTL)
                 user_states[user_id] = {"step": "renew_selected", "target_username": uname}
                 send_message(
                     token,
@@ -3511,7 +3506,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 )
             except Exception:
                 user_states[user_id] = st
-                send_message(token, chat_id, "❌ اشتراکی با این نام کاربری یا لینک ساب پیدا نشد. دوباره بفرستید:", env=env, user_id=user_id)
+                send_message(token, chat_id, "❌ اعتبار لینک اشتراک تأیید نشد. لینک کامل و فعلی را دوباره بفرستید:", env=env, user_id=user_id)
             return
 
         if step == "await_custom_gb":
@@ -4216,7 +4211,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
     if data == "ren_custom":
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         user_states[user_id] = {"step": "await_renew_user"}
-        send_message(token, chat_id, "✏️ نام کاربری یا لینک سابسکریپشن خود را بفرستید:", env=env, user_id=user_id)
+        send_message(token, chat_id, "✏️ لینک کامل سابسکریپشن خود را بفرستید:", env=env, user_id=user_id)
         return
 
     if data.startswith("ren_pick:"):
