@@ -427,6 +427,18 @@
     .renew-mode-options span { display: grid; place-items: center; min-height: 44px; padding: 6px; border: 1px solid var(--card-border); border-radius: 10px; text-align: center; color: #d4dbef; background: rgba(0,0,0,.15); cursor: pointer; }
     .renew-mode-options input:checked + span { color: #fff; background: #263b66; border-color: #83adff; }
     .renew-mode-options input:focus-visible + span { outline: 2px solid #bfdbfe; outline-offset: 2px; }
+    #purchaseAliasRow { padding: 8px 10px; border: 1px solid var(--card-border); border-radius: 12px; background: rgba(15,23,42,.45); }
+    #purchaseAliasRow .renew-mode { margin: 0; }
+    #purchaseAliasRow .renew-mode-options span { min-height: 32px; padding: 3px 6px; font-size: 12px; }
+    #purchaseAliasRow .renew-mode-options input:checked + span { background: rgba(59,130,246,.2); color: #bfdbfe; }
+    #purchaseAliasFields { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; margin-top: 7px; align-items: center; }
+    #purchaseAliasFields label { grid-column: 1 / -1; margin: 0; font-size: 11px; }
+    #purchaseAlias { min-width: 0; padding: 6px 8px; font-size: 13px; }
+    #purchaseDefaultInfo { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px; margin-top: 5px; font-size: 11px; }
+    #purchaseAliasFields[hidden], #purchaseDefaultInfo[hidden] { display: none; }
+    #purchaseDefaultLabel { color: #86efac; overflow-wrap: anywhere; }
+    #purchaseAliasRow .btn { padding: 5px 8px; font-size: 11px; min-height: 32px; color: #a7f3d0; }
+    #purchaseDefaultInfo .btn { color: #fda4af; background: transparent; }
     .report-stack { display: grid; gap: 7px; }
     .report-stack[hidden] { display: none; }
     #receiptRequests { gap: 10px; }
@@ -708,7 +720,7 @@
           <div id="purchaseAliasFields" hidden>
             <label for="purchaseAlias">حروف انگلیسی و عدد (فاصله به _ تبدیل می‌شود)</label>
             <input id="purchaseAlias" type="text" maxlength="48" dir="ltr" placeholder="مثلاً نام یا برند خودتان" onblur="this.value = this.value.trim().replace(/\s+/g, '_')">
-            <button type="button" class="btn btn-sm" onclick="savePurchaseDefault(this)">📌 ذخیره به‌عنوان نام پیش‌فرض</button>
+            <button type="button" class="btn btn-sm" aria-label="ذخیره به‌عنوان نام پیش‌فرض" onclick="savePurchaseDefault(this)">📌 پیش‌فرض</button>
           </div>
           <div id="purchaseDefaultInfo" class="muted" hidden>
             <span id="purchaseDefaultLabel"></span>
