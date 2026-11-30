@@ -1689,7 +1689,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(403, {"error": "اشتراک متعلق به این حساب نیست"})
             start_fresh = bool(target_un) and body.get("start_fresh") is True
             try:
-                purchase_alias = "" if target_un else bot.normalize_subscription_alias(str(body.get("subscription_alias") or ""))
+                purchase_alias = "" if target_un else bot.normalize_purchase_alias(str(body.get("subscription_alias") or ""))
             except ValueError as error:
                 return self._send_json(400, {"error": str(error)})
             qty = 1 if target_un else max(1, min(20, int(body.get("qty") or 1)))
@@ -1835,7 +1835,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                          "coupon_pct": pct, "renew_link_proof": proof,
                          "start_fresh": bool(target) and body.get("start_fresh") is True}
                 try:
-                    extra["subscription_alias"] = "" if target else bot.normalize_subscription_alias(str(body.get("subscription_alias") or ""))
+                    extra["subscription_alias"] = "" if target else bot.normalize_purchase_alias(str(body.get("subscription_alias") or ""))
                 except ValueError as error:
                     return self._send_json(400, {"error": str(error)})
             else:
@@ -1902,6 +1902,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 if not ok_c:
                     return self._send_json(400, {"error": err_c})
             inv_id = bot.save_invoice({
+                "user_id": uid,
                 "gb": gb,
                 "months": months,
                 "target_username": target_un,

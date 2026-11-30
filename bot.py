@@ -1048,6 +1048,13 @@ def normalize_subscription_alias(alias: str) -> str:
     return alias
 
 
+def normalize_purchase_alias(value: str) -> str:
+    alias = re.sub(r"\s+", "_", value.strip())
+    if alias and (not re.fullmatch(r"[A-Za-z0-9_]{1,48}", alias) or not re.search(r"[A-Za-z0-9]", alias)):
+        raise ValueError("نام را با حروف انگلیسی و عدد وارد کنید. فاصله‌ها به _ تبدیل می‌شوند.")
+    return alias
+
+
 def subscription_display_names(user_id: int, orders: dict) -> dict:
     names = {order["panel_username"]: order["subscription_alias"]
              for order in orders.values() if str(order.get("user_id")) == str(user_id)
@@ -3522,9 +3529,23 @@ def show_invoice(
         })
     else:
         inv_old = get_invoice(inv_id) or {}
-        quoted_usdt = float(inv_old.get("usdt_amount") or max(0.01, float(p["usdt_amount"])))
+        quoted_usdt = inv_old.get("usdt_amount")
+        if quoted_usdt is None and p["usdt_amount"] is not None:
+            quoted_usdt = max(0.01, float(p["usdt_amount"]))
     p["usdt_amount"] = quoted_usdt
-    purchase_alias = (get_invoice(inv_id) or {}).get("subscription_alias") or ""
+    invoice = get_invoice(inv_id) or {}
+    if not is_renew and "subscription_alias" not in invoice:
+        text = "🏷 <b>نام سرویس چه باشد؟</b>\nنام خودکار یا نام دلخواه را انتخاب کنید."
+        keyboard = {"inline_keyboard": [[
+            {"text": "خودکار", "callback_data": f"purchase_auto:{inv_id}"},
+            {"text": "دلخواه", "callback_data": f"purchase_alias:{inv_id}"},
+        ]]}
+        if message_id is None:
+            send_message(token, chat_id, text, reply_markup=keyboard)
+        else:
+            edit_message(token, chat_id, message_id, text, reply_markup=keyboard)
+        return
+    purchase_alias = invoice.get("subscription_alias") or ""
     start_fresh = is_renew and (get_invoice(inv_id) or {}).get("start_fresh") is True
     title = f"🔄 <b>پیش‌فاکتور تمدید ({html.escape(target_username)})</b>" if is_renew else "🧾 <b>پیش‌فاکتور اشتراک جدید</b>"
     plan_lines = f"📦 حجم: <b>{gb} گیگابایت</b>\n⏳ مدت اعتبار: <b>{months} ماه</b> ({months * 30} روز)\n"
@@ -3599,7 +3620,8 @@ def show_invoice(
     elif qty > 1:
         pay_rows.append([{"text": "➕ شارژ کیف پول", "callback_data": "wallet_topup"}])
     if not is_renew:
-        pay_rows.append([{"text": "✏️ نام دلخواه (اختیاری)", "callback_data": f"purchase_alias:{inv_id}"}])
+        pay_rows.append([{"text": "✏️ نام دلخواه", "callback_data": f"purchase_alias:{inv_id}"},
+                         {"text": "نام خودکار", "callback_data": f"purchase_auto:{inv_id}"}])
         pay_rows.append([
             {"text": f"{n} عدد", "callback_data": f"shopqty:{inv_id}:{n}"}
             for n in (1, 2, 5, 10, 20)
@@ -4583,12 +4605,13 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
         if step == "await_purchase_alias":
             inv_id = st["inv_id"]
             invoice = get_invoice(inv_id)
-            if not invoice or invoice.get("user_id") != user_id or invoice.get("paid") or invoice.get("target_username"):
+            if (not invoice or invoice.get("user_id") != user_id or invoice.get("paid") or invoice.get("target_username")
+                    or time.time() - int(invoice.get("ts") or 0) >= PAYMENT_QUOTE_TTL):
                 user_states.pop(user_id, None)
                 send_message(token, chat_id, "فاکتور قابل تغییر نیست.")
                 return
             try:
-                alias = normalize_subscription_alias("" if t == "-" else t)
+                alias = normalize_purchase_alias(t)
             except ValueError as error:
                 send_message(token, chat_id, html.escape(str(error)))
                 return
@@ -5983,13 +6006,22 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                      coupon_code=inv.get("coupon_code", ""), coupon_pct=inv.get("coupon_pct", 0), inv_id=inv_id)
         return
 
-    if data.startswith("purchase_alias:"):
-        inv_id = data.split(":", 1)[1]
+    if data.startswith(("purchase_alias:", "purchase_auto:")):
+        action, inv_id = data.split(":", 1)
         invoice = get_invoice(inv_id)
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
-        if invoice and invoice.get("user_id") == user_id and not invoice.get("paid") and not invoice.get("target_username"):
+        if (not invoice or invoice.get("user_id") != user_id or invoice.get("paid")
+                or invoice.get("target_username") or time.time() - int(invoice.get("ts") or 0) >= PAYMENT_QUOTE_TTL):
+            return
+        if action == "purchase_auto":
+            user_states.pop(user_id, None)
+            new_id = save_invoice({**invoice, "subscription_alias": ""})
+            show_invoice(token, chat_id, invoice["gb"], invoice["months"], message_id=msg_id, env=env, inv_id=new_id,
+                         coupon_code=invoice.get("coupon_code", ""), coupon_pct=invoice.get("coupon_pct", 0))
+        else:
             user_states[user_id] = {"step": "await_purchase_alias", "inv_id": inv_id}
-            send_message(token, chat_id, "✏️ نام دلخواه سرویس را بفرستید. برای حذف نام، خط تیره (-) بفرستید.")
+            send_message(token, chat_id, "✏️ نام دلخواه را با حروف انگلیسی و عدد وارد کنید. فاصله‌ها به <code>_</code> تبدیل می‌شوند. مثال <code>My VPN 2</code> می‌شود <code>My_VPN_2</code>.",
+                         reply_markup={"inline_keyboard": [[{"text": "نام خودکار", "callback_data": f"purchase_auto:{inv_id}"}]]})
         return
 
     if data.startswith("renewmode:"):

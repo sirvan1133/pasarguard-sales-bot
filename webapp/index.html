@@ -698,8 +698,17 @@
           <button class="btn btn-sm" style="margin-block-start:10px;margin-inline-start:8px;color:#fda4af" onclick="clearRenewTarget()">لغو تمدید</button>
         </div>
         <div id="purchaseAliasRow" style="margin-bottom:10px">
-          <label for="purchaseAlias">🏷 نام دلخواه سرویس (اختیاری)</label>
-          <input id="purchaseAlias" type="text" maxlength="48" placeholder="مثلاً نام یا برند خودتان">
+          <fieldset class="renew-mode" onchange="document.getElementById('purchaseAliasFields').hidden = !document.getElementById('purchaseAliasCustom').checked; closePayBox()">
+            <legend>🏷 نام سرویس</legend>
+            <div class="renew-mode-options">
+              <label><input type="radio" name="purchaseAliasMode" value="auto" checked><span>خودکار</span></label>
+              <label><input type="radio" name="purchaseAliasMode" id="purchaseAliasCustom" value="custom"><span>دلخواه</span></label>
+            </div>
+          </fieldset>
+          <div id="purchaseAliasFields" hidden>
+            <label for="purchaseAlias">حروف انگلیسی و عدد (فاصله به _ تبدیل می‌شود)</label>
+            <input id="purchaseAlias" type="text" maxlength="48" dir="ltr" placeholder="مثلاً نام یا برند خودتان" onblur="this.value = this.value.trim().replace(/\s+/g, '_')">
+          </div>
         </div>
         <div id="shopCouponEntry" hidden>
           <label for="couponInput">🎟 کد تخفیف</label>
@@ -1479,6 +1488,17 @@
       }
     }
 
+    function purchaseAliasValue() {
+      if (state.renewTarget || !document.getElementById('purchaseAliasCustom').checked) return '';
+      const input = document.getElementById('purchaseAlias');
+      const name = input.value.trim().replace(/\s+/g, '_');
+      if (!/^[A-Za-z0-9_]{1,48}$/.test(name) || !/[A-Za-z0-9]/.test(name)) {
+        throw new Error('نام دلخواه را با حروف انگلیسی و عدد وارد کنید.');
+      }
+      input.value = name;
+      return name;
+    }
+
     async function payWallet() {
       const button = document.getElementById('btnBuyWallet');
       if (walletPurchasePending || button.disabled) return;
@@ -1495,7 +1515,7 @@
       try {
         const coupon = document.getElementById('couponInput').value.trim();
         const qty = state.renewTarget ? 1 : Math.max(1, Math.min(20, parseInt(state.qty || 1)));
-        const res = await api('buy_wallet', 'POST', { gb: state.gb, months: state.months, target_username: state.renewLink ? '' : state.renewTarget, renew_link: state.renewLink, coupon, qty, subscription_alias: document.getElementById('purchaseAlias').value, start_fresh: document.getElementById('renewModeFresh').checked });
+        const res = await api('buy_wallet', 'POST', { gb: state.gb, months: state.months, target_username: state.renewLink ? '' : state.renewTarget, renew_link: state.renewLink, coupon, qty, subscription_alias: purchaseAliasValue(), start_fresh: document.getElementById('renewModeFresh').checked });
         showToast('✅ ' + res.message);
         selectQty(1);
         clearRenewTarget();
@@ -1523,7 +1543,7 @@
       try {
         quote = await api('payment_quote', 'POST', {
           kind: 'buy', method, gb: state.gb, months: state.months,
-          subscription_alias: document.getElementById('purchaseAlias').value,
+          subscription_alias: purchaseAliasValue(),
           start_fresh: document.getElementById('renewModeFresh').checked,
           target_username: state.renewLink ? '' : state.renewTarget, renew_link: state.renewLink, coupon,
         });
