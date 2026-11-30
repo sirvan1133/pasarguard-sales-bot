@@ -1018,6 +1018,40 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             tenant = bot.is_tenant_bot(env)
             if tenant and path.rsplit("/", 1)[-1] in TENANT_BLOCKED_ADMIN_ACTIONS:
                 return self._send_json(403, {"error": "این عملیات فقط در ربات مادر مجاز است"})
+            if path == "/vpnapp/api/admin/reseller_activity":
+                reseller_id = str(body.get("user_id") or "")
+                if not reseller_id.isascii() or not reseller_id.isdecimal() or len(reseller_id) > 20:
+                    return self._send_json(400, {"error": "آیدی نماینده معتبر نیست"})
+                with bot.resellers_file_lock():
+                    reseller = bot.load_json(bot.RESELLERS_PATH).get(reseller_id)
+                if not isinstance(reseller, dict):
+                    return self._send_json(404, {"error": "نماینده در این ربات پیدا نشد"})
+                page = max(1, min(1000000, bot._safe_int(body.get("page"), 1)))
+                entries = []
+                def add_orders(order_file, scope, own_only):
+                    for oid, order in bot.load_json(order_file).items():
+                        if own_only and str(order.get("user_id")) != reseller_id:
+                            continue
+                        entries.append({"kind": "order", "scope": scope, "id": oid,
+                                        "type": order.get("type"), "status": order.get("status"),
+                                        "username": order.get("panel_username"), "amount": order.get("total_toman", 0),
+                                        "ts": bot._safe_int(order.get("created_at"), 0)})
+                add_orders(bot.ORDERS_PATH, "ربات فعلی", True)
+                child = bot.TENANTS_DIR / reseller_id
+                if reseller.get("sub_bot_username") and not child.is_symlink() and child.is_dir():
+                    child_orders = child / "orders.json"
+                    if not child_orders.is_symlink():
+                        add_orders(child_orders, "ربات اختصاصی", False)
+                for row in bot.load_json(bot.LEDGER_PATH).get(reseller_id, []):
+                    entries.append({"kind": "wallet", "note": row.get("note"), "amount": row.get("delta", 0),
+                                    "balance": row.get("balance"), "ts": bot._safe_int(row.get("ts"), 0)})
+                entries.sort(key=lambda entry: entry["ts"], reverse=True)
+                page_count = max(1, (len(entries) + 19) // 20)
+                page = min(page, page_count)
+                visible = entries[(page - 1) * 20:page * 20]
+                for entry in visible:
+                    entry["time"] = fmt_ts(entry.pop("ts"))
+                return self._send_json(200, {"entries": visible, "page": page, "pages": page_count})
             if path == "/vpnapp/api/admin/save_settings":
                 if tenant:
                     body = {key: value for key, value in body.items() if key not in bot.TENANT_LOCKED_SETTINGS}

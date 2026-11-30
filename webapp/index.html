@@ -1001,6 +1001,17 @@
         <section id="report-activity" hidden>
         <div class="card-title"><span>🧾 فعالیت ثبت‌شدهٔ ادمین‌ها</span></div>
         <div id="admActivity" class="report-stack" style="margin-bottom:12px"></div>
+        <div class="admin-report-tabs" role="group" aria-label="نوع فعالیت">
+          <button type="button" class="btn btn-sm" aria-pressed="true" onclick="selectActivityKind('admin', this)">ادمین‌ها</button>
+          <button type="button" class="btn btn-sm" aria-pressed="false" onclick="selectActivityKind('regular', this)">نماینده‌های عادی</button>
+          <button type="button" class="btn btn-sm" aria-pressed="false" onclick="selectActivityKind('dedicated', this)">نماینده‌های اختصاصی</button>
+        </div>
+        <div id="resellerActivity" hidden>
+          <input id="activityQuery" type="search" placeholder="نام، آیدی یا نام ربات" aria-label="جست‌وجوی نماینده" oninput="renderActivityResellers(1)">
+          <div id="activityResellers" class="report-stack"></div>
+          <nav id="activityResellerPages" class="order-pages" aria-label="صفحه‌های نمایندگان"></nav>
+          <div id="activityDetails" class="report-stack" aria-live="polite"></div>
+        </div>
         </section>
         <section id="report-revert" hidden>
         <div id="admFinanceReview" class="muted" style="margin-bottom:12px" hidden></div>
@@ -2160,6 +2171,7 @@
       }
       if (!salesRows.length) salesTree.textContent = 'نماینده‌ای در این شاخه ثبت نشده است.';
       const activity = document.getElementById('admActivity');
+      if (activityKind !== 'admin') renderActivityResellers();
       activity.replaceChildren();
       for (const admin of adm.admin_activity || []) {
         const card = document.createElement('article');
@@ -2195,6 +2207,93 @@
       if (!state.admResTab) state.admResTab = 'active';
       renderResellersTabs();
       renderApprOrders();
+    }
+
+    let activityKind = 'admin';
+    let activityResellerPage = 1;
+    let activityRequest = 0;
+    function selectActivityKind(kind, selected) {
+      activityKind = kind;
+      for (const button of selected.parentElement.querySelectorAll('button')) {
+        button.setAttribute('aria-pressed', String(button === selected));
+      }
+      document.getElementById('admActivity').hidden = kind !== 'admin';
+      document.getElementById('resellerActivity').hidden = kind === 'admin';
+      document.getElementById('activityDetails').replaceChildren();
+      activityRequest++;
+      if (kind !== 'admin') renderActivityResellers(1);
+    }
+    function appendActivityPager(container, page, pages, onPage) {
+      if (pages <= 1) return;
+      for (const [label, next] of [['قبلی', page - 1], ['بعدی', page + 1]]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-sm';
+        button.textContent = label;
+        button.disabled = next < 1 || next > pages;
+        button.onclick = () => onPage(next);
+        container.append(button);
+        if (next < page) appendReportText(container, 'span', `${page} / ${pages}`, 'report-meta');
+      }
+    }
+    function renderActivityResellers(page = activityResellerPage) {
+      const query = document.getElementById('activityQuery').value.trim().toLowerCase().replace(/^@/, '');
+      const rows = [...(state.admActiveResellers || []), ...(state.admInactiveResellers || [])]
+        .filter(row => Boolean(row.sub_bot_username) === (activityKind === 'dedicated'))
+        .filter(row => [row.user_id, row.username, row.sub_bot_username].some(value => String(value || '').toLowerCase().includes(query)));
+      const box = document.getElementById('activityResellers');
+      const pager = document.getElementById('activityResellerPages');
+      box.replaceChildren();
+      pager.replaceChildren();
+      const pages = Math.max(1, Math.ceil(rows.length / 12));
+      activityResellerPage = Math.min(page, pages);
+      if (!rows.length) box.textContent = 'نماینده‌ای پیدا نشد.';
+      for (const row of rows.slice((activityResellerPage - 1) * 12, activityResellerPage * 12)) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-sm';
+        button.textContent = [row.username && '@' + row.username, row.user_id, row.sub_bot_username].filter(Boolean).join(' · ');
+        button.onclick = () => loadResellerActivity(row, 1);
+        box.append(button);
+      }
+      appendActivityPager(pager, activityResellerPage, pages, renderActivityResellers);
+    }
+    async function loadResellerActivity(row, page) {
+      const request = ++activityRequest;
+      const box = document.getElementById('activityDetails');
+      box.replaceChildren();
+      appendReportText(box, 'strong', `فعالیت نماینده ${row.user_id}`, 'report-ref');
+      const list = document.createElement('div');
+      list.className = 'report-stack';
+      list.textContent = 'در حال دریافت…';
+      box.append(list);
+      box.scrollIntoView({block: 'nearest'});
+      try {
+        const result = await api('admin/reseller_activity', 'POST', {user_id: row.user_id, page});
+        if (request !== activityRequest) return;
+        list.replaceChildren();
+        const types = {buy:'خرید سرویس',renew:'تمدید',reseller_buy:'ساخت سرویس',reseller_renew:'تمدید',topup:'شارژ کیف پول',trial:'تست'};
+        const statuses = {approved:'تأییدشده',refunded:'برگشت‌خورده',reverted:'لغوشده',pending:'در انتظار',rejected:'ردشده'};
+        for (const item of result.entries) {
+          const card = document.createElement('div');
+          card.className = 'activity-item report-entry';
+          const isWallet = item.kind === 'wallet';
+          appendReportText(card, 'strong', isWallet ? (item.note || 'تراکنش کیف پول') : (types[item.type] || 'سفارش'), 'report-ref');
+          appendReportText(card, 'span', `${Number(item.amount).toLocaleString('fa-IR')} تومان`, Number(item.amount) < 0 ? 'report-cancelled' : 'report-money');
+          const detail = isWallet ? `موجودی پس از تراکنش: ${Number(item.balance || 0).toLocaleString('fa-IR')} تومان`
+            : [item.scope, statuses[item.status] || item.status, item.username, '#' + item.id].filter(Boolean).join(' · ');
+          appendReportText(card, 'span', [detail, item.time].filter(Boolean).join(' · '), 'report-meta');
+          list.append(card);
+        }
+        if (!result.entries.length) list.textContent = 'فعالیتی ثبت نشده است.';
+        const pager = document.createElement('nav');
+        pager.className = 'order-pages';
+        pager.setAttribute('aria-label', 'صفحه‌های فعالیت');
+        appendActivityPager(pager, result.page, result.pages, next => loadResellerActivity(row, next));
+        list.append(pager);
+      } catch (error) {
+        if (request === activityRequest) list.textContent = error.message;
+      }
     }
 
     function showAdminReport(selected) {
