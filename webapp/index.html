@@ -399,6 +399,9 @@
     .report-entry strong, .report-entry span { display: block; }
     .activity-item, .approved-order { padding: 7px 9px; border: 1px solid var(--card-border); border-radius: 10px; font-size: 11px; line-height: 1.5; }
     .activity-item { margin-top: 5px; background: rgba(0,0,0,.15); }
+    .activity-record { display: grid; gap: 5px; padding: 8px 10px; }
+    .activity-record .approved-order-line { line-height: 1.5; }
+    .activity-record .approved-order-footer { padding-top: 5px; }
     .order-kind-tabs .btn { min-height: 44px; font-size: 12px; }
     .order-kind-tabs .btn[aria-pressed="false"] { color: #bfdbfe; }
     .approved-order { margin-bottom: 8px; padding: 10px; display: grid; gap: 8px; background: rgba(0,0,0,.15); }
@@ -2200,12 +2203,8 @@
         addActivityCopyBox(history, admin.id, admin.username);
         if (!admin.entries.length) appendReportText(history, 'span', 'فعالیتی با آیدی این ادمین ثبت نشده است.');
         for (const item of admin.entries) {
-          const status = { approved: 'تأییدشده', reverted: 'لغوشده', rejected: 'ردشده' }[item.status] || item.status || '—';
-          const entry = document.createElement('div');
-          entry.className = 'activity-item';
-          appendReportText(entry, 'strong', `شارژ دستی · ${Number(item.amount).toLocaleString('fa-IR')} تومان`, 'report-money');
-          appendReportText(entry, 'span', `کاربر ${item.user_id} · #${item.order_id}`, 'report-ref');
-          appendReportText(entry, 'span', `‏${status} · ${item.time}`, item.status === 'approved' ? 'report-meta' : 'report-cancelled');
+          const entry = activityRecord('شارژ دستی', item.amount, item.time, item.status);
+          appendReportText(entry.querySelector('.activity-context'), 'span', `کاربر ${item.user_id} · #${item.order_id}`, 'report-ref');
           history.append(entry);
         }
         activity.append(card);
@@ -2323,16 +2322,18 @@
         if (request !== activityRequest) return;
         list.replaceChildren();
         const types = {buy:'خرید سرویس',renew:'تمدید',reseller_buy:'ساخت سرویس',reseller_renew:'تمدید',topup:'شارژ کیف پول',trial:'تست'};
-        const statuses = {approved:'تأییدشده',refunded:'برگشت‌خورده',reverted:'لغوشده',pending:'در انتظار',rejected:'ردشده'};
         for (const item of result.entries) {
-          const card = document.createElement('div');
-          card.className = 'activity-item report-entry';
           const isWallet = item.kind === 'wallet';
-          appendReportText(card, 'strong', isWallet ? (item.note || 'تراکنش کیف پول') : (types[item.type] || 'سفارش'), 'report-ref');
-          appendReportText(card, 'span', `${Number(item.amount).toLocaleString('fa-IR')} تومان`, Number(item.amount) < 0 ? 'report-cancelled' : 'report-money');
-          const detail = isWallet ? `موجودی پس از تراکنش: ${Number(item.balance || 0).toLocaleString('fa-IR')} تومان`
-            : [item.scope, statuses[item.status] || item.status, item.username, '#' + item.id].filter(Boolean).join(' · ');
-          appendReportText(card, 'span', [detail, item.time].filter(Boolean).join(' · '), 'report-meta');
+          const title = isWallet ? (item.note || 'تراکنش کیف پول') : (types[item.type] || 'سفارش');
+          const card = activityRecord(title, item.amount, item.time, isWallet ? '' : item.status);
+          const context = card.querySelector('.activity-context');
+          if (isWallet) {
+            appendReportText(context, 'span', `موجودی پس از تراکنش ${Number(item.balance || 0).toLocaleString('fa-IR')} تومان`, 'report-meta');
+          } else {
+            for (const value of [item.scope, item.username, item.id && '#' + item.id].filter(Boolean)) {
+              appendReportText(context, 'bdi', value, 'report-ref');
+            }
+          }
           list.append(card);
         }
         if (!result.entries.length) list.textContent = 'فعالیتی ثبت نشده است.';
@@ -2425,6 +2426,27 @@
         showToast(res.message);
         await loadBootstrap();
       } catch (e) { showToast('❌ ' + e.message); }
+    }
+
+    function activityRecord(title, amount, time, status) {
+      const labels = {approved:'تأییدشده',refunded:'برگشت‌خورده',reverted:'لغوشده',pending:'در انتظار',rejected:'ردشده'};
+      const card = document.createElement('div');
+      card.className = 'activity-item activity-record';
+      card.innerHTML = '<div class="approved-order-line approved-order-head"></div><div class="approved-order-line activity-context"></div><div class="approved-order-line approved-order-footer"></div>';
+      const [head, , footer] = card.children;
+      appendReportText(head, 'strong', title);
+      const total = Number(amount || 0);
+      appendReportText(head, 'strong', `${total.toLocaleString('fa-IR')} تومان`, total < 0 ? 'report-cancelled' : 'report-money');
+      if (status) {
+        const color = status === 'approved' ? 'report-money' : ['rejected', 'reverted'].includes(status) ? 'report-cancelled' : 'report-branch';
+        appendReportText(footer, 'strong', labels[status] || status, color);
+      }
+      if (time) {
+        appendReportText(footer, 'time', time, 'report-meta');
+        footer.lastElementChild.dir = 'ltr';
+      }
+      footer.hidden = !footer.childElementCount;
+      return card;
     }
 
     function appendReportText(container, tag, value, className = '') {
