@@ -2659,6 +2659,8 @@ def show_invoice(
             if can_renew_subscription(env, chat_id, target_username, proof):
                 preview = renewal_preview(panel_request(env, f"/api/user/{urllib.parse.quote(target_username, safe='')}"), gb, months)
                 title += "\n\n" + html.escape(preview)
+            else:
+                title += "\nبرای نمایش حجم و اعتبار، لینک معتبر اشتراک را دوباره وارد کنید."
         except Exception:
             title += "\nاطلاعات فعلی اشتراک موقتاً در دسترس نیست."
     disc_lines = []

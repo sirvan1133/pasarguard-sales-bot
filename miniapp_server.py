@@ -1339,7 +1339,15 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 gb = max(1, min(5000, int(body.get("gb") or 30)))
                 months = max(1, min(24, int(body.get("months") or 1)))
                 target = str(body.get("target_username") or "").strip()
-                if target and not bot.owns_subscription(bot.load_json(bot.ORDERS_PATH), uid, target):
+                link = str(body.get("renew_link") or "").strip()
+                proof = ""
+                if link:
+                    try:
+                        panel_user, proof = bot.validate_renewal_link(env, link)
+                        target = panel_user["username"]
+                    except Exception:
+                        return self._send_json(400, {"error": "لینک معتبر اشتراک را وارد کنید"})
+                elif target and not bot.can_renew_subscription(env, uid, target):
                     return self._send_json(403, {"error": "اشتراک متعلق به این حساب نیست"})
                 ok_lim, msg_lim = bot.check_reseller_gb_limit(env, uid, gb)
                 if not ok_lim:
@@ -1355,7 +1363,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 price = bot.calc_price(gb, months, env=env, is_renew=bool(target), coupon_pct=pct, user_id=uid)
                 amount = int(price["total_toman"])
                 rate = price["usdt_rate"]
-                extra = {"gb": gb, "months": months, "target_username": target, "coupon": coupon, "coupon_pct": pct}
+                extra = {"gb": gb, "months": months, "target_username": target, "coupon": coupon,
+                         "coupon_pct": pct, "renew_link_proof": proof}
             else:
                 amount = int(body.get("amount") or 0)
                 if amount < 10000:
@@ -1416,8 +1425,6 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if (bot.get_reseller(uid) or bot.is_tenant_bot(env)) and months > max_m:
                 return self._send_json(400, {"error": f"حداکثر مدت مجاز برای نماینده {max_m} ماه است"})
             target_un = str(body.get("target_username") or "").strip()
-            if target_un and not bot.owns_subscription(bot.load_json(bot.ORDERS_PATH), uid, target_un):
-                return self._send_json(403, {"error": "اشتراک متعلق به این حساب نیست"})
             coupon = str(body.get("coupon") or "").strip().upper()
             method = str(body.get("method") or "card")
             if method not in ("card", "usdt"):
@@ -1438,12 +1445,19 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     return self._send_json(400, {"error": err_c})
             quote_id = str(body.get("quote_id") or "")
             quote = bot.get_invoice(quote_id)
+            proof = ""
+            if quote and quote.get("user_id") == uid:
+                proof = str(quote.get("renew_link_proof") or "")
+                if proof and not target_un:
+                    target_un = str(quote.get("target_username") or "")
             if (not quote or quote.get("paid") or quote.get("cancelled") or quote.get("kind") != "buy"
                     or quote.get("user_id") != uid or quote.get("method") != method
                     or time.time() - quote["ts"] >= bot.PAYMENT_QUOTE_TTL
                     or (quote.get("gb"), quote.get("months"), quote.get("target_username"), quote.get("coupon"), quote.get("coupon_pct"))
                     != (gb, months, target_un, coupon, cpct)):
                 return self._send_json(409, {"error": "فاکتور معتبر نیست؛ مبلغ جدید بگیرید یا به پشتیبانی پیام بدهید"})
+            if target_un and not bot.can_renew_subscription(env, uid, target_un, proof):
+                return self._send_json(403, {"error": "دسترسی تمدید این اشتراک تأیید نشد"})
             p = {"total_toman": quote["card_toman"] if method == "card" else quote["total_toman"],
                  "usdt_amount": quote["usdt_amount"]}
             oid = secrets.token_hex(4).upper()
@@ -1484,6 +1498,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             "coupon_code": coupon,
                             "coupon_pct": cpct,
                             "type": "renew" if target_un else "buy", "target_username": target_un,
+                            "renew_link_proof": proof, "renewed_by_link": bool(proof),
                             "gb": gb, "months": months, "total_toman": int(p["total_toman"]),
                             "usdt_amount": p["usdt_amount"], "pay_method": "usdt_miniapp",
                             "status": "processing", "tx_hash": tx_hash, "tx_key": tx_hash,
@@ -1553,6 +1568,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "coupon_pct": cpct,
                         "type": "renew" if target_un else "buy",
                         "target_username": target_un,
+                        "renew_link_proof": proof,
                         "gb": gb,
                         "months": months,
                         "total_toman": int(p["total_toman"]),
@@ -1615,6 +1631,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "coupon_pct": cpct,
                     "type": "renew" if target_un else "buy",
                     "target_username": target_un,
+                    "renew_link_proof": proof,
                     "gb": gb,
                     "months": months,
                     "total_toman": int(p["total_toman"]),
