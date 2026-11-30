@@ -537,13 +537,14 @@
     <!-- PAGE 1: HOME -->
     <div id="page-home" class="page active">
       <div class="card">
-        <button type="button" class="btn btn-primary" style="width:100%" onclick="openReceiptRequests()">📎 ارسال رسید پرداخت</button>
+        <button type="button" class="btn btn-primary" style="width:100%" onclick="openReceiptRequests()">📎 ارسال رسید پرداخت (پس از واریز)</button>
         <div id="receiptRequests" class="report-stack" style="margin-top:8px" hidden>
           <div id="receiptChoices" class="report-stack" aria-live="polite"></div>
           <form id="resumeReceiptForm" class="report-stack" onsubmit="submitResumedReceipt(event)" hidden>
             <strong id="resumeReceiptAmount"></strong>
-            <div class="muted">اگر واریز کرده‌اید، دوباره پرداخت نکنید.</div>
-            <label id="resumeReceiptPhoto">عکس رسید <input id="resumeReceiptFile" type="file" accept="image/*"></label>
+            <div class="muted">مهلت ارسال رسید: ۲۴ ساعت از زمان صدور فاکتور.</div>
+            <div class="muted">اگر واریز کرده‌اید، فقط رسید را بفرستید و دوباره پرداخت نکنید.</div>
+            <label id="resumeReceiptPhoto">عکس رسید (مبلغ و کد پیگیری خوانا باشد) <input id="resumeReceiptFile" type="file" accept="image/*"></label>
             <input id="resumeReceiptNote" type="text" maxlength="1000" aria-label="کد پیگیری، هش یا لینک تراکنش">
             <button class="btn btn-primary" type="submit">📤 ارسال رسید همین پرداخت</button>
           </form>

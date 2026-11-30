@@ -107,7 +107,7 @@ BTN_RENEW = "♻️ تمدید سرویس"
 BTN_TRIAL = "🎁 تست رایگان"
 BTN_MY_SUBS = "🛍 سرویس های من"
 BTN_WALLET = "💰 کیف پول"
-BTN_SEND_RECEIPT = "📎 ارسال رسید پرداخت"
+BTN_SEND_RECEIPT = "📎 ارسال رسید پرداخت (پس از واریز)"
 BTN_CHECK = "📊 استعلام اشتراک"
 BTN_REFERRAL = "👥 معرفی به دوستان"
 BTN_SUPPORT = "☎️ پشتیبانی"
@@ -612,7 +612,7 @@ def calc_price(
     }
 
 
-PAYMENT_QUOTE_TTL = 48 * 3600
+PAYMENT_QUOTE_TTL = 24 * 3600
 
 
 def save_invoice(data: dict, *, card_base: int | None = None) -> str:
@@ -4044,11 +4044,19 @@ def show_receipt_requests(token: str, chat_id: int, user_id: int, page: int = 0,
         user_states[user_id] = state
         if quote["method"] == "card":
             amount = f"{quote['card_toman']:,} تومان"
-            instruction = "عکس رسید یا کد پیگیری بانکی را همینجا بفرستید."
+            instruction = "عکس رسید (مبلغ و کد پیگیری خوانا باشد) یا کد پیگیری بانکی را در همین چت بفرستید."
         else:
             amount = f"{state['usdt_amount']:.6f} USDT"
             instruction = "هش تراکنش تتر را همینجا بفرستید."
-        send_message(token, chat_id, f"📎 رسید پرداخت <code>#{key[-8:]}</code> · <b>{amount}</b>\n{instruction}\nاگر پرداخت کرده‌اید، دوباره واریز نکنید.")
+        send_message(
+            token, chat_id,
+            f"📎 <b>ارسال رسید پرداخت</b>\n\n"
+            f"شمارهٔ فاکتور: <code>#{key[-8:]}</code>\n"
+            f"مبلغ: <b>{amount}</b>\n\n"
+            f"{instruction}\n"
+            "مهلت ارسال رسید: ۲۴ ساعت از زمان صدور فاکتور.\n\n"
+            "⚠️ اگر مبلغ را واریز کرده‌اید، فقط رسید را بفرستید و دوباره پرداخت نکنید."
+        )
         return
 
     newest = sorted(requests.items(), key=lambda item: item[1]["ts"], reverse=True)
