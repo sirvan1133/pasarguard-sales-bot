@@ -377,7 +377,14 @@
     }
     .reseller-actions .btn { width: 100%; padding: 5px 3px; font-size: 10px; line-height: 1.4; }
     .reseller-finance .reseller-value { display: block; margin-top: 2px; }
-    .reseller-summary-line { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+    .reseller-finance > :nth-child(even) {
+      border-inline-start: 1px solid var(--card-border);
+      padding-inline-start: 8px;
+    }
+    .reseller-finance > :nth-child(n+3) {
+      border-top: 1px solid var(--card-border);
+      padding-top: 5px;
+    }
     #page-admin .reseller-management { padding: 10px; font-size: 12px; }
     #page-admin .reseller-management :is(.card-title, .reseller-card, .reseller-card .muted, .seg-btn) { font-size: 11px; }
     #page-admin .reseller-management .reseller-card { padding: 7px; gap: 4px; }
@@ -2579,7 +2586,7 @@
               <div class="muted">تعرفهٔ این نماینده به ازای هر گیگابایت · ${r.custom_price_per_gb ? 'ویژه' : 'پیش‌فرض'}<strong class="reseller-value">${rate}&nbsp;تومان</strong></div>
             </div>
             <div class="reseller-section" aria-label="کاربران و اشتراک‌ها">
-              <div class="muted reseller-summary-line"><span>اشتراک‌های ساخته‌شده توسط این نماینده <strong class="reseller-value">${format(r.accounts_created)}</strong></span><span>کل حجم فروخته‌شده <strong class="reseller-value">${format(r.total_gb_sold)}&nbsp;گیگابایت</strong></span></div>
+              <div class="muted reseller-finance"><span>اشتراک‌های ساخته‌شده توسط این نماینده <strong class="reseller-value">${format(r.accounts_created)}</strong></span><span>کل حجم فروخته‌شده <strong class="reseller-value">${format(r.total_gb_sold)}&nbsp;گیگابایت</strong></span></div>
               ${r.users_suspended ? `<div class="muted"><strong class="reseller-value">${format(r.suspended_count)}</strong> اشتراک تعلیق‌شده</div>` : ''}
               ${subBotLine}
             </div>
