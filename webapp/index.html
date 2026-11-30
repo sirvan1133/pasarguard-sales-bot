@@ -951,6 +951,44 @@
         </div>
       </div>
 
+      <div class="card">
+        <div class="admin-report-tabs" role="group" aria-label="بخش‌های گزارش مدیریت">
+          <button type="button" class="btn btn-sm" aria-controls="report-sales" aria-pressed="true" onclick="showAdminReport(this)">📊 فروش نماینده‌ها</button>
+          <button type="button" class="btn btn-sm" aria-controls="report-activity" aria-pressed="false" onclick="showAdminReport(this)">🧾 فعالیت ادمین‌ها</button>
+          <button type="button" class="btn btn-sm" aria-controls="report-revert" aria-pressed="false" onclick="showAdminReport(this)">🚫 لغو سفارش‌ها</button>
+        </div>
+        <section id="report-sales">
+        <div class="card-title"><span>📊 گزارش پلکانی فروش نماینده‌ها</span></div>
+        <div id="admSalesTree" class="report-stack" aria-live="polite" style="margin-bottom:12px"></div>
+        </section>
+        <section id="report-activity" hidden>
+        <div class="card-title"><span>🧾 فعالیت ثبت‌شدهٔ ادمین‌ها</span></div>
+        <div class="admin-report-tabs" role="group" aria-label="نوع فعالیت">
+          <button type="button" class="btn btn-sm" aria-pressed="true" onclick="selectActivityKind('admin', this)">صاحب ربات</button>
+          <button type="button" class="btn btn-sm" aria-pressed="false" onclick="selectActivityKind('regular', this)">نماینده‌های عادی</button>
+          <button type="button" class="btn btn-sm" aria-pressed="false" onclick="selectActivityKind('dedicated', this)">نماینده‌های اختصاصی</button>
+        </div>
+        <div id="resellerActivity" hidden>
+          <input id="activityQuery" type="search" placeholder="نام، آیدی یا نام ربات" aria-label="جست‌وجوی نماینده" oninput="renderActivityResellers(1)">
+          <div id="activityResellers" class="report-stack"></div>
+          <nav id="activityResellerPages" class="order-pages" aria-label="صفحه‌های نمایندگان"></nav>
+          <div id="activityDetails" class="report-stack" aria-live="polite"></div>
+        </div>
+        <div id="admActivity" class="report-stack"></div>
+        </section>
+        <section id="report-revert" hidden>
+        <div id="admFinanceReview" class="muted" style="margin-bottom:12px" hidden></div>
+        <div class="card-title"><span>🚫 لغو و برگشت سفارش‌های تاییدشده</span></div>
+        <div class="muted" style="font-size:11.5px;margin-bottom:8px;line-height:1.6">اگر سفارشی (مثل کارت‌به‌کارت) اشتباه تایید شده، با زدن «لغو سفارش» مبلغ آن از حسابداری و کیف پول درآمد کسر شده و سرویس یا شارژ مربوطه لغو می‌شود.</div>
+        <div class="admin-report-tabs order-kind-tabs" role="group" aria-label="نوع سفارش برای لغو">
+          <button type="button" class="btn btn-sm" id="admOrderPurchase" aria-pressed="true" onclick="selectOrderKind('purchase')">🛒 لغو خرید و تمدید</button>
+          <button type="button" class="btn btn-sm" id="admOrderTopup" aria-pressed="false" onclick="selectOrderKind('topup')">👛 لغو شارژ کیف پول</button>
+        </div>
+        <input id="admApprSearch" type="text" placeholder="🔍 جستجو با کد سفارش یا آیدی کاربر..." oninput="setApprovedOrderPage(1)" style="margin-bottom:8px" />
+        <div id="admApprOrdersList" class="muted">موردی نیست.</div>
+        <nav id="admOrderPages" class="order-pages" aria-label="صفحه‌های سفارش‌ها"></nav>
+        </section>
+      </div>
       <div class="card" data-master-only>
         <div class="card-title"><span>🗄 بکاپ، بازیابی و آپدیت ربات</span></div>
         <div class="btn-row" style="margin-bottom:8px">
@@ -999,44 +1037,6 @@
       <div class="card">
         <div class="card-title"><span>⏳ سفارش‌های در انتظار</span></div>
         <div id="admOrdersList" class="muted">موردی نیست.</div>
-      </div>
-      <div class="card">
-        <div class="admin-report-tabs" role="group" aria-label="بخش‌های گزارش مدیریت">
-          <button type="button" class="btn btn-sm" aria-controls="report-sales" aria-pressed="true" onclick="showAdminReport(this)">📊 فروش نماینده‌ها</button>
-          <button type="button" class="btn btn-sm" aria-controls="report-activity" aria-pressed="false" onclick="showAdminReport(this)">🧾 فعالیت ادمین‌ها</button>
-          <button type="button" class="btn btn-sm" aria-controls="report-revert" aria-pressed="false" onclick="showAdminReport(this)">🚫 لغو سفارش‌ها</button>
-        </div>
-        <section id="report-sales">
-        <div class="card-title"><span>📊 گزارش پلکانی فروش نماینده‌ها</span></div>
-        <div id="admSalesTree" class="report-stack" aria-live="polite" style="margin-bottom:12px"></div>
-        </section>
-        <section id="report-activity" hidden>
-        <div class="card-title"><span>🧾 فعالیت ثبت‌شدهٔ ادمین‌ها</span></div>
-        <div class="admin-report-tabs" role="group" aria-label="نوع فعالیت">
-          <button type="button" class="btn btn-sm" aria-pressed="true" onclick="selectActivityKind('admin', this)">صاحب ربات</button>
-          <button type="button" class="btn btn-sm" aria-pressed="false" onclick="selectActivityKind('regular', this)">نماینده‌های عادی</button>
-          <button type="button" class="btn btn-sm" aria-pressed="false" onclick="selectActivityKind('dedicated', this)">نماینده‌های اختصاصی</button>
-        </div>
-        <div id="resellerActivity" hidden>
-          <input id="activityQuery" type="search" placeholder="نام، آیدی یا نام ربات" aria-label="جست‌وجوی نماینده" oninput="renderActivityResellers(1)">
-          <div id="activityResellers" class="report-stack"></div>
-          <nav id="activityResellerPages" class="order-pages" aria-label="صفحه‌های نمایندگان"></nav>
-          <div id="activityDetails" class="report-stack" aria-live="polite"></div>
-        </div>
-        <div id="admActivity" class="report-stack"></div>
-        </section>
-        <section id="report-revert" hidden>
-        <div id="admFinanceReview" class="muted" style="margin-bottom:12px" hidden></div>
-        <div class="card-title"><span>🚫 لغو و برگشت سفارش‌های تاییدشده</span></div>
-        <div class="muted" style="font-size:11.5px;margin-bottom:8px;line-height:1.6">اگر سفارشی (مثل کارت‌به‌کارت) اشتباه تایید شده، با زدن «لغو سفارش» مبلغ آن از حسابداری و کیف پول درآمد کسر شده و سرویس یا شارژ مربوطه لغو می‌شود.</div>
-        <div class="admin-report-tabs order-kind-tabs" role="group" aria-label="نوع سفارش برای لغو">
-          <button type="button" class="btn btn-sm" id="admOrderPurchase" aria-pressed="true" onclick="selectOrderKind('purchase')">🛒 لغو خرید و تمدید</button>
-          <button type="button" class="btn btn-sm" id="admOrderTopup" aria-pressed="false" onclick="selectOrderKind('topup')">👛 لغو شارژ کیف پول</button>
-        </div>
-        <input id="admApprSearch" type="text" placeholder="🔍 جستجو با کد سفارش یا آیدی کاربر..." oninput="setApprovedOrderPage(1)" style="margin-bottom:8px" />
-        <div id="admApprOrdersList" class="muted">موردی نیست.</div>
-        <nav id="admOrderPages" class="order-pages" aria-label="صفحه‌های سفارش‌ها"></nav>
-        </section>
       </div>
       <div class="card">
         <div class="card-title"><span>🎫 تیکت‌های باز کاربران</span></div>
