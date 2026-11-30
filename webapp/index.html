@@ -329,6 +329,11 @@
     .admin-card-toggle[aria-expanded="true"]::after { content: "▴"; }
     #page-admin > .card:not(.admin-card-expanded) > .card-title { margin-bottom: 0; }
     .admin-card-content[hidden] { display: none; }
+    #page-admin .admin-queue { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .admin-queue .stat-box { display: grid; align-content: space-between; gap: 6px; padding: 10px; }
+    .admin-queue .lbl { font-weight: 700; }
+    .admin-queue #admPend { color: #fcd34d; }
+    .admin-queue #admUnanswered { color: #93c5fd; }
     #page-admin label,
     #page-admin .lbl,
     #page-admin .muted,
@@ -804,8 +809,9 @@
         <strong>🧪 پنل ادمین (حالت تست و نمایشی)</strong>
         <div class="muted" style="margin-top:4px">ارقام به‌صورت تصادفی نمایش داده می‌شوند و تغییر تنظیمات در حالت تست غیرفعال است.</div>
       </div>
-      <div class="stats-grid" style="grid-template-columns:1fr">
-        <div class="stat-box"><div class="lbl">⏳ سفارش در انتظار</div><div class="val" id="admPend">0</div></div>
+      <div class="stats-grid admin-queue">
+        <div class="stat-box"><div class="lbl">⏳ سفارش‌های در انتظار</div><div class="val" id="admPend">۰</div></div>
+        <div class="stat-box"><div class="lbl">🎫 تیکت‌های بی‌پاسخ</div><div class="val" id="admUnanswered">۰</div></div>
       </div>
       <div class="card">
         <div class="card-title"><span>⚙️ تنظیمات جامع پنل ادمین</span><button class="btn btn-sm" onclick="loadBootstrap()">🔄</button></div>
@@ -2137,7 +2143,9 @@
       }
       document.getElementById('admDemoBanner').style.display = usr.is_demo ? 'block' : 'none';
       document.getElementById('admTotal').innerText = `${(adm.reseller_total_toman || 0).toLocaleString()} تومان`;
-      document.getElementById('admPend').innerText = adm.pending_count || 0;
+      document.getElementById('admPend').textContent = Number(adm.pending_count || 0).toLocaleString('fa-IR');
+      const unanswered = adm.unanswered_ticket_count ?? (adm.open_tickets || []).filter(isTicketUnans).length;
+      document.getElementById('admUnanswered').textContent = Number(unanswered).toLocaleString('fa-IR');
       document.getElementById('admAppr').innerText = (adm.reseller_approved_count || 0).toLocaleString();
       const arcEl = document.getElementById('admActiveResCnt');
       const ircEl = document.getElementById('admInactiveResCnt');

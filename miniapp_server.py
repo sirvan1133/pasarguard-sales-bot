@@ -829,6 +829,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 adm_data = {
                     "users_count": len(bot.load_json(bot.USERS_PATH)),
                     "pending_count": len(pend_list),
+                    "unanswered_ticket_count": sum(
+                        1 for t in all_tks
+                        if t.get("status") not in ("closed", "answered")
+                        and (not t.get("messages") or t["messages"][-1].get("sender") != "admin")
+                    ),
                     "approved_orders": approved_orders,
                     "finance_review_orders": bot.finance_review_orders(all_orders),
                     "approved_count": user_appr_cnt + res_appr_cnt,
