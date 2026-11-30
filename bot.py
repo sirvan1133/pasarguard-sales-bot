@@ -22,6 +22,7 @@ import zipfile
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from collections.abc import Iterator
 from pathlib import Path
 
 from sales_common import safe_float as _safe_float
@@ -990,9 +991,10 @@ def create_panel_user(
     pay_method: str,
     hours: int | None = None,
     custom_prefix: str | None = None,
+    name_candidates: Iterator[str] | None = None,
 ) -> dict:
     if is_demo_mode(env):
-        uname = f"demo_{order_id.lower()}"
+        uname = next(name_candidates) if name_candidates is not None else f"demo_{order_id.lower()}"
         duration_sec = (hours * 3600) if hours is not None else (months * 30 * 86400)
         return {
             "username": uname,
@@ -1007,8 +1009,10 @@ def create_panel_user(
     duration_sec = (hours * 3600) if hours is not None else (months * 30 * 86400)
     expire = int(time.time()) + duration_sec
     base_uname = custom_prefix or f"u_{order_id.lower()}"
-    for attempt in range(3):
-        uname = base_uname if attempt == 0 else f"{base_uname}_{secrets.token_hex(2)}"
+    candidates = name_candidates if name_candidates is not None else (
+        base_uname if attempt == 0 else f"{base_uname}_{secrets.token_hex(2)}" for attempt in range(3)
+    )
+    for uname in candidates:
         payload = {
             "username": uname,
             "status": "active",
@@ -1019,7 +1023,7 @@ def create_panel_user(
         }
         try:
             res = panel_request(env, "/api/user", method="POST", body=payload)
-            is_tr = pay_method in ("trial", "trial_miniapp") or str(base_uname).startswith("trial")
+            is_tr = pay_method in ("trial", "trial_miniapp")
             if is_tr:
                 path = f"/api/user/{urllib.parse.quote(uname, safe='')}"
                 res = panel_request(env, path)
@@ -1069,7 +1073,23 @@ def batch_purchase_alias(brand: str, position: int, quantity: int) -> str:
     if not brand or quantity == 1:
         return brand
     suffix = f"_{position:02d}"
-    return brand[:48 - len(suffix)] + suffix
+    return brand[:48 - len(suffix)].rstrip("_") + suffix
+
+
+def branded_panel_names(brand: str, *, numbered: bool = False) -> Iterator[str] | None:
+    if not brand or not re.fullmatch(r"[A-Za-z0-9_]{1,48}", brand):
+        return None
+    base = re.sub(r"_+", "_", brand).rstrip("_")
+    if not base.strip("_"):
+        return None
+
+    def candidates():
+        if not numbered and len(base) >= 3:
+            yield base
+        for number in range(1, 1001):
+            yield batch_purchase_alias(base, number, 2)
+
+    return candidates()
 
 
 def get_default_purchase_alias(user_id: int) -> str:
@@ -3853,7 +3873,9 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
                 f"🔗 <b>لینک سابسکریپشن:</b>\n<code>{html.escape(full_sub)}</code>"
             )
         else:
-            u = create_panel_user(env, order_id, order["user_id"], order["gb"], order["months"], order["pay_method"])
+            brand = str(order.get("subscription_alias") or "")
+            u = create_panel_user(env, order_id, order["user_id"], order["gb"], order["months"], order["pay_method"],
+                                  name_candidates=branded_panel_names(brand))
             full_sub = normalize_sub_url(env, u.get("subscription_url") or "", is_trial=(order.get("type") == "trial"))
             uname = u["username"]
             caption = (
@@ -3893,6 +3915,8 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
         orders[order_id]["status"] = "approved"
         orders[order_id]["upstream_rates"] = upstream_rates
         orders[order_id]["panel_username"] = uname
+        if not target and order.get("subscription_alias"):
+            orders[order_id]["subscription_alias"] = uname
         orders[order_id]["sub_url"] = full_sub
         if target and order.get("renew_link_proof"):
             orders[order_id]["renewed_by_link"] = True
@@ -4542,7 +4566,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
         aliases = subscription_display_names(user_id, orders)
         for o in unique_subs[:8]:
             uname = o["panel_username"]
-            is_tr = o.get("type") == "trial" or str(uname).startswith("trial")
+            is_tr = o.get("type") == "trial" or (not o.get("type") and str(uname).startswith("trial"))
             sub = normalize_sub_url(env, o.get("sub_url", ""), is_trial=is_tr)
             kb = {
                 "inline_keyboard": [
@@ -5717,12 +5741,14 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         edit_message(token, chat_id, msg_id, f"⏳ در حال ساخت {cnt} اکانت...")
         created_items = []
         created_ok = 0
-        for position, oid in enumerate(order_ids, 1):
-            alias = batch_purchase_alias(str(inv.get("subscription_alias") or ""), position, cnt)
+        brand = str(inv.get("subscription_alias") or "")
+        names = branded_panel_names(brand, numbered=cnt > 1)
+        for oid in order_ids:
             pref = f"r_{str(user_id)[-4:]}_{oid.lower()}"
             try:
-                u = create_panel_user(env, oid, user_id, gb, months, "reseller_wallet", custom_prefix=pref)
+                u = create_panel_user(env, oid, user_id, gb, months, "reseller_wallet", custom_prefix=pref, name_candidates=names)
                 uname = u["username"]
+                alias = uname if brand else ""
                 full_sub = normalize_sub_url(env, u.get("subscription_url") or "")
                 with orders_lock:
                     orders = load_json(ORDERS_PATH)
@@ -5993,7 +6019,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         try:
             if action == "sub_revoke":
                 u = panel_request(env, f"/api/user/{urllib.parse.quote(uname)}/revoke_sub", method="POST")
-                is_tr = any(o.get("panel_username") == uname and o.get("type") == "trial" for o in orders.values()) or str(uname).startswith("trial")
+                is_tr = any(o.get("panel_username") == uname and (o.get("type") == "trial" or (not o.get("type") and str(uname).startswith("trial"))) for o in orders.values())
                 full_sub = normalize_sub_url(env, u.get("subscription_url") or "", is_trial=is_tr)
                 with orders_lock:
                     orders = load_json(ORDERS_PATH)
@@ -6028,7 +6054,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     user_id=user_id,
                 )
             else:
-                is_tr = any(o.get("panel_username") == uname and o.get("type") == "trial" for o in orders.values()) or str(uname).startswith("trial")
+                is_tr = any(o.get("panel_username") == uname and (o.get("type") == "trial" or (not o.get("type") and str(uname).startswith("trial"))) for o in orders.values())
                 full_sub = normalize_sub_url(env, u.get("subscription_url") or "", is_trial=is_tr)
                 send_qr_with_sub(
                     token,
@@ -6168,14 +6194,14 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     return
                 tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"در حال ساخت {qty} اشتراک"})
                 created = 0
-                for position, oid in enumerate(order_ids, 1):
-                    alias = batch_purchase_alias(purchase_alias, position, qty)
+                names = branded_panel_names(purchase_alias, numbered=True)
+                for oid in order_ids:
                     upstream_rates = []
                     ok_up, _ = charge_upstream_chain(DATA_DIR, gb, rates=upstream_rates)
                     if not ok_up:
                         break
                     try:
-                        user = create_panel_user(env, oid, user_id, gb, months, "wallet")
+                        user = create_panel_user(env, oid, user_id, gb, months, "wallet", name_candidates=names)
                     except Exception:
                         refund_upstream_chain(DATA_DIR, gb, rates=upstream_rates)
                         log.exception("Chat bulk order %s failed", oid)
@@ -6186,7 +6212,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                         orders = load_json(ORDERS_PATH)
                         orders[oid] = {
                             "id": oid, "type": "buy", "user_id": user_id, "gb": gb, "upstream_rates": upstream_rates,
-                            "subscription_alias": alias,
+                            "subscription_alias": username if purchase_alias else "",
                             "months": months, "pay_method": "wallet", "total_toman": unit_cost,
                             "status": "approved", "panel_username": username, "sub_url": sub_url,
                             "created_at": int(time.time()),
@@ -6194,7 +6220,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                         save_json(ORDERS_PATH, orders)
                     created += 1
                     send_purchase_subscription(token, chat_id, env, user_id, oid, username, sub_url,
-                                               gb, months, p, alias=alias)
+                                               gb, months, p, alias=username if purchase_alias else "")
                 if created < qty:
                     adjust_wallet_balance(user_id, (qty - created) * unit_cost, note=f"برگشت خرید گروهی #{inv_id}")
                 finish_coupon(coupon_code, user_id, inv_id, used=bool(created))
