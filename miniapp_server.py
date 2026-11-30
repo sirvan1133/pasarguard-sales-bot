@@ -381,6 +381,7 @@ def fetch_user_subs(env: dict[str, str], user_id: int) -> list[dict]:
         item = {
             "username": un,
             "alias": aliases.get(un, ""),
+            "is_trial": o.get("type") == "trial" or (not o.get("type") and str(un).startswith("trial")),
             "sub_url": sub_u,
             "renewed_by_link": bool(o.get("renewed_by_link")),
             "limit_gb": int(o.get("gb", 0)),
@@ -1722,8 +1723,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             created_items = []
             renewal_started = False
             try:
-                for position, oid in enumerate(order_ids, 1):
-                    alias = bot.batch_purchase_alias(purchase_alias, position, qty)
+                names = bot.branded_panel_names(purchase_alias, numbered=qty > 1)
+                for oid in order_ids:
+                    alias = ""
                     if target_un:
                         with bot.orders_lock:
                             orders = bot.load_json(bot.ORDERS_PATH)
@@ -1743,8 +1745,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         sub_url = bot.normalize_sub_url(env, pu.get("subscription_url") or "")
                         uname = target_un
                     else:
-                        pu = bot.create_panel_user(env, oid, uid, gb, months, "wallet_miniapp")
+                        pu = bot.create_panel_user(env, oid, uid, gb, months, "wallet_miniapp", name_candidates=names)
                         uname = pu["username"]
+                        alias = uname if purchase_alias else ""
                         sub_url = bot.normalize_sub_url(env, pu.get("subscription_url") or "")
                     with bot.orders_lock:
                         orders = bot.load_json(bot.ORDERS_PATH)
@@ -2055,7 +2058,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             pu = bot.renew_panel_user(env, target_un, gb, months, actor=str(u.get("username") or ""), start_fresh=start_fresh)
                             uname, sub_url = target_un, bot.normalize_sub_url(env, pu.get("subscription_url") or "")
                         else:
-                            pu = bot.create_panel_user(env, oid, uid, gb, months, "usdt_miniapp")
+                            pu = bot.create_panel_user(env, oid, uid, gb, months, "usdt_miniapp", name_candidates=bot.branded_panel_names(purchase_alias))
                             uname, sub_url = pu["username"], bot.normalize_sub_url(env, pu.get("subscription_url") or "")
                     except bot.RenewalCooldownError as e:
                         bot.refund_upstream_chain(bot.DATA_DIR, gb, note=f"برگشت تمدید تکراری تتر #{oid}", rates=upstream_rates)
@@ -2075,6 +2078,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     with bot.orders_lock:
                         orders = bot.load_json(bot.ORDERS_PATH)
                         orders[oid].update(status="approved", panel_username=uname, sub_url=sub_url, upstream_rates=upstream_rates)
+                        if purchase_alias:
+                            orders[oid]["subscription_alias"] = uname
                         bot.save_json(bot.ORDERS_PATH, orders)
                     if rev_owner and str(uid) != str(rev_owner):
                         bot.add_sales_wallet_balance(rev_owner, int(p["total_toman"]), note=f"فروش تتر مینی‌اپ #{oid} ({uname})", exclude_order_id=oid)
@@ -2282,7 +2287,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             sub_u = str(pu.get("subscription_url") or "").strip()
             panel_dom = str(bot.get_panel_config(env).get("panel_url") or "").strip().rstrip("/")
             trial_dom = str(bot.get_settings(env).get("trial_sub_domain") or "").strip().rstrip("/")
-            is_trial = any(o.get("type") == "trial" for o in matched) or uname.startswith("trial")
+            is_trial = any(o.get("type") == "trial" or (not o.get("type") and uname.startswith("trial")) for o in matched)
             if sub_u.startswith("/"):
                 base_u = trial_dom if (is_trial and trial_dom) else panel_dom
                 if base_u:

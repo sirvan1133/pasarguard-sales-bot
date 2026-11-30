@@ -718,8 +718,8 @@
             </div>
           </fieldset>
           <div id="purchaseAliasFields" hidden>
-            <label for="purchaseAlias">حروف انگلیسی و عدد (فاصله به _ تبدیل می‌شود)</label>
-            <input id="purchaseAlias" type="text" maxlength="48" dir="ltr" placeholder="مثلاً نام یا برند خودتان" onblur="this.value = this.value.trim().replace(/\s+/g, '_')">
+            <label for="purchaseAlias">حروف انگلیسی و عدد (fast vpn → fast_vpn)</label>
+            <input id="purchaseAlias" type="text" maxlength="48" dir="ltr" placeholder="fast vpn" onblur="this.value = this.value.trim().replace(/\s+/g, '_')">
             <button type="button" class="btn btn-sm" aria-label="ذخیره به‌عنوان نام پیش‌فرض" onclick="savePurchaseDefault(this)">📌 پیش‌فرض</button>
           </div>
           <div id="purchaseDefaultInfo" class="muted" hidden>
@@ -1997,7 +1997,7 @@
               <button class="btn btn-sm" onclick="startRenew('${s.username}')">🔄 تمدید</button>
               <button class="btn btn-sm" type="button" onclick="editSubscriptionAlias(${index})">✏️ نام دلخواه</button>
               <button class="btn btn-sm" onclick="revokeSub('${s.username}')">🔑 تغییر ساب</button>
-              ${state.isReseller && Number(s.used_gb || 0) <= 1 && !String(s.username || '').startsWith('trial') ? `<button class="btn btn-danger btn-sm" onclick="deleteResellerSub('${s.username}')">🗑 حذف و برگشت وجه</button>` : ''}
+              ${state.isReseller && Number(s.used_gb || 0) <= 1 && !s.is_trial ? `<button class="btn btn-danger btn-sm" onclick="deleteResellerSub('${s.username}')">🗑 حذف و برگشت وجه</button>` : ''}
             </div>
             ${s.sub_url ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
               <button class="btn btn-sm" style="width:100%;font-size:11.5px;gap:6px" onclick="importSub('hiddify','${s.sub_url}')">
