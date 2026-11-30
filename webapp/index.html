@@ -1837,6 +1837,43 @@
       resellerSubsPage = page;
       renderSubs();
     }
+    function editSubscriptionAlias(index) {
+      const sub = state.subs[index];
+      const current = document.getElementById('sub-alias-form');
+      if (current) current.remove();
+      if (!sub) return;
+      const button = document.querySelector(`#subsList [onclick="editSubscriptionAlias(${index})"]`);
+      const form = document.createElement('form');
+      form.id = 'sub-alias-form';
+      form.className = 'btn-row';
+      const input = document.createElement('input');
+      input.value = sub.alias || '';
+      input.maxLength = 48;
+      input.placeholder = 'نام دلخواه اشتراک';
+      input.setAttribute('aria-label', input.placeholder);
+      const save = document.createElement('button');
+      save.className = 'btn btn-sm btn-primary';
+      save.textContent = 'ذخیره';
+      form.append(input, save);
+      button.parentElement.after(form);
+      input.focus();
+      form.onsubmit = async event => {
+        event.preventDefault();
+        if (save.disabled) return;
+        save.disabled = true;
+        try {
+          const result = await api('subscription_alias', 'POST', {username: sub.username, alias: input.value});
+          sub.alias = result.alias;
+          renderSubs();
+          showToast(result.alias ? 'نام دلخواه ذخیره شد.' : 'نام دلخواه حذف شد.');
+        } catch (error) {
+          showToast(error.message);
+        } finally {
+          save.disabled = false;
+        }
+      };
+    }
+
     function renderSubs() {
       const box = document.getElementById('subsList');
       const search = document.getElementById('resellerSubSearch');
@@ -1846,7 +1883,7 @@
       const query = state.isReseller ? document.getElementById('resellerSubQuery').value.trim().toLowerCase() : '';
       let rows = state.subs.map((sub, index) => ({ sub, index }));
       if (state.isReseller) {
-        rows = rows.filter(({sub}) => String(sub.username || '').toLowerCase().includes(query));
+        rows = rows.filter(({sub}) => [sub.username, sub.alias].some(value => String(value || '').toLowerCase().includes(query)));
         const pageCount = Math.max(1, Math.ceil(rows.length / 20));
         resellerSubsPage = Math.min(pageCount, Math.max(1, resellerSubsPage));
         const offset = (resellerSubsPage - 1) * 20;
@@ -1868,14 +1905,15 @@
         return;
       }
       box.innerHTML = rows.map(({sub: s, index}) => {
+        const displayName = ticketText(s.alias || s.username);
         const pct = s.limit_gb > 0 ? Math.min(100, Math.round((s.used_gb / s.limit_gb) * 100)) : 0;
         const stBadge = s.status === 'active' ? '<span class="badge b-open">فعال</span>' : `<span class="badge b-closed">${s.status || 'نامشخص'}</span>`;
         return `
           ${state.isReseller
-            ? `<details class="stat-box reseller-sub"><summary><strong dir="auto">🆔 ${s.username}</strong> ${stBadge}</summary><div class="reseller-sub-body">`
+            ? `<details class="stat-box reseller-sub"><summary><strong dir="auto">🆔 ${displayName}</strong> ${stBadge}</summary><div class="reseller-sub-body">`
             : `<div class="stat-box" style="margin-bottom:10px">
             <div style="display:flex;justify-content:space-between;align-items:center">
-              <strong>🆔 ${s.username}</strong> ${stBadge}
+              <strong>🆔 ${displayName}</strong> ${stBadge}
             </div>`}
             <div class="muted" style="margin-top:6px;line-height:1.7">
               <div>📦 مصرف: <strong>${s.used_gb}</strong> از <strong>${s.limit_gb || '∞'} GB</strong> (${pct}٪) | باقی‌مانده: <strong>${s.limit_gb ? (s.rem_gb ?? Math.max(0, (s.limit_gb - s.used_gb)).toFixed(2)) + ' GB' : '∞'}</strong></div>
@@ -1885,6 +1923,7 @@
             <div class="btn-row" style="margin-top:8px">
               <button class="btn btn-sm btn-primary" onclick="openQr(${index})" ${s.sub_url ? '' : 'disabled'}>📱 QR و لینک</button>
               <button class="btn btn-sm" onclick="startRenew('${s.username}')">🔄 تمدید</button>
+              <button class="btn btn-sm" type="button" onclick="editSubscriptionAlias(${index})">✏️ نام دلخواه</button>
               <button class="btn btn-sm" onclick="revokeSub('${s.username}')">🔑 تغییر ساب</button>
               ${state.isReseller && Number(s.used_gb || 0) <= 1 && !String(s.username || '').startsWith('trial') ? `<button class="btn btn-danger btn-sm" onclick="deleteResellerSub('${s.username}')">🗑 حذف و برگشت وجه</button>` : ''}
             </div>

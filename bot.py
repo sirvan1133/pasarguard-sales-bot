@@ -1041,6 +1041,26 @@ def owns_subscription(orders: dict, user_id: int, username: str) -> bool:
     )
 
 
+def set_subscription_alias(user_id: int, username: str, alias: str) -> str:
+    alias = " ".join(alias.split())
+    if len(alias) > 48 or any(ord(char) < 32 or char in "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069" for char in alias):
+        raise ValueError("نام دلخواه باید حداکثر ۴۸ کاراکتر باشد.")
+    with orders_lock:
+        orders = load_json(ORDERS_PATH)
+        if not any(str(order.get("user_id")) == str(user_id) and order.get("status") == "approved"
+                   and order.get("panel_username") == username for order in orders.values()):
+            raise ValueError("اشتراک در سرویس‌های شما پیدا نشد.")
+        with users_file_lock(USERS_PATH):
+            users = load_json(USERS_PATH)
+            aliases = users.setdefault(str(user_id), {}).setdefault("subscription_aliases", {})
+            if alias:
+                aliases[username] = alias
+            else:
+                aliases.pop(username, None)
+            save_json(USERS_PATH, users)
+    return alias
+
+
 def resolve_user_for_renew(env: dict[str, str], text: str) -> dict:
     if is_demo_mode(env):
         return {
@@ -4443,6 +4463,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 seen_u.add(un)
                 unique_subs.append(o)
         send_message(token, chat_id, "📦 <b>اشتراک‌های شما:</b>\nبرای مشاهدهٔ وضعیت لحظه‌ای، دریافت QR یا تمدید هر اشتراک روی دکمه‌های زیرش بزنید:", env=env, user_id=user_id)
+        aliases = load_json(USERS_PATH).get(str(user_id), {}).get("subscription_aliases", {})
         for o in unique_subs[:8]:
             uname = o["panel_username"]
             is_tr = o.get("type") == "trial" or str(uname).startswith("trial")
@@ -4457,12 +4478,15 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                         {"text": "🔄 تمدید", "callback_data": f"ren_pick:{uname}"},
                         {"text": "🔑 تغییر لینک ساب", "callback_data": f"sub_revoke:{uname}"},
                     ],
+                    [{"text": "✏️ نام دلخواه", "callback_data": f"sub_alias:{uname}"}],
                 ]
             }
+            alias = aliases.get(uname)
+            heading = f"🏷 <b>{html.escape(alias)}</b>\n" if alias else ""
             send_message(
                 token,
                 chat_id,
-                f"🆔 <code>{html.escape(uname)}</code> ({o['gb']}GB / {o['months']} ماه)\n<code>{html.escape(sub)}</code>",
+                f"{heading}🆔 <code>{html.escape(uname)}</code> ({o['gb']}GB / {o['months']} ماه)\n<code>{html.escape(sub)}</code>",
                 reply_markup=kb,
             )
         return
@@ -4538,6 +4562,16 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             target_username = st.get("target_username", "")
             user_states.pop(user_id, None)
             show_invoice(token, chat_id, gb, months, env=env, target_username=target_username)
+            return
+
+        if step == "await_subscription_alias":
+            try:
+                alias = set_subscription_alias(user_id, st["username"], "" if t == "-" else t)
+            except ValueError as error:
+                send_message(token, chat_id, html.escape(str(error)))
+                return
+            user_states.pop(user_id, None)
+            send_message(token, chat_id, f"✅ نام اشتراک ذخیره شد: <b>{html.escape(alias)}</b>" if alias else "✅ نام دلخواه حذف شد.")
             return
 
         if step == "await_receipt":
@@ -5816,6 +5850,14 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         edit_message(token, chat_id, msg_id, txt, reply_markup={"inline_keyboard": [[
             {"text": BTN_SEND_RECEIPT, "callback_data": f"receipt:pick:{payment_ref}", "style": "primary"},
         ]]})
+        return
+
+    if data.startswith("sub_alias:"):
+        username = data.split(":", 1)[1]
+        user_states[user_id] = {"step": "await_subscription_alias", "username": username}
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        send_message(token, chat_id, "✏️ نام دلخواه این اشتراک را بفرستید. برای حذف نام، یک خط تیره (-) بفرستید.",
+                     reply_markup={"inline_keyboard": [[{"text": "بازگشت به منو", "callback_data": "home_back"}]]})
         return
 
     if data.startswith("sub_status:") or data.startswith("sub_qr:") or data.startswith("sub_revoke:"):

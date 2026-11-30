@@ -357,6 +357,7 @@ def notify_admins_ticket(env: dict[str, str], ticket: dict, message_text: str, i
 
 
 def fetch_user_subs(env: dict[str, str], user_id: int) -> list[dict]:
+    aliases = bot.load_json(bot.USERS_PATH).get(str(user_id), {}).get("subscription_aliases", {})
     orders = bot.load_json(bot.ORDERS_PATH)
     mine = [o for o in orders.values() if o.get("user_id") == user_id and o.get("status") == "approved" and o.get("panel_username")]
     seen = set()
@@ -378,6 +379,7 @@ def fetch_user_subs(env: dict[str, str], user_id: int) -> list[dict]:
             sub_u = re.sub(r"^https?://[^/]+", trial_dom, sub_u)
         item = {
             "username": un,
+            "alias": aliases.get(un, ""),
             "sub_url": sub_u,
             "renewed_by_link": bool(o.get("renewed_by_link")),
             "limit_gb": int(o.get("gb", 0)),
@@ -1840,6 +1842,16 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             }, card_base=amount if method == "card" else None)
             return self._send_json(200, {"quote_id": quote_id, "card_toman": invoice.get("card_toman"),
                                          "usdt_amount": invoice["usdt_amount"], "usdt_rate": rate})
+
+        if path == "/vpnapp/api/subscription_alias":
+            username, alias = body.get("username"), body.get("alias")
+            if not isinstance(username, str) or not username or not isinstance(alias, str):
+                return self._send_json(400, {"error": "نام اشتراک نامعتبر است"})
+            try:
+                alias = bot.set_subscription_alias(uid, username, alias)
+            except ValueError as error:
+                return self._send_json(400, {"error": str(error)})
+            return self._send_json(200, {"alias": alias})
 
         if path == "/vpnapp/api/receipt_requests":
             cutoff = time.time() - bot.PAYMENT_QUOTE_TTL
