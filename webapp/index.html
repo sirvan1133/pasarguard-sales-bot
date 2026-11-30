@@ -2569,7 +2569,7 @@
             ? `<div class="muted">ربات اختصاصی این نماینده: <b dir="ltr">@${safeSubU}</b> · کاربران ربات اختصاصی: <strong class="reseller-value">${format(r.sub_bot_users_count)}</strong> کاربر</div>
                <div class="muted">فروش ربات اختصاصی (سفارش‌های تاییدشدهٔ مشتریان آن ربات): <strong class="reseller-value">${format(r.sub_bot_sales_toman)}</strong> تومان</div>`
             : '';
-          return `<details class="stat-box reseller-card reseller-sub">
+          return `<details class="stat-box reseller-card reseller-sub" data-reseller-id="${Number(r.user_id)}">
             <summary><strong dir="ltr">${Number(r.user_id)}</strong><span class="muted">${safeU ? `<bdi dir="ltr">@${safeU}</bdi>` : 'بدون نام کاربری'}</span></summary>
             <div class="reseller-sub-body">
             <div class="reseller-section reseller-finance" aria-label="حساب مالی">
@@ -2603,8 +2603,12 @@
         const page = resellerPages[tab] = Math.min(resellerPages[tab], last);
         const list = document.getElementById(listId);
         const pager = document.getElementById(pagerId);
+        const openIds = new Set([...list.querySelectorAll('details[open][data-reseller-id]')].map(card => card.dataset.resellerId));
         list.innerHTML = rows.slice((page - 1) * 10, page * 10).map(row => renderCard(row, tab === 'deleted')).join('')
           || (q ? 'نتیجه‌ای یافت نشد.' : 'نماینده‌ای در این بخش نیست.');
+        for (const card of list.querySelectorAll('details[data-reseller-id]')) {
+          card.open = openIds.has(card.dataset.resellerId);
+        }
         pager.replaceChildren();
         if (last === 1) continue;
         const numbers = [...new Set([1, page - 1, page, page + 1, page === 1 ? 3 : page, last])]
