@@ -96,7 +96,7 @@ rate_cache: dict = {"ts": 0.0, "rate": 0}
 panel_lock = threading.Lock()
 panel_token_cache: dict = {"token": "", "ts": 0.0}
 user_states: dict[int, dict] = {}
-chat_renew_link_proofs: dict[int, tuple[str, str, float]] = {}
+chat_renew_link_proofs: dict[int, tuple[str, str, float, dict]] = {}
 bot_info_cache: dict = {"username": ""}
 
 BTN_BUY = "🔐 خرید اشتراک"
@@ -2658,15 +2658,21 @@ def show_invoice(
     p["usdt_amount"] = quoted_usdt
     title = f"🔄 <b>پیش‌فاکتور تمدید ({html.escape(target_username)})</b>" if is_renew else "🧾 <b>پیش‌فاکتور اشتراک جدید</b>"
     if is_renew:
+        preview_user = None
         try:
             proof = str((get_invoice(inv_id) or {}).get("renew_link_proof") or "")
             if can_renew_subscription(env, chat_id, target_username, proof):
-                preview = renewal_preview(panel_request(env, f"/api/user/{urllib.parse.quote(target_username, safe='')}"), gb, months)
-                title += "\n\n" + html.escape(preview)
-            else:
-                title += "\nبرای نمایش حجم و اعتبار، لینک معتبر اشتراک را دوباره وارد کنید."
+                preview_user = panel_request(env, f"/api/user/{urllib.parse.quote(target_username, safe='')}")
         except Exception:
-            title += "\nاطلاعات فعلی اشتراک موقتاً در دسترس نیست."
+            pass
+        snapshot = chat_renew_link_proofs.get(chat_id)
+        if preview_user is None and snapshot and snapshot[0] == target_username and snapshot[2] > time.monotonic():
+            preview_user = snapshot[3]
+            title += "\nبر اساس آخرین استعلام این لینک:"
+        if preview_user is not None:
+            title += "\n\n" + html.escape(renewal_preview(preview_user, gb, months))
+        else:
+            title += "\nاطلاعات فعلی اشتراک در دسترس نیست. لینک ساب را دوباره وارد کنید."
     disc_lines = []
     if is_renew and p["discount_pct"] > 0:
         disc_lines.append(f"🎁 تخفیف تمدید: <b>{p['discount_pct']}٪</b>")
@@ -3537,7 +3543,8 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 chat_renew_link_proofs.pop(user_id, None)
                 u, proof = validate_renewal_link(env, t)
                 uname = u["username"]
-                chat_renew_link_proofs[user_id] = (uname, proof, time.monotonic() + PAYMENT_QUOTE_TTL)
+                snapshot = {key: u.get(key) for key in ("data_limit", "used_traffic", "expire")}
+                chat_renew_link_proofs[user_id] = (uname, proof, time.monotonic() + PAYMENT_QUOTE_TTL, snapshot)
                 user_states[user_id] = {"step": "renew_selected", "target_username": uname}
                 send_message(
                     token,
