@@ -930,12 +930,14 @@
           <div class="seg-btn active" id="admResTabBtnActive" onclick="setResTab('active')">💼 مدیریت نمایندگان</div>
           <div class="seg-btn" id="admResTabBtnDeleted" onclick="setResTab('deleted')">♻️ نمایندگان حذف‌شده (بازگردانی)</div>
         </div>
-        <input id="admResSearch" type="text" placeholder="🔍 جستجوی نماینده با آیدی یا @یوزرنیم..." oninput="renderResellersTabs()" style="margin-bottom:8px" />
+        <input id="admResSearch" type="text" placeholder="🔍 جستجوی نماینده با آیدی یا @یوزرنیم..." oninput="resetResellerPages()" style="margin-bottom:8px" />
         <div id="admResTabActive">
           <div id="admResellersList" class="muted">نماینده‌ای ثبت نشده است.</div>
+          <nav id="admResellerPages" class="order-pages" aria-label="صفحه‌های نمایندگان فعال"></nav>
         </div>
         <div id="admResTabDeleted" style="display:none">
           <div id="admInactiveResellersList" class="muted">نماینده حذف‌شده‌ای وجود ندارد.</div>
+          <nav id="admInactiveResellerPages" class="order-pages" aria-label="صفحه‌های نمایندگان حذف‌شده"></nav>
         </div>
       </div>
 
@@ -2396,6 +2398,11 @@
         <button class="btn btn-success btn-sm" onclick="admResellerUsersStatus('${uid}', 'active')">✅ فعال‌سازی کاربران</button>`;
     }
 
+    const resellerPages = {active: 1, deleted: 1};
+    function resetResellerPages() {
+      resellerPages.active = resellerPages.deleted = 1;
+      renderResellersTabs();
+    }
     function renderResellersTabs() {
       const q = (document.getElementById('admResSearch')?.value || '').trim().toLowerCase().replace(/^@/, '');
       const actAll = state.admActiveResellers || [];
@@ -2412,8 +2419,6 @@
           || String(r.sub_bot_username || '').toLowerCase().includes(q);
       };
 
-      const actFiltered = actAll.filter(matchFn);
-      const actShown = q ? actFiltered : actFiltered.slice(0, 5);
       const renderCard = (r, deleted = false) => {
           const safeU = String(r.username || '').replace(/[<>&"]/g, '');
           const safeSubU = String(r.sub_bot_username || '').replace(/[<>&"]/g, '');
@@ -2424,8 +2429,9 @@
             ? `<div class="muted">ربات <b dir="ltr">@${safeSubU}</b> · <strong class="reseller-value">${format(r.sub_bot_users_count)}</strong> کاربر</div>
                <div class="muted">فروش ربات <strong class="reseller-value">${format(r.sub_bot_sales_toman)}</strong> تومان</div>`
             : '';
-          return `<div class="stat-box reseller-card">
-            <div><strong dir="ltr">${Number(r.user_id)}</strong><span class="muted">${uname}</span></div>
+          return `<details class="stat-box reseller-card reseller-sub">
+            <summary><strong dir="ltr">${Number(r.user_id)}</strong><span class="muted">${uname || 'بدون نام کاربری'}</span></summary>
+            <div class="reseller-sub-body">
             <div class="reseller-section reseller-finance" aria-label="حساب مالی">
               <div class="muted">موجودی <br><strong class="reseller-value">${format(r.balance)}</strong> تومان</div>
               <div class="muted">کل شارژ تأییدشده <br><strong class="reseller-value">${format(r.topup_toman)}</strong> تومان</div>
@@ -2443,26 +2449,34 @@
                 ? `<button class="btn btn-success btn-sm" onclick="admRestoreReseller(${Number(r.user_id)}, '${r.custom_price_per_gb ? Number(r.custom_price_per_gb) : ''}')">♻️ بازگردانی</button>`
                 : `<button class="btn btn-danger btn-sm" onclick="admDelReseller(${Number(r.user_id)})">لغو نمایندگی</button>`}
             </div>
-          </div>`;
+            </div>
+          </details>`;
       };
-      const rBox = document.getElementById('admResellersList');
-      if (rBox) {
-        let html = actShown.length ? actShown.map(r => renderCard(r)).join('') : `<div class="muted">${q ? 'نتیجه‌ای یافت نشد.' : 'نماینده‌ای ثبت نشده است.'}</div>`;
-        if (!q && actFiltered.length > 5) {
-          html += `<div class="muted" style="font-size:11.5px;text-align:center;margin-top:4px">نمایش ۵ نماینده از ${actFiltered.length} — برای مشاهده بقیه جستجو کنید</div>`;
+      for (const [tab, all, listId, pagerId] of [
+        ['active', actAll, 'admResellersList', 'admResellerPages'],
+        ['deleted', delAll, 'admInactiveResellersList', 'admInactiveResellerPages'],
+      ]) {
+        const rows = all.filter(matchFn);
+        const last = Math.max(1, Math.ceil(rows.length / 10));
+        const page = resellerPages[tab] = Math.min(resellerPages[tab], last);
+        const list = document.getElementById(listId);
+        const pager = document.getElementById(pagerId);
+        list.innerHTML = rows.slice((page - 1) * 10, page * 10).map(row => renderCard(row, tab === 'deleted')).join('')
+          || (q ? 'نتیجه‌ای یافت نشد.' : 'نماینده‌ای در این بخش نیست.');
+        pager.replaceChildren();
+        if (last === 1) continue;
+        const numbers = [...new Set([1, page - 1, page, page + 1, page === 1 ? 3 : page, last])]
+          .filter(number => number >= 1 && number <= last).sort((a,b) => a-b);
+        for (const [index, number] of numbers.entries()) {
+          if (index && number - numbers[index - 1] > 1) appendReportText(pager, 'span', '…');
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'btn btn-sm';
+          button.textContent = number.toLocaleString('fa-IR');
+          if (number === page) button.setAttribute('aria-current', 'page');
+          button.onclick = () => { resellerPages[tab] = number; renderResellersTabs(); list.scrollIntoView({block: 'nearest'}); };
+          pager.append(button);
         }
-        rBox.innerHTML = html;
-      }
-
-      const delFiltered = delAll.filter(matchFn);
-      const delShown = q ? delFiltered : delFiltered.slice(0, 5);
-      const irBox = document.getElementById('admInactiveResellersList');
-      if (irBox) {
-        let html = delShown.length ? delShown.map(r => renderCard(r, true)).join('') : `<div class="muted">${q ? 'نتیجه‌ای یافت نشد.' : 'نماینده حذف‌شده‌ای وجود ندارد.'}</div>`;
-        if (!q && delFiltered.length > 5) {
-          html += `<div class="muted" style="font-size:11.5px;text-align:center;margin-top:4px">نمایش ۵ مورد از ${delFiltered.length} — برای مشاهده بقیه جستجو کنید</div>`;
-        }
-        irBox.innerHTML = html;
       }
       setResTab(state.admResTab || 'active');
     }
