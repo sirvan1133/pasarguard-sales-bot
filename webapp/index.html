@@ -701,13 +701,18 @@
           <fieldset class="renew-mode" onchange="document.getElementById('purchaseAliasFields').hidden = !document.getElementById('purchaseAliasCustom').checked; closePayBox()">
             <legend>🏷 نام سرویس</legend>
             <div class="renew-mode-options">
-              <label><input type="radio" name="purchaseAliasMode" value="auto" checked><span>خودکار</span></label>
+              <label><input type="radio" name="purchaseAliasMode" id="purchaseAliasAuto" value="auto" checked><span>خودکار</span></label>
               <label><input type="radio" name="purchaseAliasMode" id="purchaseAliasCustom" value="custom"><span>دلخواه</span></label>
             </div>
           </fieldset>
           <div id="purchaseAliasFields" hidden>
             <label for="purchaseAlias">حروف انگلیسی و عدد (فاصله به _ تبدیل می‌شود)</label>
             <input id="purchaseAlias" type="text" maxlength="48" dir="ltr" placeholder="مثلاً نام یا برند خودتان" onblur="this.value = this.value.trim().replace(/\s+/g, '_')">
+            <button type="button" class="btn btn-sm" onclick="savePurchaseDefault(this)">📌 ذخیره به‌عنوان نام پیش‌فرض</button>
+          </div>
+          <div id="purchaseDefaultInfo" class="muted" hidden>
+            <span id="purchaseDefaultLabel"></span>
+            <button type="button" class="btn btn-sm" onclick="savePurchaseDefault(this, true)">حذف پیش‌فرض</button>
           </div>
         </div>
         <div id="shopCouponEntry" hidden>
@@ -1272,6 +1277,8 @@
       try {
         const d = await api('bootstrap');
         if (curTab === 'home') void refreshReceiptAvailability();
+        const defaultAlias = d.default_purchase_alias || '';
+        renderPurchaseDefault(defaultAlias, defaultAlias !== savedPurchaseDefault);
         state.user = d.user; state.settings = d.settings; state.payment = d.payment || {}; state.subs = d.subs || []; state.tickets = d.tickets || [];
         document.getElementById('uName').innerText = d.user.first_name || 'کاربر گرامی';
         const initLetter = (d.user.first_name || 'V')[0].toUpperCase();
@@ -1485,6 +1492,34 @@
       } catch (e) {
         if (request === priceRequest) showToast('⚠️ ' + (e instanceof TypeError
           ? 'ارتباط برای دریافت قیمت قطع شد. دوباره روی اعمال بزنید.' : e.message));
+      }
+    }
+
+    let savedPurchaseDefault = '';
+
+    function renderPurchaseDefault(alias, fill = false) {
+      savedPurchaseDefault = alias;
+      if (fill && alias) {
+        document.getElementById('purchaseAliasCustom').checked = true;
+        document.getElementById('purchaseAlias').value = alias;
+        document.getElementById('purchaseAliasFields').hidden = false;
+      }
+      document.getElementById('purchaseDefaultInfo').hidden = !alias;
+      document.getElementById('purchaseDefaultLabel').textContent = alias ? 'نام پیش‌فرض: ' + alias : '';
+    }
+
+    async function savePurchaseDefault(button, clear = false) {
+      button.disabled = true;
+      try {
+        const alias = clear ? '' : purchaseAliasValue();
+        if (!clear && !alias) return;
+        const result = await api('default_purchase_alias', 'POST', {alias});
+        renderPurchaseDefault(result.alias);
+        showToast(result.alias ? 'نام پیش‌فرض ذخیره شد.' : 'نام پیش‌فرض حذف شد.');
+      } catch (error) {
+        showToast(error.message);
+      } finally {
+        button.disabled = false;
       }
     }
 

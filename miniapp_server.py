@@ -969,6 +969,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     {**e, "time_text": fmt_ts(int(e.get("ts") or 0))}
                     for e in reversed(bot.load_json(bot.LEDGER_PATH).get(str(uid), [])[-20:])
                 ],
+                "default_purchase_alias": bot.get_default_purchase_alias(uid),
                 "sales_ledger": [
                     {**e, "time_text": fmt_ts(int(e.get("ts") or 0))}
                     for e in reversed(bot.load_json(bot.LEDGER_PATH).get(f"sales_{uid}", []))
@@ -1853,6 +1854,15 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             }, card_base=amount if method == "card" else None)
             return self._send_json(200, {"quote_id": quote_id, "card_toman": invoice.get("card_toman"),
                                          "usdt_amount": invoice["usdt_amount"], "usdt_rate": rate})
+
+        if path == "/vpnapp/api/default_purchase_alias":
+            alias = body.get("alias")
+            if not isinstance(alias, str):
+                return self._send_json(400, {"error": "نام پیش‌فرض نامعتبر است"})
+            try:
+                return self._send_json(200, {"alias": bot.set_default_purchase_alias(uid, alias)})
+            except ValueError as error:
+                return self._send_json(400, {"error": str(error)})
 
         if path == "/vpnapp/api/subscription_alias":
             username, alias = body.get("username"), body.get("alias")

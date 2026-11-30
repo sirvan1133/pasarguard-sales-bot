@@ -1055,6 +1055,23 @@ def normalize_purchase_alias(value: str) -> str:
     return alias
 
 
+def get_default_purchase_alias(user_id: int) -> str:
+    return str(load_json(USERS_PATH).get(str(user_id), {}).get("default_purchase_alias") or "")
+
+
+def set_default_purchase_alias(user_id: int, value: str) -> str:
+    alias = normalize_purchase_alias(value)
+    with users_file_lock(USERS_PATH):
+        users = load_json(USERS_PATH)
+        user = users.setdefault(str(user_id), {})
+        if alias:
+            user["default_purchase_alias"] = alias
+        else:
+            user.pop("default_purchase_alias", None)
+        save_json(USERS_PATH, users)
+    return alias
+
+
 def subscription_display_names(user_id: int, orders: dict) -> dict:
     names = {order["panel_username"]: order["subscription_alias"]
              for order in orders.values() if str(order.get("user_id")) == str(user_id)
@@ -3534,6 +3551,9 @@ def show_invoice(
             quoted_usdt = max(0.01, float(p["usdt_amount"]))
     p["usdt_amount"] = quoted_usdt
     invoice = get_invoice(inv_id) or {}
+    default_alias = get_default_purchase_alias(chat_id) if not is_renew else ""
+    if default_alias and "subscription_alias" not in invoice:
+        invoice = update_invoice(inv_id, {"subscription_alias": default_alias}) or invoice
     if not is_renew and "subscription_alias" not in invoice:
         text = "🏷 <b>نام سرویس چه باشد؟</b>\nنام خودکار یا نام دلخواه را انتخاب کنید."
         keyboard = {"inline_keyboard": [[
@@ -3622,6 +3642,10 @@ def show_invoice(
     if not is_renew:
         pay_rows.append([{"text": "✏️ نام دلخواه", "callback_data": f"purchase_alias:{inv_id}"},
                          {"text": "نام خودکار", "callback_data": f"purchase_auto:{inv_id}"}])
+        if purchase_alias and purchase_alias != default_alias:
+            pay_rows.append([{"text": "📌 ذخیره نام پیش‌فرض", "callback_data": f"purchase_default:{inv_id}"}])
+        if default_alias:
+            pay_rows.append([{"text": "حذف نام پیش‌فرض", "callback_data": f"purchase_default_clear:{inv_id}"}])
         pay_rows.append([
             {"text": f"{n} عدد", "callback_data": f"shopqty:{inv_id}:{n}"}
             for n in (1, 2, 5, 10, 20)
@@ -6006,12 +6030,20 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                      coupon_code=inv.get("coupon_code", ""), coupon_pct=inv.get("coupon_pct", 0), inv_id=inv_id)
         return
 
-    if data.startswith(("purchase_alias:", "purchase_auto:")):
+    if data.startswith(("purchase_alias:", "purchase_auto:", "purchase_default:", "purchase_default_clear:")):
         action, inv_id = data.split(":", 1)
         invoice = get_invoice(inv_id)
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         if (not invoice or invoice.get("user_id") != user_id or invoice.get("paid")
                 or invoice.get("target_username") or time.time() - int(invoice.get("ts") or 0) >= PAYMENT_QUOTE_TTL):
+            return
+        if action in ("purchase_default", "purchase_default_clear"):
+            alias = str(invoice.get("subscription_alias") or "") if action == "purchase_default" else ""
+            if action == "purchase_default" and not alias:
+                return
+            set_default_purchase_alias(user_id, alias)
+            show_invoice(token, chat_id, invoice["gb"], invoice["months"], message_id=msg_id, env=env, inv_id=inv_id,
+                         coupon_code=invoice.get("coupon_code", ""), coupon_pct=invoice.get("coupon_pct", 0))
             return
         if action == "purchase_auto":
             user_states.pop(user_id, None)
