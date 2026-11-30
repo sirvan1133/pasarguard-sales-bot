@@ -1584,7 +1584,7 @@ def has_related_order_in_other_bot(env: dict[str, str], username: str) -> bool:
     return False
 
 
-def revert_approved_order(env: dict[str, str], order_id: str, token: str = "") -> tuple[bool, str]:
+def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *, rejected_renewal: bool = False) -> tuple[bool, str]:
     """Revert an approved order and reverse all wallet, revenue, panel, and reseller accounting."""
     with orders_lock:
         orders = load_json(ORDERS_PATH)
@@ -1594,6 +1594,8 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "") -
         order = dict(order)
         otype = str(order.get("type") or "buy")
         is_renewal = otype in ("renew", "reseller_renew")
+        if rejected_renewal and (not is_renewal or order.get("audit_status") != "pending_review"):
+            return False, "این تمدید دیگر در انتظار بررسی رسید نیست"
         uname = str(order.get("panel_username") or order.get("target_username") or "")
         if otype != "topup" and not uname:
             return False, "نام کاربری اشتراک مشخص نیست و لغو نیاز به بررسی دستی دارد"
@@ -1694,6 +1696,8 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "") -
         with orders_lock:
             orders = load_json(ORDERS_PATH)
             orders[order_id]["status"] = "reverted"
+            if rejected_renewal:
+                orders[order_id]["audit_status"] = "fake"
             orders[order_id]["reverted_at"] = int(time.time())
             save_json(ORDERS_PATH, orders)
     except Exception:
@@ -5426,6 +5430,13 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "فقط ادمین مجاز است", "show_alert": True})
             return
         act, order_id = data.split(":", 1)
+        audit_order = load_json(ORDERS_PATH).get(order_id, {})
+        if act == "adm_audit_fake" and audit_order.get("type") in ("renew", "reseller_renew"):
+            ok, message = revert_approved_order(env, order_id, token=token, rejected_renewal=True)
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": message[:180], "show_alert": not ok})
+            if ok:
+                tg_api(token, "editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id, "reply_markup": {"inline_keyboard": []}})
+            return
         with orders_lock:
             orders = load_json(ORDERS_PATH)
             order = orders.get(order_id)
