@@ -536,6 +536,19 @@
 
     <!-- PAGE 1: HOME -->
     <div id="page-home" class="page active">
+      <div class="card">
+        <button type="button" class="btn btn-primary" style="width:100%" onclick="openReceiptRequests()">📎 ارسال رسید پرداخت</button>
+        <div id="receiptRequests" class="report-stack" style="margin-top:8px" hidden>
+          <div id="receiptChoices" class="report-stack" aria-live="polite"></div>
+          <form id="resumeReceiptForm" class="report-stack" onsubmit="submitResumedReceipt(event)" hidden>
+            <strong id="resumeReceiptAmount"></strong>
+            <div class="muted">اگر واریز کرده‌اید، دوباره پرداخت نکنید.</div>
+            <label id="resumeReceiptPhoto">عکس رسید <input id="resumeReceiptFile" type="file" accept="image/*"></label>
+            <input id="resumeReceiptNote" type="text" maxlength="1000" aria-label="کد پیگیری، هش یا لینک تراکنش">
+            <button class="btn btn-primary" type="submit">📤 ارسال رسید همین پرداخت</button>
+          </form>
+        </div>
+      </div>
       <div id="noticeBanner" class="card notice-banner" style="display:none"></div>
 
       <div class="hero-tiles">
@@ -1530,6 +1543,81 @@
         };
         fr.readAsDataURL(file);
       });
+    }
+
+    let resumedReceipt = null;
+
+    async function openReceiptRequests() {
+      const panel = document.getElementById('receiptRequests');
+      const choices = document.getElementById('receiptChoices');
+      const form = document.getElementById('resumeReceiptForm');
+      if (form.querySelector('button').disabled) return;
+      panel.hidden = false;
+      form.hidden = true;
+      resumedReceipt = null;
+      choices.textContent = 'در حال دریافت پرداخت‌ها…';
+      try {
+        const {requests} = await api('receipt_requests', 'POST', {});
+        choices.replaceChildren();
+        if (!requests.length) {
+          choices.textContent = 'پرداختی در انتظار رسید نیست. اگر قبلاً واریز کرده‌اید، با پشتیبانی تماس بگیرید.';
+          return;
+        }
+        for (const quote of requests) {
+          const amount = quote.method === 'card'
+            ? Number(quote.card_toman).toLocaleString('fa-IR') + ' تومان'
+            : Number(quote.usdt_amount).toFixed(2) + ' USDT';
+          const kind = quote.kind === 'topup' ? 'شارژ کیف پول' : quote.target_username ? 'تمدید سرویس' : 'خرید سرویس';
+          const label = `${kind} · ${amount} · #${quote.quote_id.slice(-8)}`;
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'btn btn-sm';
+          button.textContent = label;
+          button.onclick = () => {
+            if (form.querySelector('button').disabled) return;
+            resumedReceipt = quote;
+            form.reset();
+            document.getElementById('resumeReceiptAmount').textContent = label;
+            document.getElementById('resumeReceiptPhoto').hidden = quote.method !== 'card';
+            document.getElementById('resumeReceiptNote').placeholder = quote.method === 'card'
+              ? 'کد پیگیری بانکی یا عکس رسید' : 'هش یا لینک تراکنش تتر';
+            form.hidden = false;
+          };
+          if (requests.length === 1) button.click();
+          else choices.append(button);
+        }
+      } catch (error) {
+        choices.textContent = error.message;
+      }
+    }
+
+    async function submitResumedReceipt(event) {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const button = form.querySelector('button');
+      const quote = resumedReceipt;
+      if (!quote || button.disabled) return;
+      const note = document.getElementById('resumeReceiptNote').value.trim();
+      const file = quote.method === 'card' && document.getElementById('resumeReceiptFile').files[0];
+      if (!note && !file) return showToast(quote.method === 'card' ? 'عکس رسید یا کد پیگیری را وارد کنید' : 'هش یا لینک تراکنش را وارد کنید');
+      button.disabled = true;
+      try {
+        const payload = {quote_id: quote.quote_id, method: quote.method, note,
+          photo_b64: file ? await readFileAsDataUrl(file) : ''};
+        const result = quote.kind === 'topup'
+          ? await api('topup_submit', 'POST', {...payload, amount: quote.total_toman})
+          : await api('submit_receipt', 'POST', {...payload, gb: quote.gb, months: quote.months,
+              target_username: quote.target_username, coupon: quote.coupon});
+        form.reset();
+        document.getElementById('receiptRequests').hidden = true;
+        resumedReceipt = null;
+        showToast(result.message);
+        await loadBootstrap();
+      } catch (error) {
+        showToast(error.message);
+      } finally {
+        button.disabled = false;
+      }
     }
 
     async function submitReceipt() {

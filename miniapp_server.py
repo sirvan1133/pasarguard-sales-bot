@@ -1808,6 +1808,24 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             return self._send_json(200, {"quote_id": quote_id, "card_toman": invoice.get("card_toman"),
                                          "usdt_amount": invoice["usdt_amount"], "usdt_rate": rate})
 
+        if path == "/vpnapp/api/receipt_requests":
+            cutoff = time.time() - bot.PAYMENT_QUOTE_TTL
+            with bot.orders_lock:
+                invoices = bot.load_json(bot.INVOICES_PATH)
+            requests = []
+            for quote_id, quote in reversed(list(invoices.items())):
+                kind, method = quote.get("kind"), quote.get("method")
+                if (quote.get("user_id") != uid or kind not in ("buy", "topup")
+                        or method not in ("card", "usdt") or quote.get("paid")
+                        or quote.get("cancelled") or bot._safe_int(quote.get("ts"), 0) <= cutoff):
+                    continue
+                requests.append({
+                    "quote_id": quote_id, "kind": kind, "method": method,
+                    **{key: quote.get(key) for key in ("total_toman", "card_toman", "usdt_amount",
+                                                       "gb", "months", "target_username", "coupon")},
+                })
+            return self._send_json(200, {"requests": requests})
+
         if path == "/vpnapp/api/create_order":
             gb = max(1, min(5000, int(body.get("gb") or 30)))
             months = max(1, min(24, int(body.get("months") or 1)))
