@@ -2573,8 +2573,11 @@
           const format = value => Number(value || 0).toLocaleString('fa-IR');
           const rate = format(r.custom_price_per_gb || r.effective_price_per_gb);
           const subBotLine = safeSubU
-            ? `<div class="muted">ربات اختصاصی این نماینده: <b dir="ltr">@${safeSubU}</b> · کاربران ربات اختصاصی: <strong class="reseller-value">${format(r.sub_bot_users_count)}</strong> کاربر</div>
-               <div class="muted">فروش ربات اختصاصی (سفارش‌های تاییدشدهٔ مشتریان آن ربات): <strong class="reseller-value">${format(r.sub_bot_sales_toman)}</strong> تومان</div>`
+            ? `<div class="reseller-section muted">ربات اختصاصی <bdi dir="ltr">@${safeSubU}</bdi></div>
+               <div class="reseller-section reseller-finance muted" aria-label="آمار ربات اختصاصی">
+                 <div>کاربران ربات<strong class="reseller-value">${format(r.sub_bot_users_count)}&nbsp;کاربر</strong></div>
+                 <div>فروش تأییدشدهٔ ربات<strong class="reseller-value">${format(r.sub_bot_sales_toman)}&nbsp;تومان</strong></div>
+               </div>`
             : '';
           return `<details class="stat-box reseller-card reseller-sub" data-reseller-id="${Number(r.user_id)}">
             <summary><strong dir="ltr">${Number(r.user_id)}</strong><span class="muted">${safeU ? `<bdi dir="ltr">@${safeU}</bdi>` : 'بدون نام کاربری'}</span></summary>
