@@ -376,6 +376,8 @@
       gap: 4px;
     }
     .reseller-actions .btn { width: 100%; padding: 5px 3px; font-size: 10px; line-height: 1.4; }
+    .reseller-finance .reseller-value { display: block; margin-top: 2px; }
+    .reseller-summary-line { display: flex; flex-wrap: wrap; gap: 4px 12px; }
     #page-admin .reseller-management { padding: 10px; font-size: 12px; }
     #page-admin .reseller-management :is(.card-title, .reseller-card, .reseller-card .muted, .seg-btn) { font-size: 11px; }
     #page-admin .reseller-management .reseller-card { padding: 7px; gap: 4px; }
@@ -2524,7 +2526,6 @@
       const renderCard = (r, deleted = false) => {
           const safeU = String(r.username || '').replace(/[<>&"]/g, '');
           const safeSubU = String(r.sub_bot_username || '').replace(/[<>&"]/g, '');
-          const uname = safeU ? ` (@${safeU})` : '';
           const format = value => Number(value || 0).toLocaleString('fa-IR');
           const rate = format(r.custom_price_per_gb || r.effective_price_per_gb);
           const subBotLine = safeSubU
@@ -2532,16 +2533,16 @@
                <div class="muted">فروش ربات <strong class="reseller-value">${format(r.sub_bot_sales_toman)}</strong> تومان</div>`
             : '';
           return `<details class="stat-box reseller-card reseller-sub">
-            <summary><strong dir="ltr">${Number(r.user_id)}</strong><span class="muted">${uname || 'بدون نام کاربری'}</span></summary>
+            <summary><strong dir="ltr">${Number(r.user_id)}</strong><span class="muted">${safeU ? `<bdi dir="ltr">@${safeU}</bdi>` : 'بدون نام کاربری'}</span></summary>
             <div class="reseller-sub-body">
             <div class="reseller-section reseller-finance" aria-label="حساب مالی">
-              <div class="muted">موجودی <br><strong class="reseller-value">${format(r.balance)}</strong> تومان</div>
-              <div class="muted">کل شارژ تأییدشده <br><strong class="reseller-value">${format(r.topup_toman)}</strong> تومان</div>
-              <div class="muted">خرید اشتراک <br><strong class="reseller-value">${format(r.total_spent_toman)}</strong> تومان</div>
-              <div class="muted">تعرفه هر گیگ <br><strong class="reseller-value">${rate}</strong> ت (${r.custom_price_per_gb ? 'ویژه' : 'پیش‌فرض'})</div>
+              <div class="muted">موجودی کیف پول<strong class="reseller-value">${format(r.balance)}&nbsp;تومان</strong></div>
+              <div class="muted">کل شارژ تأییدشده<strong class="reseller-value">${format(r.topup_toman)}&nbsp;تومان</strong></div>
+              <div class="muted">هزینهٔ خرید اشتراک<strong class="reseller-value">${format(r.total_spent_toman)}&nbsp;تومان</strong></div>
+              <div class="muted">تعرفهٔ هر گیگ · ${r.custom_price_per_gb ? 'ویژه' : 'پیش‌فرض'}<strong class="reseller-value">${rate}&nbsp;تومان</strong></div>
             </div>
             <div class="reseller-section" aria-label="کاربران و اشتراک‌ها">
-              <div class="muted"><strong class="reseller-value">${format(r.accounts_created)}</strong> اشتراک ثبت‌شده · <strong class="reseller-value">${format(r.total_gb_sold)}</strong> گیگ خریداری‌شده</div>
+              <div class="muted reseller-summary-line"><span>اشتراک‌های ثبت‌شده <strong class="reseller-value">${format(r.accounts_created)}</strong></span><span>حجم خریداری‌شده <strong class="reseller-value">${format(r.total_gb_sold)}&nbsp;گیگ</strong></span></div>
               ${r.users_suspended ? `<div class="muted"><strong class="reseller-value">${format(r.suspended_count)}</strong> اشتراک تعلیق‌شده</div>` : ''}
               ${subBotLine}
             </div>
