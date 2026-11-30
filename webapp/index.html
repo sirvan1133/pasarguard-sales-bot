@@ -404,6 +404,12 @@
     .report-stack { display: grid; gap: 7px; }
     .report-stack[hidden] { display: none; }
     #receiptRequests { gap: 10px; }
+    #receiptRequestsButton:disabled {
+      background: rgba(148,163,184,.13);
+      color: #a9b5ca;
+      box-shadow: none;
+      cursor: not-allowed;
+    }
     #receiptChoices:empty { display: none; }
     .receipt-quote, .receipt-warning, .receipt-fields { border: 1px solid var(--card-border); border-radius: 12px; padding: 10px; }
     .receipt-quote { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; background: rgba(0,0,0,.18); }
@@ -549,7 +555,7 @@
     <!-- PAGE 1: HOME -->
     <div id="page-home" class="page active">
       <div class="card">
-        <button type="button" class="btn btn-primary" style="width:100%" id="receiptRequestsButton" onclick="openReceiptRequests()">📎 ارسال رسید پرداخت (پس از واریز)</button>
+        <button type="button" class="btn btn-primary" style="width:100%" id="receiptRequestsButton" disabled onclick="openReceiptRequests()">📎 ارسال رسید پرداخت (پس از واریز)</button>
         <div id="receiptRequests" class="report-stack" style="margin-top:8px" hidden>
           <div id="receiptChoices" class="report-stack" aria-live="polite"></div>
           <form id="resumeReceiptForm" class="report-stack" onsubmit="submitResumedReceipt(event)" hidden>
@@ -1572,13 +1578,18 @@
 
     let resumedReceipt = null;
 
+    let receiptAvailabilityRequest = 0;
     async function refreshReceiptAvailability() {
       const button = document.getElementById('receiptRequestsButton');
+      const request = ++receiptAvailabilityRequest;
+      button.disabled = true;
       try {
         const {requests} = await api('receipt_requests', 'POST', {});
-        button.disabled = requests.length === 0;
+        if (request !== receiptAvailabilityRequest) return;
+        button.disabled = !Array.isArray(requests) || requests.length === 0;
+        if (button.disabled) document.getElementById('receiptRequests').hidden = true;
       } catch {
-        button.disabled = false;
+        if (request === receiptAvailabilityRequest) document.getElementById('receiptRequests').hidden = true;
       }
     }
 
@@ -1595,6 +1606,8 @@
         const {requests} = await api('receipt_requests', 'POST', {});
         choices.replaceChildren();
         if (!requests.length) {
+          ++receiptAvailabilityRequest;
+          document.getElementById('receiptRequestsButton').disabled = true;
           choices.textContent = 'پرداختی در انتظار رسید نیست. اگر قبلاً واریز کرده‌اید، با پشتیبانی تماس بگیرید.';
           return;
         }
