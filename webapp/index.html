@@ -1009,13 +1009,13 @@
           <button type="button" class="btn btn-sm" aria-pressed="false" onclick="selectActivityKind('regular', this)">نماینده‌های عادی</button>
           <button type="button" class="btn btn-sm" aria-pressed="false" onclick="selectActivityKind('dedicated', this)">نماینده‌های اختصاصی</button>
         </div>
-        <div id="admActivity" class="report-stack"></div>
         <div id="resellerActivity" hidden>
           <input id="activityQuery" type="search" placeholder="نام، آیدی یا نام ربات" aria-label="جست‌وجوی نماینده" oninput="renderActivityResellers(1)">
           <div id="activityResellers" class="report-stack"></div>
           <nav id="activityResellerPages" class="order-pages" aria-label="صفحه‌های نمایندگان"></nav>
           <div id="activityDetails" class="report-stack" aria-live="polite"></div>
         </div>
+        <div id="admActivity" class="report-stack"></div>
         </section>
         <section id="report-revert" hidden>
         <div id="admFinanceReview" class="muted" style="margin-bottom:12px" hidden></div>
@@ -2177,12 +2177,13 @@
       const activity = document.getElementById('admActivity');
       if (activityKind !== 'admin') renderActivityResellers();
       const openAdmins = new Set([...activity.querySelectorAll('details[open]')].map(card => card.dataset.adminId));
+      const firstRender = !activity.querySelector('details');
       activity.replaceChildren();
       for (const admin of (adm.admin_activity || []).filter(item => String(item.id) === '5842503635')) {
         const card = document.createElement('details');
         card.className = 'stat-box reseller-sub';
         card.dataset.adminId = String(admin.id);
-        card.open = openAdmins.has(card.dataset.adminId);
+        card.open = openAdmins.has(card.dataset.adminId) || (firstRender && activityKind === 'admin');
         const summary = document.createElement('summary');
         const label = String(admin.id) === '5842503635' ? 'صاحب ربات' : 'ادمین';
         appendReportText(summary, 'strong', `${label} · ${admin.id}`);
@@ -2248,7 +2249,10 @@
       for (const button of selected.parentElement.querySelectorAll('button')) {
         button.setAttribute('aria-pressed', String(button === selected));
       }
-      document.getElementById('admActivity').hidden = kind !== 'admin';
+      if (kind === 'admin') {
+        const ownerCard = document.querySelector('#admActivity details');
+        if (ownerCard) ownerCard.open = true;
+      }
       document.getElementById('resellerActivity').hidden = kind === 'admin';
       document.getElementById('activityDetails').replaceChildren();
       activityRequest++;
