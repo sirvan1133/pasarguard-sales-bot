@@ -1029,21 +1029,34 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     return self._send_json(404, {"error": "نماینده در این ربات پیدا نشد"})
                 page = max(1, min(1000000, bot._safe_int(body.get("page"), 1)))
                 entries = []
+                own_orders = {}
+
                 def add_orders(order_file, scope, own_only):
                     for oid, order in bot.load_json(order_file).items():
                         if own_only and str(order.get("user_id")) != reseller_id:
                             continue
-                        entries.append({"kind": "order", "scope": scope, "id": oid,
+                        entry = {"kind": "order", "scope": scope, "id": oid,
                                         "type": order.get("type"), "status": order.get("status"),
                                         "username": order.get("panel_username"), "amount": order.get("total_toman", 0),
-                                        "ts": bot._safe_int(order.get("created_at"), 0)})
-                add_orders(bot.ORDERS_PATH, "ربات فعلی", True)
+                                        "ts": bot._safe_int(order.get("created_at"), 0)}
+                        entries.append(entry)
+                        if own_only:
+                            own_orders[oid] = entry
+                add_orders(bot.ORDERS_PATH, "", True)
                 child = bot.TENANTS_DIR / reseller_id
                 if reseller.get("sub_bot_username") and not child.is_symlink() and child.is_dir():
                     child_orders = child / "orders.json"
                     if not child_orders.is_symlink():
                         add_orders(child_orders, "ربات اختصاصی", False)
                 for row in bot.load_json(bot.LEDGER_PATH).get(reseller_id, []):
+                    shares = row.get("order_shares")
+                    if isinstance(shares, dict) and len(shares) == 1:
+                        order_id, share = next(iter(shares.items()))
+                        entry = own_orders.get(order_id)
+                        if entry and "wallet_balance" not in entry and share == entry["amount"] == -bot._safe_int(row.get("delta"), 0) and share > 0:
+                            entry["wallet_balance"] = row.get("balance")
+                            entry["ts"] = bot._safe_int(row.get("ts"), 0) or entry["ts"]
+                            continue
                     entries.append({"kind": "wallet", "note": row.get("note"), "amount": row.get("delta", 0),
                                     "balance": row.get("balance"), "ts": bot._safe_int(row.get("ts"), 0)})
                 entries.sort(key=lambda entry: entry["ts"], reverse=True)

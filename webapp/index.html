@@ -984,7 +984,6 @@
         <section id="report-revert" hidden>
         <div id="admFinanceReview" class="muted" style="margin-bottom:12px" hidden></div>
         <div class="card-title"><span>🚫 لغو و برگشت سفارش‌های تاییدشده</span></div>
-        <div class="muted" style="font-size:11.5px;margin-bottom:8px;line-height:1.6">اگر سفارشی (مثل کارت‌به‌کارت) اشتباه تایید شده، با زدن «لغو سفارش» مبلغ آن از حسابداری و کیف پول درآمد کسر شده و سرویس یا شارژ مربوطه لغو می‌شود.</div>
         <div class="admin-report-tabs order-kind-tabs" role="group" aria-label="نوع سفارش برای لغو">
           <button type="button" class="btn btn-sm" id="admOrderPurchase" aria-pressed="true" onclick="selectOrderKind('purchase')">🛒 لغو خرید و تمدید</button>
           <button type="button" class="btn btn-sm" id="admOrderTopup" aria-pressed="false" onclick="selectOrderKind('topup')">👛 لغو شارژ کیف پول</button>
@@ -2329,14 +2328,20 @@
         const types = {buy:'خرید سرویس',renew:'تمدید',reseller_buy:'ساخت سرویس',reseller_renew:'تمدید',topup:'شارژ کیف پول',trial:'تست'};
         for (const item of result.entries) {
           const isWallet = item.kind === 'wallet';
-          const title = isWallet ? (item.note || 'تراکنش کیف پول') : (types[item.type] || 'سفارش');
+          const note = item.note || '';
+          const title = isWallet ? (note.startsWith('تنظیم دستی ادمین') ? 'تغییر دستی موجودی'
+            : note.startsWith('پرداخت فاکتور') ? 'پرداخت از کیف پول' : note || 'تراکنش کیف پول')
+            : (types[item.type] || 'سفارش');
           const card = activityRecord(title, item.amount, item.time, isWallet ? '' : item.status);
           const context = card.querySelector('.activity-context');
           if (isWallet) {
-            appendReportText(context, 'span', `موجودی پس از تراکنش ${Number(item.balance || 0).toLocaleString('fa-IR')} تومان`, 'report-meta');
+            appendReportText(context, 'span', `موجودی بعد ${Number(item.balance || 0).toLocaleString('fa-IR')} تومان`, 'report-meta');
           } else {
             for (const value of [item.scope, item.username, item.id && '#' + item.id].filter(Boolean)) {
               appendReportText(context, 'bdi', value, 'report-ref');
+            }
+            if (item.wallet_balance != null) {
+              appendReportText(context, 'span', `موجودی بعد ${Number(item.wallet_balance).toLocaleString('fa-IR')} تومان`, 'report-meta');
             }
           }
           list.append(card);
