@@ -12,6 +12,7 @@ import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -137,14 +138,24 @@ def _build_resellers_summary(env: dict[str, str], active_only: bool = True) -> l
     orders_map = bot.load_json(bot.ORDERS_PATH)
     out = []
     controls = bot.reseller_user_controls()
+    admin_ids = {str(i) for i in bot.get_admin_ids(env)}
     for k, v in res_map.items():
-        if v.get("management_removed") or bool(v.get("active")) != active_only:
+        removed = bool(v.get("management_removed"))
+        if removed:
+            # Permanently-removed resellers belong to the inactive list
+            # (the deleted tab's restore path); they never belong to the
+            # active list, and admins (the bot owner) stay out of reseller
+            # management entirely.
+            if active_only or k in admin_ids:
+                continue
+        elif bool(v.get("active")) != active_only:
             continue
         uid_int = int(k) if str(k).isdigit() else 0
         u_rec = users_map.get(str(k), {})
         out.append({
             **bot.reseller_account_stats(k, orders_map),
             "user_id": k,
+            "management_removed": removed,
             "username": u_rec.get("username") or "",
             "balance": bot.get_wallet_balance(uid_int) if uid_int else 0,
             "custom_price_per_gb": v.get("price_per_gb"),
@@ -251,10 +262,13 @@ def _decode_b64_tmp_photo(photo_b64: str) -> Path | None:
         return None
 
 
+TEHRAN_TZ = ZoneInfo("Asia/Tehran")
+
+
 def fmt_ts(ts: int) -> str:
     if not ts:
         return "-"
-    return datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
+    return datetime.fromtimestamp(int(ts), tz=TEHRAN_TZ).strftime("%Y-%m-%d %H:%M")
 
 
 def load_tickets() -> dict:
