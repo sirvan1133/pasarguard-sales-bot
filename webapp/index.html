@@ -399,9 +399,14 @@
     .report-entry strong, .report-entry span { display: block; }
     .activity-item, .approved-order { padding: 7px 9px; border: 1px solid var(--card-border); border-radius: 10px; font-size: 11px; line-height: 1.5; }
     .activity-item { margin-top: 5px; background: rgba(0,0,0,.15); }
-    .approved-order { margin-bottom: 5px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-    .approved-order > div { min-width: 0; overflow-wrap: anywhere; }
-    .approved-order .btn { flex: none; padding: 5px 7px; font-size: 10px; }
+    .order-kind-tabs .btn { min-height: 44px; font-size: 12px; }
+    .order-kind-tabs .btn[aria-pressed="false"] { color: #bfdbfe; }
+    .approved-order { margin-bottom: 8px; padding: 10px; display: grid; gap: 8px; background: rgba(0,0,0,.15); }
+    .approved-order-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; overflow-wrap: anywhere; }
+    .approved-order-head { font-size: 12px; }
+    .approved-order-method { color: #fcd34d; }
+    .approved-order-footer { border-top: 1px solid var(--card-border); padding-top: 7px; }
+    .approved-order .btn { padding: 6px 9px; font-size: 11px; }
     .report-ref { color: #93c5fd; }
     .report-money { color: #86efac; }
     .report-branch { color: #fcd34d; }
@@ -2386,15 +2391,22 @@
           ['نام کاربری اشتراک', o.panel_username],
           ['تلگرام', o.tg_username && o.tg_username !== '-' ? '@' + String(o.tg_username).replace(/^@/, '') : ''],
         ].filter(([, name]) => name)
-          .map(([label, name]) => `<div class="muted">${label} <b dir="ltr">${String(name).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</b></div>`)
+          .map(([label, name]) => `<div class="report-meta">${label} <b class="report-ref" dir="ltr">${String(name).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</b></div>`)
           .join('');
         return `<div class="approved-order">
-          <div>
-            <div><strong class="report-ref" dir="ltr">#${o.id}</strong> · ${typeLbl} (${pmLbl})</div>
-            <div><strong class="report-money">${Number(o.total_toman || 0).toLocaleString('fa-IR')} تومان</strong> · <span class="report-meta">کاربر <b dir="ltr">${o.user_id}</b> · ${o.time_text || ''}</span></div>
-            ${names}
+          <div class="approved-order-line approved-order-head">
+            <strong>${typeLbl} <span class="approved-order-method">· ${pmLbl}</span></strong>
+            <strong class="report-money">${Number(o.total_toman || 0).toLocaleString('fa-IR')} تومان</strong>
           </div>
-          <button class="btn btn-danger btn-sm" onclick="admRevertOrder('${o.id}', ${Number(o.total_toman || 0)})">🚫 لغو سفارش</button>
+          <div class="approved-order-line">
+            <span class="report-meta">آیدی کاربر <b class="report-ref" dir="ltr">${o.user_id}</b></span>
+            <strong class="report-ref" dir="ltr">#${o.id}</strong>
+          </div>
+          ${names}
+          <div class="approved-order-line approved-order-footer">
+            <time class="report-meta" dir="ltr">${o.time_text || ''}</time>
+            <button class="btn btn-danger btn-sm" onclick="admRevertOrder('${o.id}', ${Number(o.total_toman || 0)})">🚫 لغو سفارش</button>
+          </div>
         </div>`;
       }).join('') : `<div class="muted">${q ? 'نتیجه‌ای یافت نشد.' : 'سفارش تاییدشده‌ای نیست.'}</div>`;
       box.innerHTML = html;
