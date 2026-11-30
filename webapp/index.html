@@ -2326,11 +2326,16 @@
         if (request !== activityRequest) return;
         list.replaceChildren();
         const types = {buy:'خرید سرویس',renew:'تمدید',reseller_buy:'ساخت سرویس',reseller_renew:'تمدید',topup:'شارژ کیف پول',trial:'تست'};
+        const paymentMethods = new Map([
+          ['wallet', 'کیف پول'], ['wallet_miniapp', 'کیف پول'],
+          ['card', 'کارت‌به‌کارت'], ['card_miniapp', 'کارت‌به‌کارت'],
+          ['usdt', 'تتر'], ['usdt_miniapp', 'تتر'],
+        ]);
         for (const item of result.entries) {
           const isWallet = item.kind === 'wallet';
           const note = item.note || '';
           const title = isWallet ? (note.startsWith('تنظیم دستی ادمین') ? 'تغییر دستی موجودی'
-            : note.startsWith('پرداخت فاکتور') ? 'پرداخت از کیف پول' : note || 'تراکنش کیف پول')
+            : note.startsWith('پرداخت فاکتور') ? 'گردش کیف پول · برداشت' : note || 'تراکنش کیف پول')
             : (types[item.type] || 'سفارش');
           const amountLabel = isWallet ? (Number(item.amount) < 0 ? 'مبلغ کسرشده' : 'مبلغ اضافه‌شده') : 'مبلغ سفارش';
           const card = activityRecord(title, item.amount, item.time, isWallet ? '' : item.status, amountLabel);
@@ -2341,6 +2346,8 @@
               appendReportText(context, 'span', `${label} · ${Number(item.balance).toLocaleString('fa-IR')} تومان`, 'report-meta');
             }
           } else {
+            const payment = paymentMethods.get(item.pay_method);
+            if (payment) appendReportText(context, 'span', `روش پرداخت · ${payment}`, 'report-branch');
             for (const value of [item.scope, item.username, item.id && '#' + item.id].filter(Boolean)) {
               appendReportText(context, 'bdi', value, 'report-ref');
             }

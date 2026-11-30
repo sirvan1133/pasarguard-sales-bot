@@ -1037,6 +1037,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             continue
                         entry = {"kind": "order", "scope": scope, "id": oid,
                                         "type": order.get("type"), "status": order.get("status"),
+                                        "pay_method": order.get("pay_method"),
                                         "username": order.get("panel_username"), "amount": order.get("total_toman", 0),
                                         "ts": bot._safe_int(order.get("created_at"), 0)}
                         entries.append(entry)
