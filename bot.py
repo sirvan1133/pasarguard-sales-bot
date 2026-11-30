@@ -5325,30 +5325,12 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 order["audit_status"] = "rejecting_topup"
                 save_json(ORDERS_PATH, orders)
                 target_uid = str(order["user_id"])
-                amount = int(order["total_toman"])
-                revenue_uid = str(order["credited_revenue_owner"] or "")
-                marker = f"رد شارژ فوری #{order_id}"
-                with users_file_lock(USERS_PATH):
-                    users = load_json(USERS_PATH)
-                    ledger = load_json(LEDGER_PATH)
-                    account = users[target_uid]
-                    if not any(entry.get("note") == marker for entry in ledger.get(target_uid, [])):
-                        for key, owner, field in [(target_uid, target_uid, "balance_toman")] + (
-                            [(f"sales_{revenue_uid}", revenue_uid, "sales_balance_toman")] if revenue_uid else []
-                        ):
-                            record = users[owner]
-                            record[field] = int(record.get(field, 0)) - amount
-                            ledger.setdefault(key, []).append({
-                                "ts": int(time.time()), "delta": -amount,
-                                "balance": record[field], "note": marker,
-                            })
-                        account["card_manual_review"] = True
-                        save_wallet_write(USERS_PATH, users, ledger)
                 try:
+                    debit_rejected_topup(order_id, order)
                     disable_rejected_topup_subscriptions(env, order)
                 except Exception:
                     log.exception("Could not finish rejecting wallet top-up %s", order_id)
-                    tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "کسر ثبت شد؛ ربات قطع ساب‌ها را خودکار دوباره بررسی می‌کند.", "show_alert": True})
+                    tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "رد رسید ثبت شد؛ ربات مراحل باقی‌مانده را خودکار دوباره بررسی می‌کند.", "show_alert": True})
                     return
                 order["status"] = "rejected"
                 order["audit_status"] = "fake"
@@ -5907,6 +5889,32 @@ def expiry_reminder_loop(token: str, env: dict[str, str]) -> None:
         time.sleep(6 * 3600)
 
 
+def debit_rejected_topup(order_id: str, order: dict) -> None:
+    target_uid = str(order["user_id"])
+    amount = int(order["total_toman"])
+    if amount <= 0:
+        raise ValueError("Invalid credited top-up amount")
+    revenue_uid = str(order["credited_revenue_owner"] or "")
+    marker = f"رد شارژ فوری #{order_id}"
+    with users_file_lock(USERS_PATH):
+        users = load_json(USERS_PATH)
+        ledger = load_json(LEDGER_PATH)
+        if any(entry.get("note") == marker for entry in ledger.get(target_uid, [])):
+            return
+        accounts = [(target_uid, target_uid, "balance_toman")]
+        if revenue_uid:
+            accounts.append((f"sales_{revenue_uid}", revenue_uid, "sales_balance_toman"))
+        for key, owner, field in accounts:
+            record = users[owner]
+            record[field] = int(record.get(field, 0)) - amount
+            ledger.setdefault(key, []).append({
+                "ts": int(time.time()), "delta": -amount,
+                "balance": record[field], "note": marker,
+            })
+        users[target_uid]["card_manual_review"] = True
+        save_wallet_write(USERS_PATH, users, ledger)
+
+
 def disable_rejected_topup_subscriptions(env: dict[str, str], order: dict) -> None:
     for username in order["rejection_subscriptions"]:
         path = f"/api/user/{urllib.parse.quote(username, safe='')}"
@@ -5929,13 +5937,7 @@ def retry_rejected_topups(token: str, env: dict[str, str]) -> None:
                 if order.get("audit_status") != "rejecting_topup":
                     continue
                 uid = int(order["user_id"])
-                marker = f"رد شارژ فوری #{oid}"
-                with users_file_lock(USERS_PATH):
-                    debited = any(entry.get("note") == marker
-                                  for entry in load_json(LEDGER_PATH).get(str(uid), []))
-                if not debited:
-                    log.error("Top-up rejection %s has no committed wallet debit", oid)
-                    continue
+                debit_rejected_topup(oid, order)
                 disable_rejected_topup_subscriptions(env, order)
                 order.update(status="rejected", audit_status="fake")
                 save_json(ORDERS_PATH, orders)
