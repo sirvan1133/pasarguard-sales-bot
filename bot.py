@@ -1553,14 +1553,19 @@ def add_sales_wallet_balance(owner_uid: int, delta: int, note: str = "", exclude
     return new_bal
 
 
-def record_admin_wallet_revenue(
+def adjust_admin_wallet(
     env: dict[str, str],
     target_uid: int,
     delta: int,
     admin_uid: int = 0,
     source: str = "admin_manual",
-) -> None:
-    """Record manual top-ups and revenue deductions for reseller wallet adjustments."""
+    *,
+    note: str = "",
+) -> tuple[bool, int]:
+    oid = secrets.token_hex(4).upper() if delta > 0 else ""
+    ok, balance = adjust_wallet_balance(target_uid, delta, note, operation_id=f"topup-credit:{oid}" if oid else "")
+    if not ok:
+        return ok, balance
     if delta < 0:
         if get_reseller(target_uid):
             rev_owner = get_revenue_owner_uid(env) or int(admin_uid or 0)
@@ -1568,10 +1573,9 @@ def record_admin_wallet_revenue(
                 add_sales_wallet_balance(
                     rev_owner, delta, note=f"کسر دستی کیف پول نماینده {target_uid}",
                 )
-        return
+        return ok, balance
     if delta == 0:
-        return
-    oid = secrets.token_hex(4).upper()
+        return ok, balance
     now = int(time.time())
     users = load_json(USERS_PATH)
     tg_uname = (users.get(str(target_uid)) or {}).get("username") or "-"
@@ -1606,6 +1610,7 @@ def record_admin_wallet_revenue(
             note=f"شارژ دستی کاربر/نماینده {target_uid} (#{oid})",
             exclude_order_id=oid,
         )
+    return ok, balance
 
 
 def _resolve_wholesale_ppg(parent_dir: Path, owner_s: str, cur_env: dict[str, str]) -> int:
@@ -4692,12 +4697,11 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             except Exception:
                 send_message(token, chat_id, "❌ فقط یک عدد بفرستید (مثلاً <code>100000</code> یا <code>-50000</code>). دوباره بفرستید:", env=env, user_id=user_id)
                 return
-            ok, new_bal = adjust_wallet_balance(t_uid, delta, note="تغییر دستی مدیریت")
+            ok, new_bal = adjust_admin_wallet(env, t_uid, delta, admin_uid=user_id, note="تغییر دستی مدیریت")
             if not ok:
                 send_message(token, chat_id, "❌ موجودی کاربر کافی نیست تا این مقدار کسر شود. عدد دیگری بفرستید:", env=env, user_id=user_id)
                 return
             user_states.pop(user_id, None)
-            record_admin_wallet_revenue(env, t_uid, delta, admin_uid=user_id, source="admin_manual")
             send_message(token, chat_id, f"✅ موجودی کاربر <code>{t_uid}</code> به <b>{new_bal:,} تومان</b> تغییر یافت.", env=env, user_id=user_id)
             if delta > 0:
                 try:
@@ -4718,12 +4722,11 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 return
             try:
                 delta = int(parts[1].replace(",", ""))
-                ok, new_bal = adjust_wallet_balance(t_uid, delta)
+                ok, new_bal = adjust_admin_wallet(env, t_uid, delta, admin_uid=user_id, note="")
                 if not ok:
                     send_message(token, chat_id, "❌ موجودی کاربر کافی نیست تا این مقدار کسر شود. دوباره بفرستید:", env=env, user_id=user_id)
                     return
                 user_states.pop(user_id, None)
-                record_admin_wallet_revenue(env, t_uid, delta, admin_uid=user_id, source="admin_manual")
                 send_message(token, chat_id, f"✅ موجودی کاربر <code>{t_uid}</code> به <b>{new_bal:,} تومان</b> تغییر یافت.", env=env, user_id=user_id)
                 if delta > 0:
                     try:
@@ -6660,11 +6663,10 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             _, uid_s, d_s = data.split(":", 2)
             t_uid, delta = int(uid_s), int(d_s)
         if delta != 0:
-            ok, new_bal = adjust_wallet_balance(t_uid, delta, note="تغییر دکمه‌ای مدیریت")
+            ok, new_bal = adjust_admin_wallet(env, t_uid, delta, admin_uid=user_id, note="تغییر دکمه‌ای مدیریت")
             if not ok:
                 tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "موجودی کافی برای کسر نیست", "show_alert": True})
                 return
-            record_admin_wallet_revenue(env, t_uid, delta, admin_uid=user_id, source="admin_manual")
             if delta > 0:
                 try:
                     send_message(token, t_uid, wallet_topup_message(delta, new_bal), env=env, user_id=t_uid)

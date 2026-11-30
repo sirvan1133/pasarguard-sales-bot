@@ -1289,10 +1289,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 delta = int(body.get("delta") or 0)
                 if t_uid <= 0 or delta == 0:
                     return self._send_json(400, {"error": "آیدی یا مبلغ نامعتبر است"})
-                ok, new_b = bot.adjust_wallet_balance(t_uid, delta, f"تنظیم دستی ادمین از مینی‌اپ")
+                ok, new_b = bot.adjust_admin_wallet(env, t_uid, delta, admin_uid=uid, source="admin_miniapp", note="تنظیم دستی ادمین از مینی‌اپ")
                 if not ok:
                     return self._send_json(400, {"error": "خطا در تغییر موجودی"})
-                bot.record_admin_wallet_revenue(env, t_uid, delta, admin_uid=uid, source="admin_miniapp")
                 if delta > 0:
                     try:
                         bot.send_message(
