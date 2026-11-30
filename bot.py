@@ -3389,7 +3389,7 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
         send_message(token, chat_id, txt, reply_markup=kb)
 
 
-def renewal_preview(user: dict, gb: int, months: int, *, breakdown: bool = False) -> str:
+def renewal_preview(user: dict, gb: int, months: int, *, breakdown: bool = False, start_fresh: bool = False) -> str:
     limit = int(user.get("data_limit") or 0)
     remaining = max(0, limit - int(user.get("used_traffic") or 0))
     raw = user.get("expire")
@@ -3400,6 +3400,12 @@ def renewal_preview(user: dict, gb: int, months: int, *, breakdown: bool = False
     now = int(time.time())
     tz = timezone(timedelta(hours=3, minutes=30))
     date = lambda ts: datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%d %H:%M")
+    if start_fresh:
+        days = months * 30
+        return (f"📦 حجم دورهٔ جدید: {gb} گیگابایت\n"
+                f"⏳ اعتبار دورهٔ جدید: {days} روز از زمان تمدید\n"
+                f"📅 انقضای جدید: {date(now + days * 86400)}\n"
+                "ماندهٔ حجم و اعتبار دورهٔ قبلی به دورهٔ جدید منتقل نمی‌شود.")
     if breakdown:
         added_days = months * 30
         remaining_days = max(0, expiry - now) / 86400
@@ -3453,6 +3459,7 @@ def show_invoice(
         inv_old = get_invoice(inv_id) or {}
         quoted_usdt = float(inv_old.get("usdt_amount") or max(0.01, float(p["usdt_amount"])))
     p["usdt_amount"] = quoted_usdt
+    start_fresh = is_renew and (get_invoice(inv_id) or {}).get("start_fresh") is True
     title = f"🔄 <b>پیش‌فاکتور تمدید ({html.escape(target_username)})</b>" if is_renew else "🧾 <b>پیش‌فاکتور اشتراک جدید</b>"
     plan_lines = f"📦 حجم: <b>{gb} گیگابایت</b>\n⏳ مدت اعتبار: <b>{months} ماه</b> ({months * 30} روز)\n"
     if is_renew:
@@ -3468,7 +3475,7 @@ def show_invoice(
             preview_user = snapshot[3]
             title += "\nبر اساس آخرین استعلام این لینک:"
         if preview_user is not None:
-            plan_lines = html.escape(renewal_preview(preview_user, gb, months, breakdown=True)) + "\n"
+            plan_lines = html.escape(renewal_preview(preview_user, gb, months, breakdown=True, start_fresh=start_fresh)) + "\n"
         else:
             title += "\nاطلاعات فعلی اشتراک در دسترس نیست. لینک ساب را دوباره وارد کنید."
     disc_lines = []
@@ -3536,6 +3543,15 @@ def show_invoice(
         if coupon_allowed:
             pay_rows.append([{"text": "🎟 اعمال کد تخفیف", "callback_data": f"coupon:{inv_id}"}])
         pay_rows.append([{"text": "🔙 تغییر مدت", "callback_data": f"{prefix}_gb:{gb}"}, {"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
+    if is_renew:
+        mode_row = [
+            {"text": ("✓ " if not start_fresh else "") + "افزودن به مانده", "callback_data": f"renewmode:add:{inv_id}"},
+            {"text": ("✓ " if start_fresh else "") + "شروع از صفر", "callback_data": f"renewmode:fresh:{inv_id}"},
+        ]
+        if start_fresh:
+            txt += "\nاین حالت فعلاً برای پیش‌نمایش در دسترس است."
+            pay_rows = []
+        pay_rows.insert(0, mode_row)
     kb = {"inline_keyboard": pay_rows}
     if message_id is not None:
         edit_message(token, chat_id, message_id, txt, reply_markup=kb)
@@ -5853,11 +5869,29 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                      coupon_code=inv.get("coupon_code", ""), coupon_pct=inv.get("coupon_pct", 0), inv_id=inv_id)
         return
 
+    if data.startswith("renewmode:"):
+        _, mode, inv_id = data.split(":", 2)
+        invoice = get_invoice(inv_id)
+        if (mode not in ("add", "fresh") or not invoice or invoice.get("user_id") != user_id
+                or not invoice.get("target_username") or invoice.get("paid")
+                or time.time() - int(invoice.get("ts") or 0) >= PAYMENT_QUOTE_TTL):
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "فاکتور قابل تغییر نیست"})
+            return
+        new_id = save_invoice({**invoice, "start_fresh": mode == "fresh"})
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        show_invoice(token, chat_id, int(invoice["gb"]), int(invoice["months"]), message_id=msg_id, env=env,
+                     target_username=invoice["target_username"], coupon_code=invoice.get("coupon_code", ""),
+                     coupon_pct=invoice.get("coupon_pct", 0), inv_id=new_id)
+        return
+
     if data.startswith("pay:"):
         _, method, inv_id = data.split(":", 2)
         inv = get_invoice(inv_id)
         if not inv or inv.get("user_id", user_id) != user_id:
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "پیش‌فاکتور منقضی شده، دوباره انتخاب کنید", "show_alert": True})
+            return
+        if inv.get("start_fresh") is True:
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "این حالت فعلاً فقط پیش‌نمایش دارد", "show_alert": True})
             return
         gb = int(inv["gb"])
         months = int(inv["months"])

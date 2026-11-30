@@ -1659,7 +1659,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         panel_user = bot.panel_request(env, f"/api/user/{urllib.parse.quote(target, safe='')}")
                     else:
                         raise ValueError
-                    p["renewal_preview"] = bot.renewal_preview(panel_user, gb, months, breakdown=True)
+                    p["renewal_preview"] = bot.renewal_preview(
+                        panel_user, gb, months, breakdown=True, start_fresh=body.get("start_fresh") is True)
                 except Exception:
                     p["renewal_preview"] = "اطلاعات فعلی اشتراک در دسترس نیست."
             return self._send_json(200, p)
