@@ -3565,10 +3565,10 @@ def show_invoice(
     if default_alias and "subscription_alias" not in invoice:
         invoice = update_invoice(inv_id, {"subscription_alias": default_alias}) or invoice
     if not is_renew and "subscription_alias" not in invoice:
-        text = "🏷 <b>نام سرویس چه باشد؟</b>\nنام خودکار یا نام دلخواه را انتخاب کنید."
+        text = "🏷 <b>نام سرویس شما</b>\nمی‌توانید همین حالا با نام خودکار ادامه دهید یا نام خودتان را وارد کنید."
         keyboard = {"inline_keyboard": [[
-            {"text": "خودکار", "callback_data": f"purchase_auto:{inv_id}"},
-            {"text": "دلخواه", "callback_data": f"purchase_alias:{inv_id}"},
+            {"text": "ادامه با نام خودکار", "callback_data": f"purchase_auto:{inv_id}"},
+            {"text": "وارد کردن نام", "callback_data": f"purchase_alias:{inv_id}"},
         ]]}
         if message_id is None:
             send_message(token, chat_id, text, reply_markup=keyboard)
@@ -3596,7 +3596,7 @@ def show_invoice(
         else:
             title += "\nاطلاعات فعلی اشتراک در دسترس نیست. لینک ساب را دوباره وارد کنید."
     if not is_renew and purchase_alias:
-        plan_lines += f"🏷 نام دلخواه: <b>{html.escape(purchase_alias)}</b>\n"
+        plan_lines += f"🏷 نام این سرویس: <b>{html.escape(purchase_alias)}</b>\n"
     disc_lines = []
     if is_renew and p["discount_pct"] > 0:
         disc_lines.append(f"🎁 تخفیف تمدید: <b>{p['discount_pct']}٪</b>")
@@ -3653,9 +3653,9 @@ def show_invoice(
         pay_rows.append([{"text": "✏️ نام دلخواه", "callback_data": f"purchase_alias:{inv_id}"},
                          {"text": "نام خودکار", "callback_data": f"purchase_auto:{inv_id}"}])
         if purchase_alias and purchase_alias != default_alias:
-            pay_rows.append([{"text": "📌 ذخیره نام پیش‌فرض", "callback_data": f"purchase_default:{inv_id}"}])
+            pay_rows.append([{"text": "📌 استفاده در خریدهای بعدی", "callback_data": f"purchase_default:{inv_id}"}])
         if default_alias:
-            pay_rows.append([{"text": "حذف نام پیش‌فرض", "callback_data": f"purchase_default_clear:{inv_id}"}])
+            pay_rows.append([{"text": "حذف نام ذخیره‌شده", "callback_data": f"purchase_default_clear:{inv_id}"}])
         pay_rows.append([
             {"text": f"{n} عدد", "callback_data": f"shopqty:{inv_id}:{n}"}
             for n in (1, 2, 5, 10, 20)
@@ -6057,6 +6057,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             if action == "purchase_default" and not alias:
                 return
             set_default_purchase_alias(user_id, alias)
+            send_message(token, chat_id, f"✅ نام <code>{html.escape(alias)}</code> برای خریدهای بعدی ذخیره شد." if alias
+                         else "✅ نام ذخیره‌شده حذف شد.")
             show_invoice(token, chat_id, invoice["gb"], invoice["months"], message_id=msg_id, env=env, inv_id=inv_id,
                          coupon_code=invoice.get("coupon_code", ""), coupon_pct=invoice.get("coupon_pct", 0))
             return
@@ -6067,7 +6069,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                          coupon_code=invoice.get("coupon_code", ""), coupon_pct=invoice.get("coupon_pct", 0))
         else:
             user_states[user_id] = {"step": "await_purchase_alias", "inv_id": inv_id}
-            send_message(token, chat_id, "✏️ نام دلخواه را با حروف انگلیسی و عدد وارد کنید. فاصله‌ها به <code>_</code> تبدیل می‌شوند. مثال <code>My VPN 2</code> می‌شود <code>My_VPN_2</code>.",
+            send_message(token, chat_id, "✏️ نام یا برندتان را به انگلیسی بفرستید. عدد هم می‌توانید وارد کنید.\nمثلاً <code>Dark VPN 2</code> به <code>Dark_VPN_2</code> تبدیل می‌شود.",
                          reply_markup={"inline_keyboard": [[{"text": "نام خودکار", "callback_data": f"purchase_auto:{inv_id}"}]]})
         return
 
