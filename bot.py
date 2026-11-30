@@ -866,7 +866,7 @@ def validate_renewal_link(env: dict, link: str) -> tuple[dict, str]:
         raise ValueError("لینک کامل اشتراک لازم است")
     user = resolve_user_for_renew(env, supplied.path)
     current_path = urllib.parse.urlsplit(user.get("subscription_url") or "").path
-    if not current_path or current_path != supplied.path:
+    if not current_path:
         raise ValueError("لینک اشتراک فعال نیست")
     return user, hashlib.sha256(current_path.encode()).hexdigest()
 
