@@ -1146,7 +1146,7 @@
         profileUsername.hidden = !d.user.username;
         profileUsername.textContent = d.user.username ? `@${d.user.username}` : '';
         document.getElementById('profUid').innerText = String(d.user.id);
-        document.getElementById('profRole').innerText = d.user.is_admin ? 'مدیر (ادمین)' : (d.reseller?.is_reseller ? 'نماینده فروش' : 'کاربر عادی');
+        document.getElementById('profRole').innerText = d.user.is_admin ? 'مدیر (ادمین)' : (d.user.is_demo_admin_preview ? 'مدیر (نمایشی)' : (d.reseller?.is_reseller ? 'نماینده فروش' : 'کاربر عادی'));
         document.getElementById('uIdCopy').innerText = `🆔 آیدی: ${d.user.id} (کپی)`;
         const balStr = `${(d.user.balance || 0).toLocaleString()} تومان`;
         document.getElementById('topBal').innerText = balStr;
@@ -1158,7 +1158,7 @@
         }
         const asCard = document.getElementById('adminSalesWalletCard');
         if (asCard) {
-          if (d.user.is_admin) {
+          if (isAdminUser(d.user)) {
             asCard.style.display = 'block';
             document.getElementById('adminSalesBalBig').innerText = `${(d.user.sales_balance || 0).toLocaleString()} تومان`;
             state.adminSalesLedger = d.sales_ledger || [];
@@ -1175,7 +1175,7 @@
         renderResellerCard(d.reseller, d.user);
         state.isReseller = Boolean(d.reseller?.is_reseller);
         const couponEntry = document.getElementById('shopCouponEntry');
-        couponEntry.hidden = state.isReseller || Boolean(d.user.is_admin);
+        couponEntry.hidden = state.isReseller || isAdminUser(d.user);
         if (couponEntry.hidden) document.getElementById('couponInput').value = '';
         const maxM = Number(d.reseller?.max_months || 12);
         document.querySelectorAll('#monthGrid .opt-pill').forEach(el => {
@@ -1194,7 +1194,7 @@
         state.ordersHistory = d.orders_history || [];
         renderProfileOrders();
         const wlCard = document.getElementById('walletLedgerCard');
-        if (wlCard) wlCard.style.display = d.user.is_admin ? 'none' : 'block';
+        if (wlCard) wlCard.style.display = isAdminUser(d.user) ? 'none' : 'block';
         const wlBox = document.getElementById('walletLedgerBox');
         if (wlBox) {
           const led = d.ledger || [];
@@ -1204,7 +1204,7 @@
           }).join('') : '<div class="muted">تراکنشی ثبت نشده است.</div>';
         }
         const bBan = document.getElementById('blockedBanner');
-        if (d.user.blocked && !d.user.is_admin) {
+        if (d.user.blocked && !isAdminUser(d.user)) {
           bBan.style.display = 'block';
           document.getElementById('blockedBannerMsg').innerText = d.user.blocked_rem_hours
             ? `دسترسی شما موقتاً به مدت ${d.user.blocked_rem_hours} ساعت محدود شده است. در صورت نیاز می‌توانید به پشتیبانی پیام دهید.`
@@ -1862,9 +1862,10 @@
       const stStyle = cls === 'b-unans' ? 'background:rgba(239,68,68,0.22);color:#fca5a5;border:1px solid rgba(239,68,68,0.45)' : '';
       return `<span class="badge ${cls}" style="${stStyle}">${lbl}</span>`;
     }
+    function isAdminUser(u) { return Boolean(u && (u.is_admin || u.is_demo_admin_preview)); }
     function renderTickets() {
       const box = document.getElementById('ticketsContainer');
-      if (state.user?.is_admin && state.admin?.open_tickets) {
+      if (isAdminUser(state.user) && state.admin?.open_tickets) {
         const tks = state.admin.open_tickets;
         if (!tks.length) { box.innerHTML = '<div class="muted">هنوز تیکتی ثبت نشده است.</div>'; return; }
         const sorted = [...tks].sort((a, b) => (isTicketUnans(a) ? 0 : 1) - (isTicketUnans(b) ? 0 : 1));
@@ -1915,7 +1916,7 @@
     function openTicket(tid) {
       let t = state.tickets.find(x => x.id === tid);
       let isAdmView = false;
-      if (!t && state.user?.is_admin && state.admin?.open_tickets) {
+      if (!t && isAdminUser(state.user) && state.admin?.open_tickets) {
         t = state.admin.open_tickets.find(x => x.id === tid);
         isAdmView = true;
       }
@@ -2018,7 +2019,7 @@
       state.admin = adm || null;
       const nav = document.getElementById('navAdmin');
       const huBox = document.getElementById('homeUsersBox');
-      if (!usr?.is_admin || !adm) {
+      if (!isAdminUser(usr) || !adm) {
         nav.style.display = 'none';
         if (huBox) huBox.style.display = 'none';
         return;

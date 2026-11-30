@@ -1,0 +1,81 @@
+#!/usr/bin/python3
+"""Privileged helper for the PasarGuard sales bot's service user.
+
+The bot runs as the unprivileged 'salesbot' user, but a few of its features
+need root: creating/enabling/restarting/disabling/stopping its own tenant
+sub-bot services (sales-bot-t-<owner-id>.service), restarting the demo and
+Mini App services after a self-update, reloading systemd, and writing tenant
+unit files into /etc/systemd/system.
+
+sudoers does NOT allow wildcards in command arguments, so a rule like
+`systemctl restart sales-bot-t-*` is a syntax error. Instead, sudoers allows
+exactly this script (NOPASSWD, no arguments — the script validates every
+argument itself), and this script only forwards a fixed allowlist:
+
+  daemon-reload
+  enable --now sales-bot-t-<digits>.service
+  restart sales-bot-t-<digits>.service
+  restart sales-bot-demo.service sales-miniapp.service
+  disable --now sales-bot-t-<digits>.service
+  stop sales-bot-t-<digits>.service
+  write-unit /etc/systemd/system/sales-bot-t-<digits>.service  (body on stdin)
+
+Anything else exits 2 without running anything. The script is owned by
+root and must never be writable by salesbot (mode 755, root:root).
+
+Test seams (unset in production): SALESBOT_SYSTEMCTL overrides the
+systemctl binary, SALESBOT_UNIT_DIR overrides the unit directory (default
+/etc/systemd/system).
+"""
+import os
+import re
+import subprocess
+import sys
+
+SYSTEMCTL = os.environ.get("SALESBOT_SYSTEMCTL", "/usr/bin/systemctl")
+UNIT_DIR = os.environ.get("SALESBOT_UNIT_DIR", "/etc/systemd/system")
+TENANT_UNIT = re.compile(r"sales-bot-t-[0-9]+\.service")
+
+
+def _unit_path(name: str) -> str | None:
+    if TENANT_UNIT.fullmatch(name):
+        return os.path.join(UNIT_DIR, name)
+    return None
+
+
+def main(argv: list[str]) -> int:
+    if argv == ["daemon-reload"]:
+        return subprocess.run([SYSTEMCTL, "daemon-reload"]).returncode
+    if len(argv) == 3 and argv[0] == "enable" and argv[1] == "--now":
+        path = _unit_path(argv[2])
+        if path is not None:
+            return subprocess.run([SYSTEMCTL, "enable", "--now", argv[2]]).returncode
+    if len(argv) == 2 and argv[0] == "restart":
+        path = _unit_path(argv[1])
+        if path is not None:
+            return subprocess.run([SYSTEMCTL, "restart", argv[1]]).returncode
+    if argv == ["restart", "sales-bot-demo.service", "sales-miniapp.service"]:
+        return subprocess.run(
+            [SYSTEMCTL, "restart", "sales-bot-demo.service", "sales-miniapp.service"]
+        ).returncode
+    if len(argv) == 3 and argv[0] == "disable" and argv[1] == "--now":
+        path = _unit_path(argv[2])
+        if path is not None:
+            return subprocess.run([SYSTEMCTL, "disable", "--now", argv[2]]).returncode
+    if len(argv) == 2 and argv[0] == "stop":
+        path = _unit_path(argv[1])
+        if path is not None:
+            return subprocess.run([SYSTEMCTL, "stop", argv[1]]).returncode
+    if len(argv) == 2 and argv[0] == "write-unit":
+        path = _unit_path(os.path.basename(argv[1]))
+        if path is not None and os.path.dirname(argv[1]) == UNIT_DIR:
+            data = sys.stdin.buffer.read()
+            with open(path, "wb") as fh:
+                fh.write(data)
+            return 0
+    print(f"salesbot-systemctl: refused: {argv}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
