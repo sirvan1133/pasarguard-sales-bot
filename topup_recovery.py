@@ -15,22 +15,13 @@ def plan_topup_recovery(amount: int, balance: int, orders: list[dict]) -> dict:
             raise ValueError("Invalid paid order")
         covered = min(price, outstanding)
         clean = price - covered
-        volume, kept_price = 0, 0
-        if clean:
-            if "package_prices" not in order:
-                raise ValueError("Historical package prices are required for partial recovery")
-            volume, kept_price = max(
-                ((gb, cost) for gb, cost in order["package_prices"].items()
-                 if 0 < gb < order["gb"] and 0 < cost <= clean),
-                default=(0, 0),
-            )
         changes.append({
             "order_id": order["id"],
-            "action": "resize" if volume else ("reverse_renewal" if order["renewal"] else "disable"),
-            "removed_gb": order["gb"] - volume,
-            "removed_months": order["months"] if order["renewal"] and not volume else 0,
-            "kept_gb": volume,
-            "wallet_refund": clean - kept_price,
+            "action": "reverse_renewal" if order["renewal"] else "disable",
+            "removed_gb": order["gb"],
+            "removed_months": order["months"] if order["renewal"] else 0,
+            "kept_gb": 0,
+            "wallet_refund": clean,
             "rejected_amount": covered,
         })
         outstanding -= covered
