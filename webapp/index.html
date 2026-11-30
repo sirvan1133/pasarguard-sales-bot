@@ -2332,16 +2332,20 @@
           const title = isWallet ? (note.startsWith('تنظیم دستی ادمین') ? 'تغییر دستی موجودی'
             : note.startsWith('پرداخت فاکتور') ? 'پرداخت از کیف پول' : note || 'تراکنش کیف پول')
             : (types[item.type] || 'سفارش');
-          const card = activityRecord(title, item.amount, item.time, isWallet ? '' : item.status);
+          const amountLabel = isWallet ? (Number(item.amount) < 0 ? 'مبلغ کسرشده' : 'مبلغ اضافه‌شده') : 'مبلغ سفارش';
+          const card = activityRecord(title, item.amount, item.time, isWallet ? '' : item.status, amountLabel);
           const context = card.querySelector('.activity-context');
           if (isWallet) {
-            appendReportText(context, 'span', `موجودی بعد ${Number(item.balance || 0).toLocaleString('fa-IR')} تومان`, 'report-meta');
+            if (item.balance != null) {
+              const label = Number(item.amount) < 0 ? 'موجودی بعد از برداشت' : 'موجودی بعد از واریز';
+              appendReportText(context, 'span', `${label} · ${Number(item.balance).toLocaleString('fa-IR')} تومان`, 'report-meta');
+            }
           } else {
             for (const value of [item.scope, item.username, item.id && '#' + item.id].filter(Boolean)) {
               appendReportText(context, 'bdi', value, 'report-ref');
             }
             if (item.wallet_balance != null) {
-              appendReportText(context, 'span', `موجودی بعد ${Number(item.wallet_balance).toLocaleString('fa-IR')} تومان`, 'report-meta');
+              appendReportText(context, 'span', `موجودی بعد از پرداخت · ${Number(item.wallet_balance).toLocaleString('fa-IR')} تومان`, 'report-meta');
             }
           }
           list.append(card);
@@ -2438,7 +2442,7 @@
       } catch (e) { showToast('❌ ' + e.message); }
     }
 
-    function activityRecord(title, amount, time, status) {
+    function activityRecord(title, amount, time, status, amountLabel = '') {
       const labels = {approved:'تأییدشده',refunded:'برگشت‌خورده',reverted:'لغوشده',pending:'در انتظار',rejected:'ردشده'};
       const card = document.createElement('div');
       card.className = 'activity-item activity-record';
@@ -2446,7 +2450,8 @@
       const [head, , footer] = card.children;
       appendReportText(head, 'strong', title);
       const total = Number(amount || 0);
-      appendReportText(head, 'strong', `${total.toLocaleString('fa-IR')} تومان`, total < 0 ? 'report-cancelled' : 'report-money');
+      const amountText = (amountLabel ? Math.abs(total) : total).toLocaleString('fa-IR');
+      appendReportText(head, 'strong', `${amountLabel ? amountLabel + ' · ' : ''}${amountText} تومان`, total < 0 ? 'report-cancelled' : 'report-money');
       if (status) {
         const color = status === 'approved' ? 'report-money' : ['rejected', 'reverted'].includes(status) ? 'report-cancelled' : 'report-branch';
         appendReportText(footer, 'strong', labels[status] || status, color);
