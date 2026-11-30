@@ -5313,14 +5313,14 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 send_message(token, chat_id, f"✅ واریز سفارش <code>#{order_id}</code> (<code>{order['total_toman']:,}</code> ت) تایید نهایی شد.")
                 return
             if order.get("type") == "topup" and "credited_revenue_owner" in order:
-                cutoff = int(order["credited_at"])
+                cutoff = int(order["credited_at"]) - 1
                 if "rejection_subscriptions" not in order:
                     order["rejection_subscriptions"] = sorted({
                         item["panel_username"] for item in orders.values()
                         if str(item.get("user_id")) == str(order["user_id"])
                         and item.get("status") == "approved"
                         and item.get("type") in ("buy", "reseller_buy") and item.get("panel_username")
-                        and int(item.get("created_at") or 0) > cutoff
+                        and int(item.get("created_at") or 0) >= cutoff
                     })
                 order["audit_status"] = "rejecting_topup"
                 save_json(ORDERS_PATH, orders)
@@ -5384,7 +5384,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     and o.get("status") == "approved"
                     and o.get("type") in ("buy", "reseller_buy")
                     and o.get("panel_username")
-                    and int(o.get("created_at") or 0) > int(order.get("credited_at") or order.get("created_at") or 0)
+                    and int(o.get("created_at") or 0) >= int(order.get("credited_at") or order.get("created_at") or 0) - 1
                 ]
             for un_s in set(recent_subs):
                 try:
