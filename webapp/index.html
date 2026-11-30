@@ -380,6 +380,13 @@
     .reseller-management input { padding: 6px 8px; font-size: 11px; min-width: 0; }
     .reseller-management .seg-btn { padding: 6px 4px; }
     .report-stack { display: grid; gap: 7px; }
+    .reseller-sub { margin-bottom: 6px; padding: 0; }
+    .reseller-sub summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 8px 10px; cursor: pointer; list-style: none; font-size: 12px; }
+    .reseller-sub summary::-webkit-details-marker { display: none; }
+    .reseller-sub summary strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .reseller-sub summary::after { content: '▾'; color: #93c5fd; }
+    .reseller-sub[open] summary::after { content: '▴'; }
+    .reseller-sub-body { padding: 0 10px 9px; }
     .admin-report-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin-bottom: 10px; }
     .admin-report-tabs .btn { width: 100%; min-width: 0; padding: 7px 3px; font-size: 11px; }
     .admin-report-tabs .btn[aria-pressed="true"] { background: var(--grad); color: #fff; }
@@ -1584,10 +1591,12 @@
         const pct = s.limit_gb > 0 ? Math.min(100, Math.round((s.used_gb / s.limit_gb) * 100)) : 0;
         const stBadge = s.status === 'active' ? '<span class="badge b-open">فعال</span>' : `<span class="badge b-closed">${s.status || 'نامشخص'}</span>`;
         return `
-          <div class="stat-box" style="margin-bottom:10px">
+          ${state.isReseller
+            ? `<details class="stat-box reseller-sub"><summary><strong dir="auto">🆔 ${s.username}</strong> ${stBadge}</summary><div class="reseller-sub-body">`
+            : `<div class="stat-box" style="margin-bottom:10px">
             <div style="display:flex;justify-content:space-between;align-items:center">
               <strong>🆔 ${s.username}</strong> ${stBadge}
-            </div>
+            </div>`}
             <div class="muted" style="margin-top:6px;line-height:1.7">
               <div>📦 مصرف: <strong>${s.used_gb}</strong> از <strong>${s.limit_gb || '∞'} GB</strong> (${pct}٪) | باقی‌مانده: <strong>${s.limit_gb ? (s.rem_gb ?? Math.max(0, (s.limit_gb - s.used_gb)).toFixed(2)) + ' GB' : '∞'}</strong></div>
               <div>⏳ انقضا: <strong>${s.expire_text || '-'}</strong>${s.rem_days !== null && s.rem_days !== undefined ? ` (<strong>${s.rem_days} روز</strong> مانده)` : ''}</div>
@@ -1613,7 +1622,7 @@
                 <img src="/vpnapp/v2box.png" width="16" height="16" style="border-radius:4px" alt="V2Box" /> V2Box
               </button>
             </div>` : ''}
-          </div>`;
+          ${state.isReseller ? '</div></details>' : '</div>'}`;
       }).join('');
     }
 
