@@ -549,7 +549,7 @@
     <!-- PAGE 1: HOME -->
     <div id="page-home" class="page active">
       <div class="card">
-        <button type="button" class="btn btn-primary" style="width:100%" onclick="openReceiptRequests()">📎 ارسال رسید پرداخت (پس از واریز)</button>
+        <button type="button" class="btn btn-primary" style="width:100%" id="receiptRequestsButton" onclick="openReceiptRequests()">📎 ارسال رسید پرداخت (پس از واریز)</button>
         <div id="receiptRequests" class="report-stack" style="margin-top:8px" hidden>
           <div id="receiptChoices" class="report-stack" aria-live="polite"></div>
           <form id="resumeReceiptForm" class="report-stack" onsubmit="submitResumedReceipt(event)" hidden>
@@ -1180,6 +1180,7 @@
     let curTab = 'home';
     let lastBootTs = 0;
     function goTab(tab) {
+      if (tab === 'home') void refreshReceiptAvailability();
       if (tab === curTab && document.getElementById('page-' + tab)?.classList.contains('active')) return;
       const oldIdx = tabOrder.indexOf(curTab);
       const newIdx = tabOrder.indexOf(tab);
@@ -1217,6 +1218,7 @@
     async function loadBootstrap() {
       try {
         const d = await api('bootstrap');
+        if (curTab === 'home') void refreshReceiptAvailability();
         state.user = d.user; state.settings = d.settings; state.payment = d.payment || {}; state.subs = d.subs || []; state.tickets = d.tickets || [];
         document.getElementById('uName').innerText = d.user.first_name || 'کاربر گرامی';
         const initLetter = (d.user.first_name || 'V')[0].toUpperCase();
@@ -1569,6 +1571,16 @@
     }
 
     let resumedReceipt = null;
+
+    async function refreshReceiptAvailability() {
+      const button = document.getElementById('receiptRequestsButton');
+      try {
+        const {requests} = await api('receipt_requests', 'POST', {});
+        button.disabled = requests.length === 0;
+      } catch {
+        button.disabled = false;
+      }
+    }
 
     async function openReceiptRequests() {
       const panel = document.getElementById('receiptRequests');
@@ -2056,6 +2068,7 @@
         const res = await api('topup_submit', 'POST', { amount: amt, method: topupMethod, note, photo_b64, quote_id: topupQuote });
         document.getElementById('topupNote').value = '';
         if (fileInp) fileInp.value = '';
+        topupQuote = null;
         document.getElementById('topupBox').style.display = 'none';
         showToast(res.message);
         await loadBootstrap();

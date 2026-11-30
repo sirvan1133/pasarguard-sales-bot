@@ -231,9 +231,10 @@ def main_keyboard(user_id: int, env: dict[str, str]) -> dict:
     rows = []
     if miniapp_url and not is_tenant_bot(env):
         rows.append([{"text": "🚀 پنل شیشه‌ای پیشرفته (مینی‌اپ)", "web_app": {"url": miniapp_url}}])
+    if pending_chat_receipts(user_id):
+        rows.append([{"text": BTN_SEND_RECEIPT}])
     rows.extend([
         [{"text": BTN_BUY}],
-        [{"text": BTN_SEND_RECEIPT}],
         [{"text": BTN_RENEW}, {"text": BTN_MY_SUBS}],
         [{"text": BTN_WALLET}, {"text": BTN_HELP}],
         [{"text": BTN_REFERRAL}, {"text": BTN_SUPPORT}],
@@ -252,9 +253,10 @@ def build_home_inline_keyboard(user_id: int, env: dict[str, str]) -> dict:
     rows = []
     if miniapp_url and not is_tenant_bot(env):
         rows.append([{"text": "🚀 پنل شیشه‌ای پیشرفته (مینی‌اپ)", "web_app": {"url": miniapp_url}, "style": "primary"}])
+    if pending_chat_receipts(user_id):
+        rows.append([{"text": BTN_SEND_RECEIPT, "callback_data": "receipt:page:0", "style": "primary"}])
     rows.extend([
         [{"text": "🛒 خرید سرویس جدید", "callback_data": "home:buy", "style": "success"}],
-        [{"text": BTN_SEND_RECEIPT, "callback_data": "receipt:page:0", "style": "primary"}],
         [
             {"text": "♻️ تمدید سرویس", "callback_data": "home:renew"},
             {"text": "📲 سرویس های من", "callback_data": "home:subs"},
@@ -4022,17 +4024,26 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
             log.warning("Failed to notify admin %s: %s", adm_id, e)
 
 
-def show_receipt_requests(token: str, chat_id: int, user_id: int, page: int = 0, ref: str = "") -> None:
+def pending_chat_receipts(user_id: int) -> dict:
     with orders_lock:
         invoices = load_json(INVOICES_PATH)
     cutoff = time.time() - PAYMENT_QUOTE_TTL
-    requests = {
+    return {
         key: quote for key, quote in invoices.items()
         if str(quote.get("user_id")) == str(user_id)
         and isinstance(quote.get("receipt_state"), dict)
         and not quote.get("paid") and not quote.get("cancelled")
         and int(quote.get("ts") or 0) > cutoff
     }
+
+
+def show_receipt_requests(token: str, chat_id: int, user_id: int, page: int = 0, ref: str = "") -> None:
+    requests = pending_chat_receipts(user_id)
+    if ref and ref not in requests:
+        quote = get_invoice(ref)
+        if quote and str(quote.get("user_id")) == str(user_id) and quote.get("paid"):
+            send_message(token, chat_id, "✅ رسید این پرداخت قبلاً ثبت شده است.")
+            return
     if not requests or (ref and ref not in requests):
         send_message(token, chat_id, "درخواست پرداخت قابل ارسال پیدا نشد. اگر قبلاً واریز کرده‌اید، دوباره پرداخت نکنید و به پشتیبانی پیام بدهید.")
         return
@@ -5748,7 +5759,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 f"مبلغ دقیق: <code>{usdt_amt}</code> USDT\n\n"
                 "⚡ پس از انتقال، <b>هش تراکنش (0x...)</b> را بفرستید تا بلافاصله کیف پولتان شارژ شود:"
             )
-        edit_message(token, chat_id, msg_id, txt)
+        edit_message(token, chat_id, msg_id, txt, reply_markup={"inline_keyboard": [[
+            {"text": BTN_SEND_RECEIPT, "callback_data": f"receipt:pick:{payment_ref}", "style": "primary"},
+        ]]})
         return
 
     if data.startswith("sub_status:") or data.startswith("sub_qr:") or data.startswith("sub_revoke:"):
@@ -6016,7 +6029,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 f"(معادل {p['total_toman']:,} تومان با نرخ {p['usdt_rate']:,})\n\n"
                 "⚡ پس از انتقال، <b>فقط هش تراکنش (0x...) یا لینک تراکنش</b> را بفرستید تا بلافاصله تایید شود:"
             )
-        edit_message(token, chat_id, msg_id, txt)
+        edit_message(token, chat_id, msg_id, txt, reply_markup={"inline_keyboard": [[
+            {"text": BTN_SEND_RECEIPT, "callback_data": f"receipt:pick:{payment_ref}", "style": "primary"},
+        ]]})
         return
 
     if data == "adm_sales_tree":
