@@ -138,7 +138,7 @@ def _build_resellers_summary(env: dict[str, str], active_only: bool = True) -> l
     out = []
     controls = bot.reseller_user_controls()
     for k, v in res_map.items():
-        if bool(v.get("active")) != active_only:
+        if v.get("management_removed") or bool(v.get("active")) != active_only:
             continue
         uid_int = int(k) if str(k).isdigit() else 0
         u_rec = users_map.get(str(k), {})
@@ -818,6 +818,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "admin_activity": [
                         {
                             "id": admin_id,
+                            "username": u.get("username", "") if str(admin_id) == str(uid) else "",
                             "entries": [
                                 {"order_id": str(order.get("id") or ""), "user_id": order.get("user_id"),
                                  "amount": int(order.get("total_toman") or 0), "status": order.get("status"),
@@ -1381,6 +1382,20 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     return self._send_json(400, {"error": "آیدی نامعتبر است"})
                 bot.deactivate_reseller(t_uid)
                 return self._send_json(200, {"message": f"🗑 نماینده {t_uid} غیرفعال و حذف شد"})
+            if path == "/vpnapp/api/admin/reseller_remove":
+                if tenant:
+                    return self._send_json(403, {"error": "این عملیات فقط در ربات مادر مجاز است"})
+                reseller_id = str(body.get("user_id") or "")
+                if not reseller_id.isascii() or not reseller_id.isdecimal():
+                    return self._send_json(400, {"error": "آیدی نامعتبر است"})
+                with bot.resellers_file_lock():
+                    records = bot.load_json(bot.RESELLERS_PATH)
+                    record = records.get(reseller_id)
+                    if not record or record.get("active"):
+                        return self._send_json(409, {"error": "فقط نمایندهٔ غیرفعال می‌تواند حذف شود"})
+                    record["management_removed"] = True
+                    bot.save_json(bot.RESELLERS_PATH, records)
+                return self._send_json(200, {"message": "نماینده از مدیریت حذف شد. سوابق مالی محفوظ است."})
             if path == "/vpnapp/api/admin/reseller_users_status":
                 try:
                     message = bot.set_reseller_users_status(env, int(body.get("user_id") or 0), str(body.get("status") or ""))

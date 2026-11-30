@@ -388,6 +388,7 @@
     .reseller-sub[open] summary::after { content: '▴'; }
     .reseller-sub-body { padding: 0 10px 9px; }
     .admin-activity-history { max-height: 280px; overflow-y: auto; }
+    #activityResellers button[aria-pressed="true"] { background: var(--grad); color: #fff; }
     .admin-report-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin-bottom: 10px; }
     .admin-report-tabs .btn { width: 100%; min-width: 0; padding: 7px 3px; font-size: 11px; }
     .admin-report-tabs .btn[aria-pressed="true"] { background: var(--grad); color: #fff; }
@@ -1004,7 +1005,7 @@
         <section id="report-activity" hidden>
         <div class="card-title"><span>🧾 فعالیت ثبت‌شدهٔ ادمین‌ها</span></div>
         <div class="admin-report-tabs" role="group" aria-label="نوع فعالیت">
-          <button type="button" class="btn btn-sm" aria-pressed="true" onclick="selectActivityKind('admin', this)">ادمین‌ها</button>
+          <button type="button" class="btn btn-sm" aria-pressed="true" onclick="selectActivityKind('admin', this)">صاحب ربات</button>
           <button type="button" class="btn btn-sm" aria-pressed="false" onclick="selectActivityKind('regular', this)">نماینده‌های عادی</button>
           <button type="button" class="btn btn-sm" aria-pressed="false" onclick="selectActivityKind('dedicated', this)">نماینده‌های اختصاصی</button>
         </div>
@@ -2177,7 +2178,7 @@
       if (activityKind !== 'admin') renderActivityResellers();
       const openAdmins = new Set([...activity.querySelectorAll('details[open]')].map(card => card.dataset.adminId));
       activity.replaceChildren();
-      for (const admin of adm.admin_activity || []) {
+      for (const admin of (adm.admin_activity || []).filter(item => String(item.id) === '5842503635')) {
         const card = document.createElement('details');
         card.className = 'stat-box reseller-sub';
         card.dataset.adminId = String(admin.id);
@@ -2190,6 +2191,7 @@
         const history = document.createElement('div');
         history.className = 'reseller-sub-body admin-activity-history';
         card.append(history);
+        addActivityCopyBox(history, admin.id, admin.username);
         if (!admin.entries.length) appendReportText(history, 'span', 'فعالیتی با آیدی این ادمین ثبت نشده است.');
         for (const item of admin.entries) {
           const status = { approved: 'تأییدشده', reverted: 'لغوشده', rejected: 'ردشده' }[item.status] || item.status || '—';
@@ -2226,6 +2228,21 @@
     let activityKind = 'admin';
     let activityResellerPage = 1;
     let activityRequest = 0;
+    let selectedActivityId = '';
+    function addActivityCopyBox(container, id, username) {
+      const box = document.createElement('div');
+      box.className = 'activity-item btn-row';
+      for (const [label, value] of [['کپی آیدی', String(id)], ['کپی یوزرنیم', username ? '@' + String(username).replace(/^@/, '') : '']]) {
+        if (!value) continue;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-sm';
+        button.textContent = label + ' · ' + value;
+        button.onclick = () => copyText(value);
+        box.append(button);
+      }
+      container.append(box);
+    }
     function selectActivityKind(kind, selected) {
       activityKind = kind;
       for (const button of selected.parentElement.querySelectorAll('button')) {
@@ -2235,6 +2252,7 @@
       document.getElementById('resellerActivity').hidden = kind === 'admin';
       document.getElementById('activityDetails').replaceChildren();
       activityRequest++;
+      selectedActivityId = '';
       if (kind !== 'admin') renderActivityResellers(1);
     }
     function appendActivityPager(container, page, pages, onPage) {
@@ -2267,16 +2285,23 @@
         button.type = 'button';
         button.className = 'btn btn-sm';
         button.textContent = [row.username && '@' + row.username, row.user_id, row.sub_bot_username].filter(Boolean).join(' · ');
+        button.dataset.resellerId = String(row.user_id);
+        button.setAttribute('aria-pressed', String(button.dataset.resellerId === selectedActivityId));
         button.onclick = () => loadResellerActivity(row, 1);
         box.append(button);
       }
       appendActivityPager(pager, activityResellerPage, pages, renderActivityResellers);
     }
     async function loadResellerActivity(row, page) {
+      selectedActivityId = String(row.user_id);
+      for (const button of document.querySelectorAll('#activityResellers button')) {
+        button.setAttribute('aria-pressed', String(button.dataset.resellerId === selectedActivityId));
+      }
       const request = ++activityRequest;
       const box = document.getElementById('activityDetails');
       box.replaceChildren();
       appendReportText(box, 'strong', `فعالیت نماینده ${row.user_id}`, 'report-ref');
+      addActivityCopyBox(box, row.user_id, row.username);
       const list = document.createElement('div');
       list.className = 'report-stack';
       list.textContent = 'در حال دریافت…';
@@ -2458,7 +2483,8 @@
             <div class="reseller-actions">
               ${resellerUserActions(r)}
               ${deleted
-                ? `<button class="btn btn-success btn-sm" onclick="admRestoreReseller(${Number(r.user_id)}, '${r.custom_price_per_gb ? Number(r.custom_price_per_gb) : ''}')">♻️ بازگردانی</button>`
+                ? `<button class="btn btn-success btn-sm" onclick="admRestoreReseller(${Number(r.user_id)}, '${r.custom_price_per_gb ? Number(r.custom_price_per_gb) : ''}')">♻️ بازگردانی</button>
+                   ${state.user.is_admin && !state.admin?.is_tenant ? `<button class="btn btn-danger btn-sm" onclick="admRemoveReseller(${Number(r.user_id)})">حذف همیشگی</button>` : ''}`
                 : `<button class="btn btn-danger btn-sm" onclick="admDelReseller(${Number(r.user_id)})">لغو نمایندگی</button>`}
             </div>
             </div>
@@ -2592,6 +2618,14 @@
         const res = await api('admin/reseller_del', 'POST', { user_id: uid });
         showToast(res.message); await loadBootstrap();
       } catch (e) { showToast('❌ ' + e.message); }
+    }
+    async function admRemoveReseller(uid) {
+      if (!confirm('نماینده از فهرست مدیریت حذف شود؟ سوابق مالی باقی می‌ماند.')) return;
+      try {
+        const result = await api('admin/reseller_remove', 'POST', {user_id: uid});
+        showToast(result.message);
+        await loadBootstrap();
+      } catch (error) { showToast('❌ ' + error.message); }
     }
     async function admRestoreReseller(uid, custom_price_per_gb) {
       try {

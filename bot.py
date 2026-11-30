@@ -1690,6 +1690,8 @@ def set_reseller(user_id: int, active: bool = True, price_per_gb: int | None = N
             "created_at": int(time.time()),
         })
         rec["active"] = active
+        if active:
+            rec.pop("management_removed", None)
         if price_per_gb is not None:
             rec["price_per_gb"] = int(price_per_gb)
         data[uid] = rec
