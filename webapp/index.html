@@ -419,6 +419,14 @@
     .reseller-management .reseller-finance .muted { overflow-wrap: anywhere; }
     .reseller-management input { padding: 6px 8px; font-size: 11px; min-width: 0; }
     .reseller-management .seg-btn { padding: 6px 4px; }
+    .renew-mode { margin: 8px 0 0; padding: 0; border: 0; min-inline-size: 0; }
+    .renew-mode legend { color: var(--muted); font-size: 12px; margin-bottom: 5px; }
+    .renew-mode-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    .renew-mode-options label { position: relative; margin: 0; }
+    .renew-mode-options input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+    .renew-mode-options span { display: grid; place-items: center; min-height: 44px; padding: 6px; border: 1px solid var(--card-border); border-radius: 10px; text-align: center; color: #d4dbef; background: rgba(0,0,0,.15); cursor: pointer; }
+    .renew-mode-options input:checked + span { color: #fff; background: #263b66; border-color: #83adff; }
+    .renew-mode-options input:focus-visible + span { outline: 2px solid #bfdbfe; outline-offset: 2px; }
     .report-stack { display: grid; gap: 7px; }
     .report-stack[hidden] { display: none; }
     #receiptRequests { gap: 10px; }
@@ -679,11 +687,13 @@
         <div class="card-title"><span>🧾 خلاصه سفارش</span><span id="renewBadge" class="badge b-ans" style="display:none">تمدید</span></div>
         <div id="renewTargetRow" style="display:none;margin-bottom:8px">
           <span class="muted">اکانت: </span><strong id="renewTargetName"></strong>
-          <label for="renewMode">نوع تمدید</label>
-          <select id="renewMode" onchange="closePayBox(); calcPrice()">
-            <option value="add">افزودن حجم و اعتبار به مانده</option>
-            <option value="fresh">شروع از صفر</option>
-          </select>
+          <fieldset class="renew-mode" onchange="closePayBox(); calcPrice()">
+            <legend>نوع تمدید</legend>
+            <div class="renew-mode-options">
+              <label><input type="radio" name="renewMode" id="renewModeAdd" value="add" checked><span>افزودن به مانده</span></label>
+              <label><input type="radio" name="renewMode" id="renewModeFresh" value="fresh"><span>شروع از صفر</span></label>
+            </div>
+          </fieldset>
           <div id="renewalPreview" class="report-stack" aria-live="polite" style="margin-top:6px"></div>
           <button class="btn btn-sm" style="margin-block-start:10px;margin-inline-start:8px;color:#fda4af" onclick="clearRenewTarget()">لغو تمدید</button>
         </div>
@@ -1405,7 +1415,7 @@
         if (qWrap) qWrap.style.display = isRen ? 'none' : 'block';
         const qty = isRen ? 1 : Math.max(1, Math.min(20, parseInt(state.qty || 1)));
         const quote = { gb: state.gb, months: state.months, is_renew: isRen, coupon, qty,
-          start_fresh: isRen && document.getElementById('renewMode').value === 'fresh',
+          start_fresh: isRen && document.getElementById('renewModeFresh').checked,
           renew_link: state.renewLink, target_username: state.renewLink ? '' : state.renewTarget };
         let p;
         try {
@@ -1467,7 +1477,7 @@
     }
 
     async function payWallet() {
-      if (state.renewTarget && document.getElementById('renewMode').value === 'fresh') return showToast('این حالت فعلاً فقط پیش‌نمایش دارد.');
+      if (state.renewTarget && document.getElementById('renewModeFresh').checked) return showToast('این حالت فعلاً فقط پیش‌نمایش دارد.');
       const button = document.getElementById('btnBuyWallet');
       if (walletPurchasePending || button.disabled) return;
       if (walletShortage > 0) {
@@ -1503,7 +1513,7 @@
     }
 
     async function openPayBox(method) {
-      if (state.renewTarget && document.getElementById('renewMode').value === 'fresh') return showToast('این حالت فعلاً فقط پیش‌نمایش دارد.');
+      if (state.renewTarget && document.getElementById('renewModeFresh').checked) return showToast('این حالت فعلاً فقط پیش‌نمایش دارد.');
       if (!state.lastPrice) { showToast('ابتدا قیمت به‌روز را دریافت کنید.'); return; }
       const price = state.lastPrice;
       const coupon = document.getElementById('couponInput').value.trim();
@@ -1932,7 +1942,7 @@
       closePayBox();
       state.renewLink = link;
       state.renewTarget = uname;
-      document.getElementById('renewMode').value = 'add';
+      document.getElementById('renewModeAdd').checked = true;
       document.getElementById('renewBadge').style.display = 'inline-block';
       document.getElementById('renewTargetRow').style.display = 'block';
       document.getElementById('renewTargetName').innerText = uname;
