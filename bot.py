@@ -5737,6 +5737,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 f"شماره کارت: <code>{html.escape(str(cfg['card_number']))}</code>\n"
                 f"به نام: <b>{html.escape(str(cfg['card_owner']))}</b>\n"
                 f"مبلغ دقیق و یکتا: <code>{card_amt:,}</code> تومان\n"
+                f"شمارهٔ فاکتور: <code>#{payment_ref[-8:]}</code>\n"
                 "<i>(عدد رندوم برای شناسایی خودکار واریز شما اضافه شده است)</i>\n\n"
                 f"{instant_note}"
             )
@@ -6002,6 +6003,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 f"شماره کارت: <code>{html.escape(str(cfg['card_number']))}</code>\n"
                 f"به نام: <b>{html.escape(str(cfg['card_owner']))}</b>\n"
                 f"مبلغ دقیق و یکتا: <code>{card_amt:,}</code> تومان\n"
+                f"شمارهٔ فاکتور: <code>#{payment_ref[-8:]}</code>\n"
                 "<i>(عدد رندوم برای شناسایی خودکار واریز شما اضافه شده است)</i>\n\n"
                 f"{instant_note}"
             )
