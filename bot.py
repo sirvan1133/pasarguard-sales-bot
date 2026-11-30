@@ -3524,7 +3524,7 @@ def show_invoice(
             for n in (1, 2, 5, 10, 20)
         ])
     if qty == 1:
-        card_lbl = "💳 پرداخت کارت‌به‌کارت (فعال‌سازی آنی)" if get_settings(env).get("card_instant_mode", "all") != "off" else "💳 پرداخت کارت‌به‌کارت"
+        card_lbl = "💳 پرداخت کارت‌به‌کارت (فعال‌سازی آنی)" if is_card_instant_eligible(env or {}, chat_id) else "💳 پرداخت کارت‌به‌کارت"
         pay_rows.append([{"text": card_lbl, "callback_data": f"pay:card:{inv_id}", "style": "primary"}])
         if p["usdt_amount"] is not None:
             pay_rows.append([{"text": "🪙 پرداخت تتر (BEP20 - تایید خودکار)", "callback_data": f"pay:usdt:{inv_id}", "style": "success"}])
@@ -5925,7 +5925,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             "usdt_amount": usdt_amt,
         }
         if method == "card":
-            instant_note = "⚡ پس از واریز، <b>عکس فیش یا کد پیگیری</b> را همینجا بفرستید تا اشتراک شما <b>بلافاصله و خودکار</b> فعال شود:" if cfg.get("card_instant_mode", "all") != "off" else "📸 پس از واریز، <b>عکس فیش یا کد پیگیری</b> را همینجا بفرستید:"
+            instant_note = "⚡ پس از واریز، <b>عکس فیش یا کد پیگیری</b> را همینجا بفرستید تا اشتراک شما <b>بلافاصله و خودکار</b> فعال شود:" if is_card_instant_eligible(env, user_id) else "📸 پس از واریز، <b>عکس فیش یا کد پیگیری</b> را همینجا بفرستید:"
             txt = (
                 "💳 <b>پرداخت کارت‌به‌کارت (فعال‌سازی آنی و خودکار)</b>\n\n"
                 f"شماره کارت: <code>{html.escape(str(cfg['card_number']))}</code>\n"
@@ -6354,14 +6354,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             save_json(ORDERS_PATH, orders)
 
         target_uid = order["user_id"]
-        with users_file_lock(USERS_PATH):
-            users = load_json(USERS_PATH)
-            u_rec = users.setdefault(str(target_uid), {"first_seen": int(time.time()), "last_seen": int(time.time())})
-            fake_count = int(u_rec.get("fake_count") or 0) + 1
-            u_rec["fake_count"] = fake_count
-            u_rec["blocked"] = True
-            u_rec["blocked_until"] = (int(time.time()) + 86400) if fake_count == 1 else 0
-            save_json(USERS_PATH, users)
+        _flag_card_manual_review(str(target_uid))
 
         action_note = ""
         rev_owner = get_revenue_owner_uid(env)
@@ -6396,20 +6389,14 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             except Exception as e:
                 action_note = f"خطا در غیرفعال‌سازی اکانت: {html.escape(str(e))}"
 
-        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "🚫 مسدود و قطع شد"})
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "🚫 رسید رد شد"})
         try:
             tg_api(token, "editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id, "reply_markup": {"inline_keyboard": []}})
         except Exception:
             pass
-        if fake_count == 1:
-            blk_adm = "به مدت <b>۲۴ ساعت (۱ روز)</b> مسدود گردید (تکرار اول)."
-            blk_usr = "به مدت <b>۲۴ ساعت</b> مسدود شد."
-        else:
-            blk_adm = f"به دلیل تکرار (دفعهٔ <b>{fake_count}</b>) <b>به‌صورت دائمی</b> مسدود گردید تا زمانی که دستی رفع مسدودیت کنید."
-            blk_usr = "به دلیل تکرار ارسال رسید نامعتبر، <b>به‌صورت دائمی</b> مسدود شد."
-        send_message(token, chat_id, f"🚫 سفارش <code>#{order_id}</code> (به مبلغ {int(order.get('total_toman') or 0):,} تومان) به عنوان فیش جعلی ثبت شد.\n• {action_note}\n• کاربر <code>{target_uid}</code> {blk_adm}")
+        send_message(token, chat_id, f"🚫 رسید سفارش <code>#{order_id}</code> به مبلغ {int(order.get('total_toman') or 0):,} تومان رد شد.\n• {action_note}\n• رسیدهای بعدی کارت‌به‌کارت کاربر <code>{target_uid}</code> نیاز به تأیید دستی دارند.")
         try:
-            send_message(token, target_uid, f"🚫 سفارش <code>#{order_id}</code> (به مبلغ {int(order.get('total_toman') or 0):,} تومان) به دلیل عدم تایید واریز لغو شد؛ اشتراک شما قطع شد و دسترسی شما {blk_usr}")
+            send_message(token, target_uid, f"🚫 سفارش <code>#{order_id}</code> به دلیل تأیید نشدن واریز لغو شد. رسیدهای بعدی کارت‌به‌کارت شما پس از بررسی مدیریت تأیید می‌شوند.")
         except Exception:
             pass
         return
@@ -6925,9 +6912,8 @@ def expiry_reminder_loop(token: str, env: dict[str, str]) -> None:
         time.sleep(6 * 3600)
 
 
-def _flag_rejected_topup_user(uid: str) -> None:
-    """Flag the user of a rejected top-up for manual review of later card
-    receipts. The user is not blocked (same as the old path)."""
+def _flag_card_manual_review(uid: str) -> None:
+    """Require manual review of later card receipts after a rejection."""
     with users_file_lock(USERS_PATH):
         users = load_json(USERS_PATH)
         rec = users.setdefault(str(uid), {
@@ -6962,7 +6948,7 @@ def _finalize_rejected_topup(order_id: str, orders: dict) -> tuple[bool, str]:
     order = orders.get(order_id, {})
     order.update(status="rejected", audit_status="fake")
     save_json(ORDERS_PATH, orders)
-    _flag_rejected_topup_user(str(order.get("user_id") or ""))
+    _flag_card_manual_review(str(order.get("user_id") or ""))
     return True, ("رسید رد شد؛ شارژ #{order_id} لغو شد؛ مبلغ خرج‌نشدهٔ آن از کیف پول کسر شد. "
                   "کاربر مسدود نشد، ولی رسیدهای بعدی کارت‌به‌کارت او نیاز به تأیید دستی دارند.")
 
