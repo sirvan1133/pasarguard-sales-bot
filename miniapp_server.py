@@ -876,6 +876,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "user_total_toman": user_total_tmn,
                     "reseller_total_toman": res_total_tmn,
                     "sales_tree": sales_tree,
+                    "bot_owner_id": bot.get_revenue_owner_uid(env),
                     "admin_activity": [
                         {
                             "id": admin_id,

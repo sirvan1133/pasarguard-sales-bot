@@ -2422,6 +2422,7 @@
 
     function renderAdmin(adm, usr) {
       state.admin = adm || null;
+      botOwnerId = String(adm?.bot_owner_id || '');
       const nav = document.getElementById('navAdmin');
       const huBox = document.getElementById('homeUsersBox');
       if (!isAdminUser(usr) || !adm) {
@@ -2572,7 +2573,7 @@
       renderApprOrders();
     }
 
-    const botOwnerId = '5842503635';
+    let botOwnerId = '';
     let activityKind = 'admin';
     let activityResellerPage = 1;
     let activityRequest = 0;

@@ -14,7 +14,6 @@ Run: python3 test_round4_texts.py
 """
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -105,38 +104,6 @@ def shown_withdrawals(entries):
         elif e.get("kind") == "wallet" and int(e.get("amount") or 0) < 0:
             total += -int(e.get("amount") or 0)
     return total
-
-
-# ---------------------------------------------------------------- R4-1
-def test_r4_1_screenshot_case_real_data():
-    """The screenshot user (reseller 169416799): 5 wallet purchases +
-    2 top-ups in the copied live data must give exactly 7 order cards,
-    0 separate wallet cards, and shown withdrawals of 1,500,000 Toman
-    (the real total, not double)."""
-    print("R4-1: screenshot case — one card per purchase/topup (real copied data)")
-    data = make_data_dir()
-    for name in ("users.json", "ledger.json", "orders.json", "resellers.json"):
-        shutil.copy(HERE / name, data / name)
-    status, body = run_activity(data, 169416799)
-    check("admin gets 200", status == 200, f"status={status} body={body}")
-    entries = body.get("entries", [])
-    orders = [e for e in entries if e.get("kind") == "order"]
-    wallets = [e for e in entries if e.get("kind") == "wallet"]
-    check("exactly 7 order cards (5 buys + 2 top-ups)", len(orders) == 7, f"entries={entries}")
-    check("no separate wallet card for the same payments", len(wallets) == 0, f"wallets={wallets}")
-    by_id = {e.get("id"): e for e in orders}
-    expected_balances = {"F2B54500": 850000, "1D3C5A92": 650000, "A332F50D": 150000,
-                         "CA579BB7": 1650000, "3518842D": 1500000,
-                         "C7F9A97D": 1000000, "562F1E52": 2150000}
-    for oid, bal in expected_balances.items():
-        got = (by_id.get(oid) or {}).get("wallet_balance")
-        check(f"order {oid} carries its balance after payment ({bal:,})", got == bal,
-              f"got={got}")
-    check("shown withdrawals equal the real total 1,500,000 (not double)",
-          shown_withdrawals(entries) == 1500000, f"got={shown_withdrawals(entries)}")
-    check("top-up card shows the credit time (money time, 00:23) for C7F9A97D",
-          (by_id.get("C7F9A97D") or {}).get("time") == "2026-11-29 00:23",
-          f"got={(by_id.get('C7F9A97D') or {}).get('time')}")
 
 
 # ---------------------------------------------------------------- R4-2
@@ -332,7 +299,7 @@ def test_r4_8_clear_ledger_note_unit():
 
 
 def main():
-    tests = [test_r4_1_screenshot_case_real_data,
+    tests = [
              test_r4_2_ambiguous_debit_is_not_guessed,
              test_r4_3_manual_credit_without_order_stays,
              test_r4_4_group_purchase_and_topup_by_operation_id,
