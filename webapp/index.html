@@ -403,6 +403,18 @@
     .reseller-management .seg-btn { padding: 6px 4px; }
     .report-stack { display: grid; gap: 7px; }
     .report-stack[hidden] { display: none; }
+    #receiptRequests { gap: 10px; }
+    #receiptChoices:empty { display: none; }
+    .receipt-quote, .receipt-warning, .receipt-fields { border: 1px solid var(--card-border); border-radius: 12px; padding: 10px; }
+    .receipt-quote { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; background: rgba(0,0,0,.18); }
+    .receipt-ref { color: #93c5fd; }
+    .receipt-total { color: #86efac; }
+    .receipt-warning { color: #fde68a; border-color: rgba(251,191,36,.32); background: rgba(251,191,36,.08); font-size: 12px; line-height: 1.7; }
+    .receipt-fields { display: grid; gap: 8px; }
+    .receipt-fields label { color: #bfdbfe; }
+    .receipt-fields input[type="file"] { margin-top: 5px; }
+    .receipt-fields input::file-selector-button { color: #dbeafe; background: #263859; border: 0; padding: 5px 8px; border-radius: 6px; }
+
     .reseller-sub { margin-bottom: 6px; padding: 0; }
     .reseller-sub summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 8px 10px; cursor: pointer; list-style: none; font-size: 12px; }
     .reseller-sub summary::-webkit-details-marker { display: none; }
@@ -541,11 +553,21 @@
         <div id="receiptRequests" class="report-stack" style="margin-top:8px" hidden>
           <div id="receiptChoices" class="report-stack" aria-live="polite"></div>
           <form id="resumeReceiptForm" class="report-stack" onsubmit="submitResumedReceipt(event)" hidden>
-            <strong id="resumeReceiptAmount"></strong>
-            <div class="muted">مهلت ارسال رسید: ۲۴ ساعت از زمان صدور فاکتور.</div>
-            <div class="muted">اگر واریز کرده‌اید، فقط رسید را بفرستید و دوباره پرداخت نکنید.</div>
-            <label id="resumeReceiptPhoto">عکس رسید (مبلغ و کد پیگیری خوانا باشد) <input id="resumeReceiptFile" type="file" accept="image/*"></label>
-            <input id="resumeReceiptNote" type="text" maxlength="1000" aria-label="کد پیگیری، هش یا لینک تراکنش">
+            <div class="receipt-quote">
+              <strong id="resumeReceiptKind"></strong>
+              <bdi id="resumeReceiptRef" class="receipt-ref" dir="ltr"></bdi>
+              <strong id="resumeReceiptAmount" class="receipt-total"></strong>
+            </div>
+            <div class="receipt-warning">
+              <div>مهلت ارسال رسید تا ۲۴ ساعت پس از صدور فاکتور است.</div>
+              <strong>اگر واریز کرده‌اید، دوباره پرداخت نکنید.</strong>
+            </div>
+            <div class="receipt-fields">
+              <label id="resumeReceiptPhoto">عکس رسید (مبلغ و کد پیگیری خوانا باشد)
+                <input id="resumeReceiptFile" type="file" accept="image/*">
+              </label>
+              <input id="resumeReceiptNote" type="text" maxlength="1000" aria-label="کد پیگیری، هش یا لینک تراکنش">
+            </div>
             <button class="btn btn-primary" type="submit">📤 ارسال رسید همین پرداخت</button>
           </form>
         </div>
@@ -1578,10 +1600,12 @@
             if (form.querySelector('button').disabled) return;
             resumedReceipt = quote;
             form.reset();
-            document.getElementById('resumeReceiptAmount').textContent = label;
+            document.getElementById('resumeReceiptKind').textContent = kind;
+            document.getElementById('resumeReceiptRef').textContent = '#' + quote.quote_id.slice(-8);
+            document.getElementById('resumeReceiptAmount').textContent = amount;
             document.getElementById('resumeReceiptPhoto').hidden = quote.method !== 'card';
             document.getElementById('resumeReceiptNote').placeholder = quote.method === 'card'
-              ? 'کد پیگیری بانکی یا عکس رسید' : 'هش یا لینک تراکنش تتر';
+              ? 'کد پیگیری بانکی' : 'هش یا لینک تراکنش تتر';
             form.hidden = false;
           };
           if (requests.length === 1) button.click();
