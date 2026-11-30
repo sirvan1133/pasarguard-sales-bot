@@ -578,6 +578,7 @@
         <div class="card-title"><span>🧾 خلاصه سفارش</span><span id="renewBadge" class="badge b-ans" style="display:none">تمدید</span></div>
         <div id="renewTargetRow" style="display:none;margin-bottom:8px">
           <span class="muted">اکانت: </span><strong id="renewTargetName"></strong>
+          <div id="renewalPreview" class="muted" aria-live="polite" style="white-space:pre-line;margin-top:6px"></div>
           <button class="btn btn-sm" style="margin-right:8px" onclick="clearRenewTarget()">لغو تمدید</button>
         </div>
         <div id="shopCouponEntry" hidden>
@@ -1275,7 +1276,8 @@
         const qWrap = document.getElementById('shopQtyWrap');
         if (qWrap) qWrap.style.display = isRen ? 'none' : 'block';
         const qty = isRen ? 1 : Math.max(1, Math.min(20, parseInt(state.qty || 1)));
-        const quote = { gb: state.gb, months: state.months, is_renew: isRen, coupon, qty };
+        const quote = { gb: state.gb, months: state.months, is_renew: isRen, coupon, qty,
+          renew_link: state.renewLink, target_username: state.renewLink ? '' : state.renewTarget };
         let p;
         try {
           p = await api('calc', 'POST', quote);
@@ -1287,6 +1289,7 @@
         }
         if (request !== priceRequest) return;
         state.lastPrice = p;
+        document.getElementById('renewalPreview').textContent = p.renewal_preview || '';
         document.getElementById('priceTmn').innerText = `${p.total_toman.toLocaleString()} تومان`;
         const dRow = document.getElementById('priceDiscountRow');
         if (dRow) {
@@ -1636,6 +1639,7 @@
       input.value = '';
     }
     function startRenew(uname, link = '') {
+      document.getElementById('renewalPreview').textContent = '';
       const linkedSub = state.subs.find(sub => sub.username === uname && sub.renewed_by_link);
       if (linkedSub) link = linkedSub.sub_url;
       closePayBox();

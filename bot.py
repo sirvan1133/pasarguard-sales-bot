@@ -2590,6 +2590,23 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
         send_message(token, chat_id, txt, reply_markup=kb)
 
 
+def renewal_preview(user: dict, gb: int, months: int) -> str:
+    limit = int(user.get("data_limit") or 0)
+    remaining = max(0, limit - int(user.get("used_traffic") or 0))
+    raw = user.get("expire")
+    try:
+        expiry = int(raw) if isinstance(raw, (int, float)) else int(datetime.fromisoformat(str(raw).replace("Z", "+00:00")).timestamp())
+    except (ValueError, TypeError):
+        expiry = 0
+    now = int(time.time())
+    tz = timezone(timedelta(hours=3, minutes=30))
+    date = lambda ts: datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%d %H:%M")
+    return (
+        f"فعلی: {f'{remaining / 1024**3:g} گیگ باقی‌مانده' if limit else 'حجم نامحدود'} · انقضا: {date(expiry) if expiry else 'بدون تاریخ'}\n"
+        f"پس از تمدید: {remaining / 1024**3 + gb:g} گیگ باقی‌مانده · انقضا: {date(max(now, expiry) + months * 30 * 86400)}"
+    )
+
+
 def show_invoice(
     token: str,
     chat_id: int,
@@ -2628,6 +2645,14 @@ def show_invoice(
         quoted_usdt = float(inv_old.get("usdt_amount") or max(0.01, float(p["usdt_amount"])))
     p["usdt_amount"] = quoted_usdt
     title = f"🔄 <b>پیش‌فاکتور تمدید ({html.escape(target_username)})</b>" if is_renew else "🧾 <b>پیش‌فاکتور اشتراک جدید</b>"
+    if is_renew:
+        try:
+            proof = str((get_invoice(inv_id) or {}).get("renew_link_proof") or "")
+            if can_renew_subscription(env, chat_id, target_username, proof):
+                preview = renewal_preview(panel_request(env, f"/api/user/{urllib.parse.quote(target_username, safe='')}"), gb, months)
+                title += "\n\n" + html.escape(preview)
+        except Exception:
+            title += "\nاطلاعات فعلی اشتراک موقتاً در دسترس نیست."
     disc_lines = []
     if is_renew and p["discount_pct"] > 0:
         disc_lines.append(f"🎁 تخفیف تمدید: <b>{p['discount_pct']}٪</b>")

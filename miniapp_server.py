@@ -1199,6 +1199,19 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 p["usdt_amount"] = round(float(p["usdt_amount"]) * qty, 2)
             p["qty"] = qty
             p["wallet_balance"] = bot.get_wallet_balance(uid)
+            if is_renew:
+                link = str(body.get("renew_link") or "").strip()
+                target = str(body.get("target_username") or "").strip()
+                try:
+                    if link:
+                        panel_user, _ = bot.validate_renewal_link(env, link)
+                    elif target and bot.can_renew_subscription(env, uid, target):
+                        panel_user = bot.panel_request(env, f"/api/user/{urllib.parse.quote(target, safe='')}")
+                    else:
+                        raise ValueError
+                    p["renewal_preview"] = bot.renewal_preview(panel_user, gb, months)
+                except Exception:
+                    p["renewal_preview"] = "اطلاعات فعلی اشتراک در دسترس نیست."
             return self._send_json(200, p)
 
         if path == "/vpnapp/api/buy_wallet":
