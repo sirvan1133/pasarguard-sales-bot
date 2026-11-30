@@ -13,6 +13,7 @@ exactly this script (NOPASSWD, no arguments — the script validates every
 argument itself), and this script only forwards a fixed allowlist:
 
   daemon-reload
+  restart-installed
   enable --now sales-bot-t-<digits>.service
   restart sales-bot-t-<digits>.service
   restart sales-bot-demo.service sales-miniapp.service
@@ -23,17 +24,15 @@ argument itself), and this script only forwards a fixed allowlist:
 Anything else exits 2 without running anything. The script is owned by
 root and must never be writable by salesbot (mode 755, root:root).
 
-Test seams (unset in production): SALESBOT_SYSTEMCTL overrides the
-systemctl binary, SALESBOT_UNIT_DIR overrides the unit directory (default
-/etc/systemd/system).
 """
 import os
 import re
 import subprocess
 import sys
+import tempfile
 
-SYSTEMCTL = os.environ.get("SALESBOT_SYSTEMCTL", "/usr/bin/systemctl")
-UNIT_DIR = os.environ.get("SALESBOT_UNIT_DIR", "/etc/systemd/system")
+SYSTEMCTL = "/usr/bin/systemctl"
+UNIT_DIR = "/etc/systemd/system"
 TENANT_UNIT = re.compile(r"sales-bot-t-[0-9]+\.service")
 
 
@@ -44,6 +43,22 @@ def _unit_path(name: str) -> str | None:
 
 
 def main(argv: list[str]) -> int:
+    if argv == ["restart-installed"]:
+        units = ("sales-bot.service", "sales-miniapp.service", "sales-bot-demo.service")
+        active = subprocess.run(
+            [SYSTEMCTL, "list-units", "--type=service", "--state=active", "--no-legend",
+             "--plain", "--no-pager", *units, "sales-bot-t-*.service"],
+            check=True, capture_output=True, text=True,
+        )
+        names = [line.split()[0] for line in active.stdout.splitlines() if line.strip()]
+        names = [name for name in names if name in units or TENANT_UNIT.fullmatch(name)]
+        if not names:
+            return 1
+        # Give the calling service time to return the admin's confirmation.
+        return subprocess.run([
+            "/usr/bin/systemd-run", "--quiet", "--on-active=3s",
+            SYSTEMCTL, "--no-block", "try-restart", *names,
+        ]).returncode
     if argv == ["daemon-reload"]:
         return subprocess.run([SYSTEMCTL, "daemon-reload"]).returncode
     if len(argv) == 3 and argv[0] == "enable" and argv[1] == "--now":
@@ -69,9 +84,26 @@ def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[0] == "write-unit":
         path = _unit_path(os.path.basename(argv[1]))
         if path is not None and os.path.dirname(argv[1]) == UNIT_DIR:
-            data = sys.stdin.buffer.read()
-            with open(path, "wb") as fh:
-                fh.write(data)
+            owner = os.path.basename(path).removeprefix("sales-bot-t-").removesuffix(".service")
+            tenant_dir = f"/opt/sales-bot/tenants/{owner}"
+            sys.stdin.buffer.read(4096)
+            unit = (
+                f"[Unit]\nDescription=Sales Bot Tenant {owner}\nAfter=network-online.target\n\n"
+                f"[Service]\nType=simple\nWorkingDirectory={tenant_dir}\n"
+                f"Environment=BOT_DATA_DIR={tenant_dir}\n"
+                "ExecStart=/usr/bin/python3 /opt/sales-bot/bot.py\n"
+                "Restart=always\nRestartSec=5\nUser=salesbot\nGroup=salesbot\n\n"
+                "[Install]\nWantedBy=multi-user.target\n"
+            )
+            fd, temp_path = tempfile.mkstemp(dir=UNIT_DIR)
+            try:
+                with os.fdopen(fd, "w", encoding="ascii") as fh:
+                    fh.write(unit)
+                    os.fchmod(fh.fileno(), 0o644)
+                os.replace(temp_path, path)
+            finally:
+                if os.path.exists(temp_path):
+                    os.unlink(temp_path)
             return 0
     print(f"salesbot-systemctl: refused: {argv}", file=sys.stderr)
     return 2

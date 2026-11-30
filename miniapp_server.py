@@ -1584,21 +1584,14 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     zp.unlink(missing_ok=True)
                 return self._send_json(200, {"message": f"♻️ بازیابی انجام شد: {restored} فایل بازگردانی و {started} سرویس راه‌اندازی شد"})
             if path == "/vpnapp/api/admin/update_bot":
-                # Unsigned auto-update is disabled unless the admin pins the
-                # exact commit to install (UPDATE_PINNED_COMMIT=40-hex sha).
-                import re as _re
-                pinned = str(env.get("UPDATE_PINNED_COMMIT") or "").strip()
-                if not _re.fullmatch(r"[0-9a-f]{40}", pinned):
-                    return self._send_json(403, {"error": "آپدیت خودکار غیرفعال است؛ ابتدا UPDATE_PINNED_COMMIT را در .env تنظیم کنید"})
-                repo_dir = Path(__file__).resolve().parent
-                if not (repo_dir / ".git").exists():
-                    subprocess.run(["git", "init"], cwd=str(repo_dir), capture_output=True, text=True, timeout=15)
-                    subprocess.run(["git", "remote", "add", "origin", "https://github.com/sirvan1133/pasarguard-sales-bot.git"], cwd=str(repo_dir), capture_output=True, text=True, timeout=15)
-                res = subprocess.run(["bash", "-c", f"git fetch origin {pinned} && git reset --hard {pinned}"], cwd=str(repo_dir), capture_output=True, text=True, timeout=25)
-                if res.returncode != 0:
-                    return self._send_json(500, {"error": res.stderr or res.stdout or "خطا در آپدیت از گیت‌هاب"})
-                subprocess.Popen(["bash", "-c", "sleep 1 && systemctl restart sales-bot.service sales-bot-demo.service sales-miniapp.service"])
-                return self._send_json(200, {"message": "🔄 آپدیت از گیت‌هاب انجام شد و سرویس‌ها در حال ری‌استارت هستند"})
+                try:
+                    changed = bot.update_installed_bot(env)
+                except ValueError as exc:
+                    return self._send_json(400, {"error": str(exc)})
+                except Exception:
+                    return self._send_json(500, {"error": "خطا در دریافت نسخه یا راه‌اندازی مجدد سرویس‌ها"})
+                message = "✅ نسخه دریافت شد. درخواست راه‌اندازی مجدد ثبت شد." if changed else "✅ آخرین نسخه نصب است."
+                return self._send_json(200, {"message": message})
             return self._send_json(404, {"error": "Not found"})
 
         if is_demo and path in ("/vpnapp/api/payment_quote", "/vpnapp/api/buy_wallet", "/vpnapp/api/submit_receipt", "/vpnapp/api/trial", "/vpnapp/api/transfer", "/vpnapp/api/topup_submit"):

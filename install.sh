@@ -49,25 +49,6 @@ apt-get install -y -qq python3 qrencode curl git nginx certbot python3-certbot-n
 if ! id -u salesbot >/dev/null 2>&1; then
   useradd --system --home-dir "$INSTALL_DIR" --shell /usr/sbin/nologin salesbot
 fi
-# The bot runs as salesbot but still needs to manage its own tenant
-# sub-bot services (create/enable/restart/disable/stop), restart the demo
-# and Mini App services after a self-update, and reload systemd. sudoers
-# does NOT allow wildcards in command arguments, so instead of per-command
-# rules there is one root-owned helper script that validates every argument
-# against a fixed allowlist and forwards only those to systemctl; sudoers
-# allows salesbot to run exactly that script (no arguments are named in
-# sudoers — the script itself is the allowlist, and salesbot cannot modify
-# it). Installed from the repo; validated with visudo.
-cp "$INSTALL_DIR/salesbot-systemctl" /usr/local/bin/salesbot-systemctl
-chown root:root /usr/local/bin/salesbot-systemctl
-chmod 755 /usr/local/bin/salesbot-systemctl
-cat > /etc/sudoers.d/salesbot <<'SUDOERS_EOF'
-# PasarGuard sales bot: service user may run only the argument-validating
-# helper that manages its own tenant/demo/miniapp services.
-salesbot ALL=(ALL) NOPASSWD: /usr/local/bin/salesbot-systemctl
-SUDOERS_EOF
-chmod 0440 /etc/sudoers.d/salesbot
-visudo -cf /etc/sudoers.d/salesbot
 mkdir -p "$INSTALL_DIR"
 chown salesbot:salesbot "$INSTALL_DIR"
 chmod 700 "$INSTALL_DIR"
@@ -83,6 +64,16 @@ if [[ ! "$INSTALL_REF" =~ ^[0-9a-f]{40}$ ]]; then
 fi
 REPO_RAW="$REPO_RAW/$INSTALL_REF"
 
+# Stage the privileged helper in a root-owned directory.
+HELPER_STAGE="$(mktemp -d)"
+trap 'rm -rf -- "$HELPER_STAGE"' EXIT
+curl -fsSL "$REPO_RAW/salesbot-systemctl" -o "$HELPER_STAGE/salesbot-systemctl"
+install -o root -g root -m 0755 "$HELPER_STAGE/salesbot-systemctl" /usr/local/bin/salesbot-systemctl
+echo 'salesbot ALL=(root) NOPASSWD: /usr/local/bin/salesbot-systemctl' > "$HELPER_STAGE/sudoers"
+chmod 0440 "$HELPER_STAGE/sudoers"
+visudo -cf "$HELPER_STAGE/sudoers"
+install -o root -g root -m 0440 "$HELPER_STAGE/sudoers" /etc/sudoers.d/salesbot
+
 echo "⬇️ Downloading bot and Mini App..."
 mkdir -p "$INSTALL_DIR/webapp"
 curl -fsSL "$REPO_RAW/miniapp_server.py" -o "$INSTALL_DIR/miniapp_server.py"
@@ -90,10 +81,13 @@ for asset in index.html site.html v2rayng.png v2box.png streisand.svg; do
   curl -fsSL "$REPO_RAW/webapp/$asset" -o "$INSTALL_DIR/webapp/$asset"
 done
 curl -fsSL "$REPO_RAW/bot.py" -o "$INSTALL_DIR/bot.py"
-curl -fsSL "$REPO_RAW/salesbot-systemctl" -o "$INSTALL_DIR/salesbot-systemctl"
+for module in sales_common.py topup_recovery.py; do
+  curl -fsSL "$REPO_RAW/$module" -o "$INSTALL_DIR/$module"
+done
+printf '%s\n' "$INSTALL_REF" > "$INSTALL_DIR/.installed-commit"
 chmod 700 "$INSTALL_DIR/bot.py"
 chown -R salesbot:salesbot "$INSTALL_DIR"
-python3 -m py_compile "$INSTALL_DIR/bot.py" "$INSTALL_DIR/miniapp_server.py"
+python3 -m py_compile "$INSTALL_DIR"/{bot,miniapp_server,sales_common,topup_recovery}.py
 
 if [[ -f "$INSTALL_DIR/.env" ]]; then
   echo "ℹ️ Existing $INSTALL_DIR/.env found — updating BOT_TOKEN and ADMIN_IDS only..."
@@ -117,6 +111,7 @@ BOT_TOKEN=$BOT_TOKEN
 ADMIN_IDS=$ADMIN_IDS
 MINIAPP_URL=$MINIAPP_URL
 BOT_USERNAME=$BOT_USERNAME
+UPDATE_CHANNEL=main
 PANEL_URL=https://your-panel-domain.com:8443
 PANEL_USER=sales_bot
 PANEL_PASS=CHANGE_ME
@@ -194,7 +189,7 @@ ADMIN_IDS=$ADMIN_IDS
 PANEL_URL=https://your-panel-domain.com:8443
 PANEL_USER=sales_bot
 PANEL_PASS=CHANGE_ME
-PANEL_GROUP_ID=1
+GROUP_ID=1
 CARD_NUMBER=0000000000000000
 CARD_OWNER=Card Owner
 MINIAPP_URL=$MINIAPP_URL
@@ -237,7 +232,7 @@ echo "📌 Next steps:"
 echo "  1. If this is a fresh server, set PANEL_URL, PANEL_USER, PANEL_PASS in $INSTALL_DIR/.env and run: systemctl restart sales-bot.service"
 echo "  2. Card number, wallet address, prices, discounts, and trial settings can all be configured inside Telegram via 👑 پنل ادمین."
 echo "  3. For public Mini App access, configure an HTTPS reverse proxy for /vpnapp/ to http://127.0.0.1:8765 (MINIAPP_URL is asked at install time and stored in $INSTALL_DIR/.env)."
-echo "  4. One-click self-update from Telegram/the Mini App only works when UPDATE_PINNED_COMMIT is set in $INSTALL_DIR/.env to the exact 40-hex commit to install."
+echo "  4. Fresh installs can update to GitHub main from Telegram or the Mini App admin panel."
 echo "  5. Services run as the unprivileged user 'salesbot'. The automatic Nginx/certbot setup for a trial subdomain needs root and must be run manually (see README)."
 echo "  6. The demo (advertising showcase) bot is installed only when a separate demo token is given at install time; it runs the same code with its own data in $DEMO_DIR and never touches live customers."
 echo "  7. The bot runs as 'salesbot' and manages its tenant/demo/miniapp services through the root-owned /usr/local/bin/salesbot-systemctl helper (passwordless sudo for that script only; the script itself validates every argument). Nginx/certbot stay root-managed."

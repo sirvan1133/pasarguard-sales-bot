@@ -36,7 +36,7 @@ curl -fsSL https://raw.githubusercontent.com/sirvan1133/pasarguard-sales-bot/mai
 
 بعد از نصب، آدرس و اطلاعات ورود پاسارگارد و روش‌های پرداخت را در «پنل ادمین» تنظیم کنید. نمونهٔ تنظیمات در فایل [.env.example](.env.example) است.
 
-سرویس‌های `sales-bot` و `sales-miniapp` با کاربر `salesbot` اجرا می‌شوند. برای به‌روزرسانی از داخل پنل، هش کامل کامیت مجاز را در `UPDATE_PINNED_COMMIT` قرار دهید.
+سرویس‌های `sales-bot` و `sales-miniapp` با کاربر `salesbot` اجرا می‌شوند. در نصب تازه، دکمهٔ «آپدیت از گیت‌هاب» در پنل ادمین چت و مینی‌اپ نسخهٔ شاخهٔ `main` را نصب می‌کند. برای محدود کردن آپدیت به یک نسخه، هش کامل آن را در `UPDATE_PINNED_COMMIT` قرار دهید. برای غیرفعال کردن، هر دو مقدار `UPDATE_CHANNEL` و `UPDATE_PINNED_COMMIT` را خالی کنید.
 
 ## حمایت از توسعه
 

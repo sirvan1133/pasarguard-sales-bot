@@ -12,6 +12,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import shutil
 import threading
 import time
 import urllib.error
@@ -744,6 +745,68 @@ def resellers_file_lock():
 
 
 _SYSTEMCTL_READONLY = ("is-active", "is-enabled", "status", "show", "list-units")
+
+
+def update_installed_bot(env: dict[str, str]) -> bool:
+    """Install one GitHub revision without replacing the instance's data."""
+    repo = "sirvan1133/pasarguard-sales-bot"
+    root = Path(__file__).resolve().parent
+    marker = root / ".installed-commit"
+    pinned = (env.get("UPDATE_PINNED_COMMIT") or "").strip()
+    if not pinned and env.get("UPDATE_CHANNEL") != "main":
+        raise ValueError("برای آپدیت از گیت‌هاب، UPDATE_CHANNEL=main یا UPDATE_PINNED_COMMIT را تنظیم کنید.")
+
+    def fetch(url: str) -> bytes:
+        req = urllib.request.Request(url, headers={"User-Agent": "pasarguard-sales-bot", "Cache-Control": "no-cache"})
+        with urllib.request.urlopen(req, timeout=15) as response:
+            return response.read()
+
+    with (root / ".update.lock").open("a") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        revision = pinned or json.loads(fetch(f"https://api.github.com/repos/{repo}/commits/main"))["sha"]
+        if not re.fullmatch(r"[0-9a-f]{40}", revision):
+            raise ValueError("شناسه نسخهٔ گیت‌هاب نامعتبر است.")
+        if marker.exists() and marker.read_text(encoding="ascii").strip() == revision:
+            return False
+        files = ("bot.py", "miniapp_server.py", "sales_common.py", "topup_recovery.py",
+                 "webapp/index.html", "webapp/site.html", "webapp/v2rayng.png",
+                 "webapp/v2box.png", "webapp/streisand.svg")
+        with tempfile.TemporaryDirectory(prefix=".update-", dir=root) as stage_dir:
+            stage = Path(stage_dir)
+            for rel in files:
+                data = fetch(f"https://raw.githubusercontent.com/{repo}/{revision}/{rel}")
+                if rel.endswith(".py"):
+                    compile(data, rel, "exec")
+                pending = stage / "new" / rel
+                pending.parent.mkdir(parents=True, exist_ok=True)
+                pending.write_bytes(data)
+                if (root / rel).exists():
+                    pending.chmod((root / rel).stat().st_mode & 0o777)
+            (stage / "new" / marker.name).write_text(revision + "\n", encoding="ascii")
+            applied = []
+            try:
+                for rel in (*files, marker.name):
+                    dest = root / rel
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    backup = stage / "old" / rel
+                    if dest.exists():
+                        backup.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(dest, backup)
+                    os.replace(stage / "new" / rel, dest)
+                    applied.append(rel)
+                helper = ["/usr/local/bin/salesbot-systemctl", "restart-installed"]
+                if os.geteuid() != 0:
+                    helper[:0] = ["sudo", "-n"]
+                subprocess.run(helper, check=True, timeout=10)
+            except Exception:
+                for rel in reversed(applied):
+                    backup = stage / "old" / rel
+                    if backup.exists():
+                        os.replace(backup, root / rel)
+                    else:
+                        (root / rel).unlink()
+                raise
+    return True
 
 
 def _systemctl_cmd(*args: str) -> list[str]:
@@ -6949,72 +7012,13 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
     if data == "adm_update_bot":
         if user_id not in get_admin_ids(env) or is_tenant_bot(env):
             return
-        # Unsigned auto-update is disabled unless the admin pins the exact
-        # commit to install (UPDATE_PINNED_COMMIT=40-hex sha). Without it,
-        # anyone who can push to the repo (or poison DNS) could make the bot
-        # execute arbitrary code as root.
-        pinned = str(env.get("UPDATE_PINNED_COMMIT") or "").strip()
-        if not re.fullmatch(r"[0-9a-f]{40}", pinned):
-            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "آپدیت خودکار غیرفعال است؛ ابتدا UPDATE_PINNED_COMMIT را در .env تنظیم کنید", "show_alert": True})
-            return
-        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "⏳ در حال دانلود آپدیت..."})
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "⏳ در حال بررسی آپدیت..."})
         try:
-            url = f"https://raw.githubusercontent.com/sirvan1133/pasarguard-sales-bot/{pinned}/bot.py"
-            req = urllib.request.Request(url, headers={"User-Agent": "curl/8.5.0", "Cache-Control": "no-cache"})
-            new_code = urllib.request.urlopen(req, timeout=15).read().decode("utf-8")
-            cur_path = Path(__file__).resolve()
-            backup_path = cur_path.with_suffix(f".py.bak-{int(time.time())}")
-            backup_path.write_text(cur_path.read_text(encoding="utf-8"), encoding="utf-8")
-            tmp_path = cur_path.with_suffix(".py.new")
-            tmp_path.write_text(new_code, encoding="utf-8")
-            subprocess.run([sys.executable, "-m", "py_compile", str(tmp_path)], check=True, timeout=10)
-            os.replace(tmp_path, cur_path)
-            os.chmod(cur_path, 0o700)
-            restart_failed = False
-            try:
-                base_raw = f"https://raw.githubusercontent.com/sirvan1133/pasarguard-sales-bot/{pinned}"
-                for rel_p in ("miniapp_server.py", "webapp/index.html"):
-                    try:
-                        r_req = urllib.request.Request(f"{base_raw}/{rel_p}", headers={"User-Agent": "curl/8.5.0", "Cache-Control": "no-cache"})
-                        r_txt = urllib.request.urlopen(r_req, timeout=15).read().decode("utf-8")
-                        dst = cur_path.parent / rel_p
-                        dst.parent.mkdir(parents=True, exist_ok=True)
-                        dst.write_text(r_txt, encoding="utf-8")
-                    except Exception:
-                        pass
-                r_res = subprocess.run(_systemctl_cmd("restart", "sales-bot-demo.service", "sales-miniapp.service"), check=False, timeout=15)
-                if r_res.returncode != 0:
-                    restart_failed = True
-                out = subprocess.run(
-                    _systemctl_cmd("list-units", "--type=service", "--state=running", "--plain", "--no-legend", "sales-bot-t-*.service"),
-                    capture_output=True, text=True, timeout=10,
-                ).stdout
-                for line in out.splitlines():
-                    svc = line.split()[0] if line.split() else ""
-                    if svc.startswith("sales-bot-t-"):
-                        if subprocess.run(_systemctl_cmd("restart", svc), check=False, timeout=15).returncode != 0:
-                            restart_failed = True
-            except Exception:
-                # A restart step raised (e.g. timeout): the restarts are
-                # uncertain, so the admin must be told to check manually.
-                restart_failed = True
-                pass
-            meta = load_json(META_PATH)
-            meta["pending_update_notify"] = {"chat_id": chat_id, "user_id": user_id}
-            save_json(META_PATH, meta)
-            upd_msg = "⏳ آخرین نسخه از گیت‌هاب دریافت و کامپایل شد. در حال ری‌استارت..."
-            if restart_failed:
-                upd_msg += "\n⚠️ ری‌استارت سرویس‌های دمو/مینی‌اپ (یا یکی از ربات‌های نماینده) ناموفق بود؛ آن‌ها را دستی ری‌استارت کنید: systemctl restart sales-bot-demo.service sales-miniapp.service"
-            send_message(token, chat_id, upd_msg, env=env, user_id=user_id)
-            try:
-                ack = tg_api(token, "getUpdates", {"offset": -1, "limit": 1, "timeout": 0}, timeout=5).get("result", [])
-                if ack:
-                    tg_api(token, "getUpdates", {"offset": ack[-1]["update_id"] + 1, "timeout": 0}, timeout=5)
-            except Exception:
-                pass
-            os.execv(sys.executable, [sys.executable, str(cur_path)])
+            changed = update_installed_bot(env)
+            message = "✅ نسخه دریافت شد. درخواست راه‌اندازی مجدد ثبت شد." if changed else "✅ آخرین نسخه نصب است."
         except Exception as e:
-            send_message(token, chat_id, f"❌ خطا در آپدیت از گیت‌هاب: {html.escape(str(e))}", env=env, user_id=user_id)
+            message = f"❌ خطا در آپدیت از گیت‌هاب: {html.escape(str(e))}"
+        send_message(token, chat_id, message, env=env, user_id=user_id)
         return
 
     if data == "adm_toggle_trial":
