@@ -644,7 +644,12 @@
           <input id="renewLinkInput" type="url" dir="ltr" placeholder="لینک سابسکریپشن" aria-label="لینک سابسکریپشن" autocomplete="off" required>
           <button class="btn btn-sm" type="submit">🔄 تمدید</button>
         </form>
+        <div id="resellerSubSearch" hidden>
+          <input id="resellerSubQuery" type="search" placeholder="جست‌وجو با نام یا آیدی اشتراک" aria-label="جست‌وجوی اشتراک" oninput="showResellerSubsPage(1)">
+          <p id="resellerSubCount" class="muted" aria-live="polite"></p>
+        </div>
         <div id="subsList"><div class="muted">در حال دریافت...</div></div>
+        <nav id="resellerSubPages" class="order-pages" aria-label="صفحه‌های اشتراک‌ها"></nav>
       </div>
     </div>
 
@@ -1584,10 +1589,42 @@
       asBox.innerHTML = html;
     }
 
+    let resellerSubsPage = 1;
+    function showResellerSubsPage(page) {
+      resellerSubsPage = page;
+      renderSubs();
+    }
     function renderSubs() {
       const box = document.getElementById('subsList');
-      if (!state.subs.length) { box.innerHTML = '<div class="muted">هنوز اشتراکی ندارید.</div>'; return; }
-      box.innerHTML = state.subs.map((s, index) => {
+      const search = document.getElementById('resellerSubSearch');
+      const pages = document.getElementById('resellerSubPages');
+      search.hidden = !state.isReseller;
+      pages.replaceChildren();
+      const query = state.isReseller ? document.getElementById('resellerSubQuery').value.trim().toLowerCase() : '';
+      let rows = state.subs.map((sub, index) => ({ sub, index }));
+      if (state.isReseller) {
+        rows = rows.filter(({sub}) => String(sub.username || '').toLowerCase().includes(query));
+        const pageCount = Math.max(1, Math.ceil(rows.length / 20));
+        resellerSubsPage = Math.min(pageCount, Math.max(1, resellerSubsPage));
+        const offset = (resellerSubsPage - 1) * 20;
+        document.getElementById('resellerSubCount').textContent = `${rows.length.toLocaleString('fa-IR')} اشتراک`;
+        for (const [label, page] of [['قبلی', resellerSubsPage - 1], ['بعدی', resellerSubsPage + 1]]) {
+          if (pageCount === 1) break;
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'btn btn-sm';
+          button.textContent = label;
+          button.disabled = page < 1 || page > pageCount;
+          button.onclick = () => { showResellerSubsPage(page); search.scrollIntoView({block: 'nearest'}); };
+          pages.append(button);
+        }
+        rows = rows.slice(offset, offset + 20);
+      }
+      if (!rows.length) {
+        box.innerHTML = query ? '<div class="muted">اشتراکی با این نام پیدا نشد.</div>' : '<div class="muted">هنوز اشتراکی ندارید.</div>';
+        return;
+      }
+      box.innerHTML = rows.map(({sub: s, index}) => {
         const pct = s.limit_gb > 0 ? Math.min(100, Math.round((s.used_gb / s.limit_gb) * 100)) : 0;
         const stBadge = s.status === 'active' ? '<span class="badge b-open">فعال</span>' : `<span class="badge b-closed">${s.status || 'نامشخص'}</span>`;
         return `
