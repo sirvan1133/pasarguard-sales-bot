@@ -1727,7 +1727,7 @@
         const res = await api('submit_receipt', 'POST', {
           gb: state.gb, months: state.months, target_username: state.renewLink ? '' : state.renewTarget,
           coupon, method: state.payMethod, note, photo_b64,
-          quote_id: state.purchaseQuote
+          quote_id: state.purchaseQuote, renew_link: state.renewLink
         });
         document.getElementById('receiptNote').value = '';
         if (fileInput) fileInput.value = '';

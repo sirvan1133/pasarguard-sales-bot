@@ -1939,7 +1939,14 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     != (gb, months, target_un, coupon, cpct)):
                 return self._send_json(409, {"error": "فاکتور معتبر نیست؛ مبلغ جدید بگیرید یا به پشتیبانی پیام بدهید"})
             if target_un and not bot.can_renew_subscription(env, uid, target_un, proof):
-                return self._send_json(403, {"error": "دسترسی تمدید این اشتراک تأیید نشد"})
+                link = str(body.get("renew_link") or "").strip()
+                try:
+                    panel_user, refreshed_proof = bot.validate_renewal_link(env, link)
+                    if panel_user.get("username") != target_un:
+                        raise ValueError("Subscription does not match invoice")
+                except Exception:
+                    return self._send_json(403, {"error": "لینک معتبر همین اشتراک لازم است. اگر واریز کرده‌اید، دوباره پرداخت نکنید."})
+                proof = refreshed_proof
             start_fresh = bool(target_un) and quote.get("start_fresh") is True
             p = {"total_toman": quote["card_toman"] if method == "card" else quote["total_toman"],
                  "usdt_amount": quote["usdt_amount"]}

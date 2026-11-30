@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import hashlib
+import hmac
 import html
 import json
 import logging
@@ -1072,6 +1073,13 @@ class RenewalCooldownError(RuntimeError):
     pass
 
 
+def _renewal_link_signature(env: dict, username: str) -> str:
+    secret = env.get("BOT_TOKEN") or ""
+    if not secret:
+        raise RuntimeError("کلید تأیید لینک اشتراک در دسترس نیست")
+    return "v2:" + hmac.new(secret.encode(), f"renewal-link:{username}".encode(), hashlib.sha256).hexdigest()
+
+
 def validate_renewal_link(env: dict, link: str) -> tuple[dict, str]:
     supplied = urllib.parse.urlsplit(link)
     if len(link) > 2048 or supplied.scheme not in ("http", "https") or not supplied.hostname or "/sub/" not in supplied.path:
@@ -1080,7 +1088,7 @@ def validate_renewal_link(env: dict, link: str) -> tuple[dict, str]:
     current_path = urllib.parse.urlsplit(user.get("subscription_url") or "").path
     if not current_path:
         raise ValueError("لینک اشتراک فعال نیست")
-    return user, hashlib.sha256(current_path.encode()).hexdigest()
+    return user, _renewal_link_signature(env, str(user["username"]))
 
 
 def can_renew_subscription(env: dict, uid: int, username: str, link_proof: str = "") -> bool:
@@ -1096,6 +1104,8 @@ def can_renew_subscription(env: dict, uid: int, username: str, link_proof: str =
         ), "")
         if not link_proof:
             return False
+    if link_proof.startswith("v2:"):
+        return bool(env.get("BOT_TOKEN")) and hmac.compare_digest(link_proof, _renewal_link_signature(env, username))
     user = panel_request(env, f"/api/user/{urllib.parse.quote(username, safe='')}")
     path = urllib.parse.urlsplit(user.get("subscription_url") or "").path
     return bool(path) and secrets.compare_digest(hashlib.sha256(path.encode()).hexdigest(), link_proof)
