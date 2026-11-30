@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import hashlib
 import html
 import json
 import logging
@@ -95,6 +96,7 @@ rate_cache: dict = {"ts": 0.0, "rate": 0}
 panel_lock = threading.Lock()
 panel_token_cache: dict = {"token": "", "ts": 0.0}
 user_states: dict[int, dict] = {}
+chat_renew_link_proofs: dict[int, tuple[str, str, float]] = {}
 bot_info_cache: dict = {"username": ""}
 
 BTN_BUY = "🔐 خرید اشتراک"
@@ -858,11 +860,38 @@ class RenewalCooldownError(RuntimeError):
     pass
 
 
+def validate_renewal_link(env: dict, link: str) -> tuple[dict, str]:
+    supplied = urllib.parse.urlsplit(link)
+    if len(link) > 2048 or supplied.scheme not in ("http", "https") or not supplied.hostname or "/sub/" not in supplied.path:
+        raise ValueError("لینک کامل اشتراک لازم است")
+    user = resolve_user_for_renew(env, supplied.path)
+    current_path = urllib.parse.urlsplit(user.get("subscription_url") or "").path
+    if not current_path or current_path != supplied.path:
+        raise ValueError("لینک اشتراک فعال نیست")
+    return user, hashlib.sha256(current_path.encode()).hexdigest()
+
+
+def can_renew_subscription(env: dict, uid: int, username: str, link_proof: str = "") -> bool:
+    orders = load_json(ORDERS_PATH)
+    if is_demo_mode(env) or owns_subscription(orders, uid, username):
+        return True
+    if not link_proof:
+        link_proof = next((
+            str(order["renew_link_proof"]) for order in reversed(list(orders.values()))
+            if str(order.get("user_id")) == str(uid) and order.get("status") == "approved"
+            and order.get("type") == "renew" and order.get("panel_username") == username
+            and order.get("renew_link_proof")
+        ), "")
+        if not link_proof:
+            return False
+    user = panel_request(env, f"/api/user/{urllib.parse.quote(username, safe='')}")
+    path = urllib.parse.urlsplit(user.get("subscription_url") or "").path
+    return bool(path) and secrets.compare_digest(hashlib.sha256(path.encode()).hexdigest(), link_proof)
+
+
 def renew_panel_user(env: dict[str, str], target_username: str, gb: int, months: int, *, actor: str = "") -> dict:
     if is_demo_mode(env):
         return _apply_panel_renewal(env, target_username, gb, months)
-    import hashlib
-
     if fcntl is None:
         raise RuntimeError("قفل مشترک تمدید در دسترس نیست")
     directory = Path(env.get("ROOT_DIR") or DATA_DIR) / "renewal-cooldowns"
@@ -2579,6 +2608,8 @@ def show_invoice(
     qty = 1 if is_renew or not inv_id else int((get_invoice(inv_id) or {}).get("qty", 1))
     p = calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=coupon_pct, user_id=chat_id)
     if not inv_id:
+        proof = chat_renew_link_proofs.get(chat_id)
+        link_proof = proof[1] if proof and proof[0] == target_username and proof[2] > time.monotonic() else ""
         quoted_usdt = max(0.01, float(p["usdt_amount"]))
         inv_id = save_invoice({
             "gb": gb,
@@ -2586,6 +2617,7 @@ def show_invoice(
             "qty": 1,
             "months": months,
             "target_username": target_username,
+            "renew_link_proof": link_proof,
             "coupon_code": coupon_code,
             "coupon_pct": coupon_pct,
             "usdt_amount": quoted_usdt,
@@ -2800,7 +2832,7 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
         return f"wallet+{amt}"
 
     target = order.get("target_username")
-    if target and not is_demo_mode(env) and not owns_subscription(load_json(ORDERS_PATH), order["user_id"], target):
+    if target and not can_renew_subscription(env, order["user_id"], target, str(order.get("renew_link_proof") or "")):
         raise ValueError("مالکیت اشتراک برای تمدید تأیید نشد")
     coupon_code = order.get("coupon_code", "")
     coupon_ref = order.get("coupon_ref") or order_id
@@ -2863,6 +2895,8 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
         orders[order_id]["upstream_rates"] = upstream_rates
         orders[order_id]["panel_username"] = uname
         orders[order_id]["sub_url"] = full_sub
+        if target and order.get("renew_link_proof"):
+            orders[order_id]["renewed_by_link"] = True
         save_json(ORDERS_PATH, orders)
 
     finish_coupon(coupon_code, order["user_id"], coupon_ref, used=True)
@@ -2969,6 +3003,7 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
             "id": order_id,
             "type": "topup" if is_topup else ("renew" if is_renew else "buy"),
             "target_username": target_username,
+            "renew_link_proof": st.get("renew_link_proof", ""),
             "user_id": user_id,
             "tg_username": username,
             "gb": gb,
@@ -3458,10 +3493,15 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
         if step == "await_renew_user":
             user_states.pop(user_id, None)
             try:
-                u = resolve_user_for_renew(env, t)
-                uname = u["username"]
-                if not is_demo_mode(env) and not owns_subscription(load_json(ORDERS_PATH), user_id, uname):
-                    raise ValueError("اشتراک متعلق به این حساب نیست")
+                chat_renew_link_proofs.pop(user_id, None)
+                if t.lower().startswith(("http://", "https://")):
+                    u, proof = validate_renewal_link(env, t)
+                    uname = u["username"]
+                    chat_renew_link_proofs[user_id] = (uname, proof, time.monotonic() + PAYMENT_QUOTE_TTL)
+                else:
+                    uname = resolve_user_for_renew(env, t)["username"]
+                    if not can_renew_subscription(env, user_id, uname):
+                        raise ValueError("اشتراک متعلق به این حساب نیست")
                 user_states[user_id] = {"step": "renew_selected", "target_username": uname}
                 send_message(
                     token,
@@ -4760,6 +4800,11 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         action, uname = data.split(":", 1)
         orders = load_json(ORDERS_PATH)
         owns = owns_subscription(orders, user_id, uname)
+        if not owns and action != "sub_revoke":
+            try:
+                owns = can_renew_subscription(env, user_id, uname)
+            except Exception:
+                owns = False
         if not owns and user_id not in get_admin_ids(env):
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "دسترسی ندارید", "show_alert": True})
             return
@@ -4849,7 +4894,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         gb = int(inv["gb"])
         months = int(inv["months"])
         target_username = inv.get("target_username", "")
-        if target_username and not is_demo_mode(env) and not owns_subscription(load_json(ORDERS_PATH), user_id, target_username):
+        link_proof = str(inv.get("renew_link_proof") or "")
+        if target_username and not can_renew_subscription(env, user_id, target_username, link_proof):
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "اشتراک متعلق به این حساب نیست", "show_alert": True})
             return
         coupon_code = inv.get("coupon_code", "")
@@ -4926,6 +4972,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 "id": order_id,
                 "type": "renew" if target_username else "buy",
                 "target_username": target_username,
+                "renew_link_proof": link_proof,
                 "user_id": user_id,
                 "tg_username": cb["from"].get("username") or "-",
                 "gb": gb,
@@ -4982,6 +5029,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             "months": months,
             "pay_method": method,
             "target_username": target_username,
+            "renew_link_proof": link_proof,
             "coupon_code": coupon_code,
             "coupon_pct": coupon_pct,
             "card_toman": card_amt,
