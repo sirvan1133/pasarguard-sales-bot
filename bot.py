@@ -1605,7 +1605,7 @@ def charge_upstream_chain(data_dir: Path, gb: int, note: str = "", *, rates: lis
     ok_cur, cur_bal = adjust_wallet_balance_at(parent_dir / "users.json", int(owner_s), -cost, note=note or f"کسر عمده {gb}GB", allow_grace=True)
     if not ok_cur:
         refund_upstream_chain(parent_dir, gb, note="برگشت خطای کسر", rates=upstream_rates)
-        return False, f"❌ موجودی نمایندگی کافی نیست و مهلت ۲۴ ساعته نیز به پایان رسیده است (تراز: {cur_bal:,} ت). لطفاً حساب نمایندگی خود را شارژ کنید."
+        return False, f"❌ موجودی نمایندگی کافی نیست و مهلت ۲۴ ساعته نیز به پایان رسیده است (موجودی کیف پول بالادستی شما: {cur_bal:,} تومان). لطفاً حساب نمایندگی خود را شارژ کنید."
     upstream_rates.append({"wallet": str(parent_dir / "users.json"), "owner": int(owner_s), "ppg": ppg})
     return True, ""
 
@@ -1851,6 +1851,111 @@ def _is_non_order_debit_note(note: str) -> bool:
     return any(str(note or "").startswith(prefix) for prefix in _NON_ORDER_DEBIT_NOTES)
 
 
+def _clear_ledger_note(note: str) -> str:
+    """Display-only rewrite of an internal ledger note.
+
+    Stored notes are identifiers matched by code (order ids, anchors), so
+    they are NEVER renamed in storage — this only rewrites them at display
+    time: what happened, for which order/user, in plain words with units.
+    Unknown notes are returned unchanged.
+    """
+    n = str(note or "").strip()
+    if not n:
+        return "تراکنش کیف پول"
+    m = re.fullmatch(r"پرداخت فاکتور (\d+)GB/(\d+)M", n)
+    if m:
+        return f"پرداخت فاکتور سفارش: {int(m.group(1)):,} گیگابایت / {int(m.group(2))} ماهه"
+    m = re.fullmatch(r"ساخت نماینده (\d+)GB/(\d+)M", n)
+    if m:
+        return f"ساخت نماینده: {int(m.group(1)):,} گیگابایت / {int(m.group(2))} ماهه"
+    m = re.fullmatch(r"ساخت گروهی (\d+)×(\d+)GB", n)
+    if m:
+        return f"ساخت گروهی نماینده: {int(m.group(1))} سرویس {int(m.group(2)):,} گیگابایت"
+    m = re.fullmatch(r"شارژ کیف پول #([0-9A-Z]+)", n)
+    if m:
+        return f"شارژ کیف پول · سفارش #{m.group(1)}"
+    m = re.fullmatch(r"شارژ تتر از مینی‌اپ \(#([0-9A-Z]+)\)", n)
+    if m:
+        return f"شارژ کیف پول با تتر · سفارش #{m.group(1)}"
+    m = re.fullmatch(r"شارژ دستی کاربر/نماینده (\d+) \(#([0-9A-Z]+)\)", n)
+    if m:
+        return f"شارژ دستی کیف پول کاربر {m.group(1)} · سفارش #{m.group(2)}"
+    m = re.fullmatch(r"شارژ کاربر/زیردست (\d+) \(#([0-9A-Z]+)\)", n)
+    if m:
+        return f"شارژ کیف پول کاربر/زیردست {m.group(1)} · سفارش #{m.group(2)}"
+    m = re.fullmatch(r"بازگردانی سفارش #([0-9A-Z]+)", n)
+    if m:
+        return f"بازگردانی وجه سفارش لغوشده #{m.group(1)}"
+    m = re.fullmatch(r"بازگردانی بالادست سفارش #([0-9A-Z]+)", n)
+    if m:
+        return f"بازگردانی وجه بالادست سفارش #{m.group(1)}"
+    m = re.fullmatch(r"بازگردانی شارژ #([0-9A-Z]+)", n)
+    if m:
+        return f"بازگردانی شارژ ردشده · سفارش #{m.group(1)}"
+    m = re.fullmatch(r"کسر شارژ جعلی #([0-9A-Z]+)", n)
+    if m:
+        return f"کسر شارژ ردشده (فیش جعلی) · سفارش #{m.group(1)}"
+    m = re.fullmatch(r"کسر فیش جعلی #([0-9A-Z]+)", n)
+    if m:
+        return f"کسر درآمد شارژ ردشده (فیش جعلی) · سفارش #{m.group(1)}"
+    m = re.fullmatch(r"رزرو لغو شارژ #([0-9A-Z]+)", n)
+    if m:
+        return f"رزرو مبلغ برای لغو شارژ · سفارش #{m.group(1)}"
+    m = re.fullmatch(r"رد شارژ فوری #([0-9A-Z]+)", n)
+    if m:
+        return f"رد شارژ فوری · سفارش #{m.group(1)}"
+    m = re.fullmatch(r"خرید گروهی #([0-9A-Z]+)", n)
+    if m:
+        return f"خرید گروهی سرویس · فاکتور #{m.group(1)}"
+    m = re.fullmatch(r"برگشت خرید گروهی #([0-9A-Z]+)", n)
+    if m:
+        return f"برگشت وجه خرید گروهی · فاکتور #{m.group(1)}"
+    m = re.fullmatch(r"برگشت تمدید تکراری #([0-9A-Z]+)", n)
+    if m:
+        return f"برگشت وجه تمدید تکراری · سفارش #{m.group(1)}"
+    m = re.fullmatch(r"حذف و برگشت وجه (\S+)", n)
+    if m:
+        return f"حذف اشتراک و برگشت وجه: {m.group(1)}"
+    m = re.fullmatch(r"برگشت حذف اکانت نماینده \((\S+)\)", n)
+    if m:
+        return f"برگشت وجه حذف اکانت نماینده: {m.group(1)}"
+    m = re.fullmatch(r"برگشت حذف نماینده \((\S+)\)", n)
+    if m:
+        return f"برگشت وجه بالادست حذف نماینده: {m.group(1)}"
+    m = re.fullmatch(r"هدیه ادمین \+(\d+)GB \((\S+)\)", n)
+    if m:
+        return f"هدیه ادمین: +{int(m.group(1)):,} گیگابایت ({m.group(2)})"
+    m = re.fullmatch(r"برگشت خطای هدیه \((\S+)\)", n)
+    if m:
+        return f"برگشت وجه خطای هدیه ({m.group(1)})"
+    m = re.fullmatch(r"فروش مستقیم #([0-9A-Z]+) \((\S+)\)", n)
+    if m:
+        return f"فروش مستقیم · سفارش #{m.group(1)} ({m.group(2)})"
+    m = re.fullmatch(r"کسر دستی کیف پول نماینده (\d+)", n)
+    if m:
+        return f"کسر دستی کیف پول نماینده {m.group(1)}"
+    m = re.fullmatch(r"انتقال به (\S+)", n)
+    if m:
+        return f"انتقال کیف پول به کاربر {m.group(1)}"
+    m = re.fullmatch(r"خرید/تمدید (\d+)×\((\d+)GB/(\d+)M\) از مینی‌اپ", n)
+    if m:
+        return (f"خرید/تمدید از مینی‌اپ: {int(m.group(1))} سرویس "
+                f"{int(m.group(2)):,} گیگابایت / {int(m.group(3))} ماهه")
+    if n == "تنظیم دستی ادمین از مینی‌اپ":
+        return "تغییر دستی موجودی توسط ادمین (مینی‌اپ)"
+    if n == "تغییر دستی مدیریت":
+        return "تغییر دستی موجودی توسط مدیریت"
+    if n == "تغییر دکمه‌ای مدیریت":
+        return "تغییر دستی موجودی توسط مدیریت (دکمه)"
+    if n == "برگشت وجه خطای موجودی بالادست":
+        return "برگشت وجه (خطای موجودی بالادست)"
+    if n == "برگشت وجه خطای ساخت از مینی‌اپ":
+        return "برگشت وجه (خطای ساخت، مینی‌اپ)"
+    if n == "برگشت خطای کسر":
+        return "برگشت وجه خطای کسر"
+    return n
+
+
 def _ledger_sequence_by_order(uid: int | str) -> dict[str, int]:
     """Map order id -> index of the ledger entry whose withdrawal paid it."""
     seq: dict[str, int] = {}
@@ -2019,7 +2124,7 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
                    if entry.get("note") == f"شارژ کیف پول #{order_id}"
                    and entry.get("delta") == topup["total_toman"]]
     if len(anchors) != 1:
-        raise ValueError("بررسی دستی: ثبت شارژ در دفتر کیف پول قابل تطبیق نیست")
+        raise ValueError("بررسی دستی: ثبت شارژ در دفتر کیف پول با هیچ سفارشی تطبیق نمی‌خورد")
     candidates = []
     seq_by_order: dict[str, int] = {}
     seen_orders = set()
@@ -2035,14 +2140,14 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
             # reversal's own reserve) must not block the cancellation.
             if _is_non_order_debit_note(entry.get("note") or ""):
                 continue
-            raise ValueError("بررسی دستی: برداشت کیف پول شناسهٔ سفارش معتبر ندارد")
+            raise ValueError("بررسی دستی: برداشت کیف پول به هیچ سفارشی وصل نیست")
         for oid, paid in shares.items():
             item = orders.get(oid, {})
             if (oid in seen_orders or str(item.get("user_id")) != uid or item.get("total_toman") != paid
                     or item.get("status") != "approved"
                     or item.get("pay_method") not in ("wallet", "wallet_miniapp", "reseller_wallet", "reseller_miniapp")
                     or item.get("type") not in ("buy", "renew", "reseller_buy", "reseller_renew")):
-                raise ValueError("بررسی دستی: سهم برداشت با سفارش تأییدشده تطبیق ندارد")
+                raise ValueError("بررسی دستی: مبلغ برداشت کیف پول با مبلغ سفارش تاییدشده برابر نیست")
             seen_orders.add(oid)
             sequence += 1
             seq_by_order[oid] = entry_index
@@ -2060,13 +2165,13 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
         child = orders[item["order_id"]]
         username = child.get("panel_username")
         if not username:
-            raise ValueError("بررسی دستی: نام کاربری اشتراک مشخص نیست")
+            raise ValueError("بررسی دستی: نام کاربری اشتراک در سفارش ثبت نشده است")
         rates = child.get("upstream_rates")
         if missing_upstream_rates(DATA_DIR, rates) or (rates is not None and (
                 not isinstance(rates, list) or any(not isinstance(rate, dict)
                 or not rate.get("wallet") or type(rate.get("owner")) is not int or rate["owner"] <= 0
                 or type(rate.get("ppg")) is not int or rate["ppg"] <= 0 for rate in rates))):
-            raise ValueError("بررسی دستی: نرخ بالادست زمان خرید ثبت نشده یا معتبر نیست")
+            raise ValueError("بررسی دستی: نرخ عمدهٔ بالادست در زمان خرید ثبت نشده است")
         item["upstream_rates"] = rates or []
         renewal = item["action"] == "reverse_renewal"
         if not renewal:
@@ -2081,7 +2186,7 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
             try:
                 shared = bool(others) or has_related_order_in_other_bot(env, username)
             except (OSError, ValueError, AttributeError):
-                raise ValueError("بررسی دستی: سابقهٔ سفارش ربات‌های دیگر قابل بررسی نیست")
+                raise ValueError("بررسی دستی: سابقهٔ سفارش این اشتراک در ربات‌های دیگر قابل بررسی نیست")
             if shared:
                 # Order of wallet-paid orders comes from the ledger
                 # (seq_by_order), not from created_at. A direct-payment order
@@ -2090,7 +2195,7 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
                 # determined and the case goes to manual review.
                 for other_id, other in others:
                     if other_id not in seq_by_order and int(other.get("created_at") or 0) == int(child.get("created_at") or 0):
-                        raise ValueError("بررسی دستی: سفارش هم‌زمان روی یک اشتراک؛ ترتیب برداشت مشخص نیست")
+                        raise ValueError("بررسی دستی: دو سفارش هم‌زمان روی یک اشتراک ثبت شده‌اند؛ ترتیب برداشت آن‌ها مشخص نیست")
                 item["action"] = "reduce"
         item["path"] = f"/api/user/{urllib.parse.quote(username, safe='')}"
         running = panel_state.get(username)
@@ -2185,19 +2290,19 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
                     resume_spent_topup_reversal(env, order_id, orders)
                 except Exception:
                     log.exception("Wallet reversal %s scheduled for retry", order_id)
-                    return True, "لغو ثبت شد و ربات مراحل باقی‌مانده را دوباره بررسی می‌کند"
-                return True, "شارژ و سفارش‌های وابسته لغو شدند؛ فقط اعتبار سالم تسویه شد"
+                    return True, "لغو شارژ ثبت شد؛ ربات مراحل باقی‌ماندهٔ برگشت را دوباره بررسی می‌کند"
+                return True, "شارژ لغو شد؛ مبلغ خرج‌نشدهٔ آن از کیف پول کسر شد و سفارش‌های ساخته‌شده با آن بررسی شدند"
         is_renewal = otype in ("renew", "reseller_renew")
         if rejected_renewal and (not is_renewal or order.get("audit_status") != "pending_review"):
-            return False, "این تمدید دیگر در انتظار بررسی رسید نیست"
+            return False, "این تمدید دیگر در انتظار بررسی رسید نیست؛ وضعیت آن عوض شده است"
         uname = str(order.get("panel_username") or order.get("target_username") or "")
         if otype != "topup" and not uname:
-            return False, "نام کاربری اشتراک مشخص نیست و لغو نیاز به بررسی دستی دارد"
+            return False, "نام کاربری اشتراک در سفارش ثبت نشده است؛ لغو نیاز به بررسی دستی دارد"
         if uname and otype != "topup":
             try:
                 shared = has_related_order_in_other_bot(env, uname)
             except (OSError, ValueError, AttributeError):
-                return False, "سابقهٔ سفارش ربات‌های دیگر قابل بررسی نیست؛ لغو نیاز به بررسی دستی دارد"
+                return False, "سابقهٔ سفارش این اشتراک در ربات‌های دیگر قابل بررسی نیست؛ لغو نیاز به بررسی دستی دارد"
             if shared:
                 return False, "این اشتراک در ربات دیگری هم سفارش دارد؛ لغو نیاز به بررسی دستی دارد"
         if uname and otype != "topup":
@@ -2220,11 +2325,11 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
                     other_ts = int(other.get("created_at") or 0)
                     self_ts = int(order.get("created_at") or 0)
                     if other_ts == self_ts:
-                        return False, "سفارش هم‌زمان روی یک اشتراک؛ ترتیب برداشت مشخص نیست و لغو نیاز به بررسی دستی دارد"
+                        return False, "دو سفارش هم‌زمان روی یک اشتراک ثبت شده‌اند؛ ترتیب برداشت آن‌ها مشخص نیست و لغو نیاز به بررسی دستی دارد"
                     if other_ts > self_ts:
                         return False, "برای این اشتراک سفارش جدیدتری وجود دارد و لغو نیاز به بررسی دستی دارد"
         if otype not in ("topup", "trial") and int(order.get("gb") or 0) > 0 and missing_upstream_rates(DATA_DIR, order.get("upstream_rates")):
-            return False, "نرخ عمدهٔ زمان خرید ثبت نشده و لغو نیاز به بررسی دستی دارد"
+            return False, "نرخ عمدهٔ بالادست در زمان خرید ثبت نشده است و لغو نیاز به بررسی دستی دارد"
         orders[order_id]["status"] = "reverting"
         save_json(ORDERS_PATH, orders)
 
@@ -2259,8 +2364,8 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
                         orders[order_id]["status"] = "approved"
                         save_json(ORDERS_PATH, orders)
                     return False, (
-                        f"موجودی کیف پول ({balance:,} تومان) برای لغو شارژ "
-                        f"{amt:,} تومانی کافی نیست"
+                        f"موجودی کیف پول کاربر ({balance:,} تومان) برای لغو شارژ "
+                        f"{amt:,} تومانی کافی نیست؛ لغو نیاز به بررسی دستی دارد"
                     )
         else:
             if uname:
@@ -2272,7 +2377,7 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
                     if isinstance(expire, str):
                         expire = datetime.fromisoformat(expire.replace("Z", "+00:00")).timestamp()
                     if new_limit <= 0 or new_limit < int(pu.get("used_traffic") or 0) or not expire:
-                        raise RuntimeError("حجم یا انقضای فعلی اجازهٔ لغو خودکار تمدید را نمی‌دهد")
+                        raise RuntimeError("حجم یا انقضای فعلی اشتراک اجازهٔ لغو خودکار این تمدید را نمی‌دهد")
                     side_effect_started = True
                     panel_request(env, user_path, method="PUT", body={
                         "data_limit": new_limit,
@@ -2288,7 +2393,7 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
                 side_effect_started = True
                 ok, _ = adjust_wallet_balance(target_uid, amt, note=f"بازگردانی سفارش #{order_id}")
                 if not ok:
-                    raise RuntimeError("بازگشت وجه به کیف پول انجام نشد")
+                    raise RuntimeError("برگشت وجه به کیف پول کاربر انجام نشد")
             if gb > 0 and otype != "trial":
                 side_effect_started = True
                 refund_upstream_chain(DATA_DIR, gb, note=f"بازگردانی سفارش #{order_id}", rates=order.get("upstream_rates"))
@@ -2316,17 +2421,34 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
                 orders[order_id]["status"] = "approved"
                 save_json(ORDERS_PATH, orders)
             log.exception("Order %s reversal stopped before applying changes", order_id)
-            return False, f"لغو سفارش #{order_id} اعمال نشد و می‌توانید دوباره بررسی کنید"
+            return False, f"لغو سفارش #{order_id} اعمال نشد؛ سفارش هنوز تاییدشده است و می‌توانید دوباره بررسی کنید"
         log.exception("Order %s needs reconciliation after a failed reversal", order_id)
-        return False, f"لغو سفارش #{order_id} نیاز به بررسی دستی دارد"
+        return False, f"لغو سفارش #{order_id} ({amt:,} تومان) نیمه‌تمام ماند و نیاز به بررسی دستی دارد"
 
     if token and target_uid > 0:
         try:
+            if pm in ("wallet", "wallet_miniapp", "reseller_wallet", "reseller_miniapp"):
+                refund_line = f"مبلغ <b>{amt:,} تومان</b> به کیف پول شما برگشت خورد.\n"
+            elif otype == "topup":
+                refund_line = f"مبلغ شارژ <b>{amt:,} تومان</b> از کیف پول شما کسر شد.\n"
+            elif direct_payment:
+                refund_line = "برای برگشت وجه پرداختی، با پشتیبانی در ارتباط باشید.\n"
+            else:
+                refund_line = ""
+            if is_renewal and uname:
+                sub_line = (f"تمدید اشتراک <code>{html.escape(uname)}</code> لغو شد؛ "
+                            f"{gb:,} گیگابایت و {months} ماه از آن کم شد.\n")
+            elif otype not in ("topup", "trial") and uname:
+                sub_line = f"اشتراک <code>{html.escape(uname)}</code> در پنل غیرفعال شد.\n"
+            else:
+                sub_line = ""
             send_message(
                 token,
                 target_uid,
                 f"با سلام و احترام،\n\n"
                 f"سفارش شماره <code>#{order_id}</code> (به مبلغ <b>{amt:,} تومان</b>) توسط مدیریت لغو گردید.\n"
+                f"{sub_line}"
+                f"{refund_line}"
                 "در صورت وجود هرگونه سوال یا مشکل، لطفاً با بخش پشتیبانی در ارتباط باشید.",
                 env=env,
                 user_id=target_uid,
@@ -2334,7 +2456,22 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
         except Exception:
             pass
 
-    return True, f"🚫 سفارش #{order_id} ({amt:,} ت) لغو و در حسابداری کسر شد"
+    if otype == "topup":
+        money_line = f"مبلغ شارژ {amt:,} تومان از کیف پول کاربر کسر شد."
+    elif pm in ("wallet", "wallet_miniapp", "reseller_wallet", "reseller_miniapp"):
+        money_line = f"مبلغ {amt:,} تومان به کیف پول کاربر برگشت خورد."
+    elif direct_payment:
+        money_line = (f"درآمد {amt:,} تومان از کیف فروش کسر شد؛ "
+                      "وجه پرداختی کاربر به‌صورت خودکار برنمی‌گردد، برای برگشت به کارت/تتر با پشتیبانی هماهنگ کنید.")
+    else:
+        money_line = f"مبلغ سفارش {amt:,} تومان بود."
+    if is_renewal and uname:
+        sub_line = f"تمدید اشتراک {uname} لغو شد؛ {gb:,} گیگابایت و {months} ماه از اشتراک کم شد."
+    elif otype not in ("topup", "trial") and uname:
+        sub_line = f"اشتراک {uname} در پنل غیرفعال شد."
+    else:
+        sub_line = ""
+    return True, f"🚫 سفارش #{order_id} لغو شد.\n{money_line}" + (f"\n{sub_line}" if sub_line else "")
 
 
 def get_reseller_price_per_gb(user_id: int, env: dict[str, str]) -> int:
@@ -2367,7 +2504,7 @@ def show_reseller_panel(token: str, chat_id: int, env: dict[str, str], user_id: 
         parent_u = env.get("PARENT_BOT_USERNAME", "")
         txt = (
             "💼 <b>پنل نمایندگی شما (ادمین این ربات)</b>\n\n"
-            f"💼 <b>کیف پول بالادستی (اعتبار خرید از بالادست):</b> <b>{up_bal:,} تومان</b> (تعرفه: {ppg:,} ت/گیگ)\n"
+            f"💼 <b>کیف پول بالادستی (اعتبار خرید از بالادست):</b> <b>{up_bal:,} تومان</b> (تعرفه: {ppg:,} تومان/گیگابایت)\n"
             f"💵 <b>کیف پول فروش (دریافتی از زیردست‌ها و مشتریان):</b> <b>{sales_bal:,} تومان</b>\n\n"
             "• وقتی زیردست‌ها خرید/تمدید کنند، هزینهٔ عمده از <b>کیف پول بالادستی</b> شما کسر می‌شود.\n"
             "• برای افزایش اعتبار بالادستی، در ربات بالادست شارژ کنید."
@@ -2399,7 +2536,7 @@ def show_reseller_panel(token: str, chat_id: int, env: dict[str, str], user_id: 
         )
         kb = {
             "inline_keyboard": [
-                [{"text": f"➕ شارژ نمایندگی (حداقل {min_tmn:,} ت)", "callback_data": "reseller_topup"}],
+                [{"text": f"➕ شارژ نمایندگی (حداقل {min_tmn:,} تومان)", "callback_data": "reseller_topup"}],
                 [{"text": "📩 ارسال درخواست نمایندگی به ادمین", "callback_data": "reseller_apply"}],
                 [{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}],
             ]
@@ -2417,10 +2554,10 @@ def show_reseller_panel(token: str, chat_id: int, env: dict[str, str], user_id: 
     cap_s = f"{max_acc} گیگ" if max_acc > 0 else "نامحدود"
     txt = (
         "💼 <b>پنل نمایندگی شما</b>\n\n"
-        f"💵 تعرفهٔ ثابت شما: <b>{ppg:,} تومان / گیگ</b>\n"
-        f"👛 موجودی کیف پول: <b>{bal:,} تومان</b> (معادل ~<b>{est_gb:,} GB</b>)\n"
+        f"💵 تعرفهٔ ثابت شما: <b>{ppg:,} تومان / گیگابایت</b>\n"
+        f"👛 موجودی کیف پول شما: <b>{bal:,} تومان</b> (معادل ~<b>{est_gb:,} گیگابایت</b>)\n"
         f"📦 سقف حجم هر اکانت: <b>{cap_s}</b>\n"
-        f"📊 اکانت‌های ساخته‌شده: <b>{int(rec.get('accounts_created', 0))}</b> | کل فروش: <b>{int(rec.get('total_gb_sold', 0)):,} GB</b>"
+        f"📊 اکانت‌های ساخته‌شده توسط شما: <b>{int(rec.get('accounts_created', 0))}</b> اکانت | 📦 کل حجم فروخته‌شده: <b>{int(rec.get('total_gb_sold', 0)):,} گیگابایت</b>"
     )
     kb = {
         "inline_keyboard": [
@@ -2757,10 +2894,11 @@ def build_sales_report(start_ts: int, end_ts: int, title: str, admin_id: int) ->
     new_users = sum(1 for u in users.values() if start_ts <= int(u.get("first_seen") or 0) < end_ts)
     return (
         f"📊 <b>{title}</b>\n\n"
-        f"👥 کاربران جدید: <b>{new_users}</b> | 🎁 تست رایگان: <b>{trials}</b>\n"
-        f"🛒 خرید جدید: <b>{buys}</b> | 🔄 تمدید: <b>{renews}</b> | 👛 شارژ کیف‌پول: <b>{topups}</b>\n"
-        f"💰 جمع فروش ثبت‌شده: <b>{total_tmn:,} تومان</b>\n"
-        f"🪙 سهم پرداخت تتری: <code>{round(total_usdt, 2)} USDT</code>"
+        f"👥 کاربران جدید در همین بازه: <b>{new_users}</b> نفر | 🎁 تست رایگان در همین بازه: <b>{trials}</b> مورد\n"
+        f"🛒 خرید جدید در همین بازه: <b>{buys}</b> سفارش | 🔄 تمدید در همین بازه: <b>{renews}</b> سفارش | 👛 شارژ کیف‌پول در همین بازه: <b>{topups}</b> مورد\n"
+        f"💰 موجودی فعلی کیف پول‌ها: <b>{total_tmn:,} تومان</b>\n"
+        f"این مبلغ، موجودی فعلی کیف پول فروش شما + کیف پول شخصی شماست؛ جمع فروش همین بازه نیست.\n"
+        f"🪙 مبلغ پرداخت‌شده با تتر در همین بازه: <code>{round(total_usdt, 2)} USDT</code>"
     )
 
 
@@ -2991,8 +3129,11 @@ def set_reseller_users_status(env: dict, reseller_id: int, status: str) -> str:
             except Exception:
                 log.exception("Could not change reseller user status")
                 failed += 1
-        label = "غیرفعال‌سازی" if status == "disabled" else "بازگردانی وضعیت"
-        return f"{label} نماینده {key} | {updated} تغییر، {failed} خطا"
+        if status == "disabled":
+            return (f"غیرفعال‌سازی کاربران نماینده {key}: {updated} اشتراک در پنل غیرفعال شد، "
+                    f"{failed} اشتراک با خطا مواجه شد")
+        return (f"بازگردانی وضعیت کاربران نماینده {key}: {updated} اشتراک به وضعیت قبلی برگشت، "
+                f"{failed} اشتراک با خطا مواجه شد")
 
 
 def finance_review_orders(orders: dict) -> list[dict]:
@@ -3001,13 +3142,21 @@ def finance_review_orders(orders: dict) -> list[dict]:
         "crediting": "ثبت شارژ نیمه‌تمام",
         "reverting": "برگشت وجه نیمه‌تمام",
     }
-    return [
-        {"id": str(oid), "user_id": o.get("user_id"), "total_toman": int(o.get("total_toman") or 0),
-         "reason": o.get("spent_topup_review_reason") or o.get("review_reason") or labels[o["status"]],
-         "pay_method": str(o.get("pay_method") or ""), "tx_hash": str(o.get("tx_hash") or o.get("tx_key") or "")}
-        for oid, o in sorted(orders.items(), key=lambda pair: int(pair[1].get("created_at") or 0), reverse=True)
-        if o.get("status") in labels or (o.get("status") == "approved" and o.get("spent_topup_review_reason"))
-    ]
+    _tehran = timezone(timedelta(hours=3, minutes=30))
+    rows = []
+    for oid, o in sorted(orders.items(), key=lambda pair: int(pair[1].get("created_at") or 0), reverse=True):
+        if o.get("status") not in labels and not (o.get("status") == "approved" and o.get("spent_topup_review_reason")):
+            continue
+        created = int(o.get("created_at") or 0)
+        rows.append({
+            "id": str(oid), "user_id": o.get("user_id"), "type": o.get("type"),
+            "total_toman": int(o.get("total_toman") or 0),
+            "reason": o.get("spent_topup_review_reason") or o.get("review_reason") or labels[o["status"]],
+            "pay_method": str(o.get("pay_method") or ""),
+            "tx_hash": str(o.get("tx_hash") or o.get("tx_key") or ""),
+            "time_text": datetime.fromtimestamp(created, _tehran).strftime("%Y-%m-%d %H:%M") if created else "-",
+        })
+    return rows
 
 
 def admin_sales_totals(orders: dict, settings: dict, resellers: dict) -> dict[str, int]:
@@ -3099,18 +3248,27 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
     totals, _ = admin_sales_report(DATA_DIR, cfg)
     total_tmn = totals["user_total_toman"] + totals["reseller_total_toman"]
     approved_cnt = totals["user_approved_count"] + totals["reseller_approved_count"]
+    # Display only: the sales totals count from the last reset (if any),
+    # so say so — otherwise "فروش کل" looks like today's sales.
+    _tehran = timezone(timedelta(hours=3, minutes=30))
+    _sales_reset = int(cfg.get("sales_reset_at") or 0)
+    _appr_reset = int(cfg.get("approved_reset_at") or 0)
+    sales_period = ("از " + datetime.fromtimestamp(_sales_reset, _tehran).strftime("%Y-%m-%d")
+                    if _sales_reset else "از ابتدای کار ربات")
+    appr_period = ("از " + datetime.fromtimestamp(_appr_reset, _tehran).strftime("%Y-%m-%d")
+                   if _appr_reset else "از ابتدای کار ربات")
     tenant = is_tenant_bot(env)
     if tenant:
         up_bal = get_upstream_balance(env)
         up_s = f"{up_bal:,} تومان" if up_bal is not None else "-"
-        sales_s = f"{get_sales_wallet_balance(_safe_int(env.get('TENANT_OWNER_ID'), 0)):,} ت"
-        panel_stats_s = f"📦 ساب‌های ربات: <b>{bot_subs:,}</b> | 💼 بالادستی: <b>{up_s}</b> | 💵 فروش: <b>{sales_s}</b>"
+        sales_s = f"{get_sales_wallet_balance(_safe_int(env.get('TENANT_OWNER_ID'), 0)):,} تومان"
+        panel_stats_s = f"📦 اشتراک‌های ساخته‌شده در این ربات: <b>{bot_subs:,}</b> اشتراک | 💼 موجودی بالادستی شما: <b>{up_s}</b> | 💵 موجودی کیف فروش شما: <b>{sales_s}</b>"
     else:
         try:
             sys_info = panel_request(env, "/api/system")
-            panel_stats_s = f"📦 ساب‌های ربات: <b>{bot_subs:,}</b> | 🟢 فعال پنل: <b>{int(sys_info.get('active_users', 0)):,}</b> | 🌐 آنلاین: <b>{int(sys_info.get('online_users', 0)):,}</b>"
+            panel_stats_s = f"📦 اشتراک‌های ساخته‌شده در این ربات: <b>{bot_subs:,}</b> | 🟢 فعال پنل: <b>{int(sys_info.get('active_users', 0)):,}</b> | 🌐 آنلاین: <b>{int(sys_info.get('online_users', 0)):,}</b>"
         except Exception:
-            panel_stats_s = f"📦 ساب‌های ربات: <b>{bot_subs:,}</b>"
+            panel_stats_s = f"📦 اشتراک‌های ساخته‌شده در این ربات: <b>{bot_subs:,}</b>"
     try:
         rate = get_usdt_toman_rate()
         rate_s = f"{rate:,} تومان"
@@ -3159,8 +3317,8 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
             "👑 <b>پنل مدیریت ربات فروش</b>\n\n"
             f"👥 کل کاربران: <b>{len(users)}</b> | 🎟 کدهای تخفیف: <b>{len(coupons)}</b>\n"
             f"{panel_stats_s}\n"
-            f"⏳ سفارش‌های در انتظار: <b>{pending}</b> | ✅ تاییدشده: <b>{approved_cnt}</b>\n"
-            f"💰 فروش کل: <b>{total_tmn:,} تومان</b>\n"
+            f"⏳ سفارش‌های در انتظار (الان): <b>{pending}</b> | ✅ سفارش‌های تاییدشده {appr_period}: <b>{approved_cnt}</b>\n"
+            f"💰 فروش کل {sales_period}: <b>{total_tmn:,} تومان</b>\n"
             f"💵 نرخ لحظه‌ای تتر: <code>{rate_s}</code>\n\n"
             "⚙️ <b>تنظیمات فعلی:</b>\n"
             f"• قیمت پایه هر گیگ: <code>{int(cfg['base_price_per_gb']):,}</code> تومان\n"
@@ -5403,10 +5561,10 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         for o in my_ords:
             dt = time.strftime("%Y-%m-%d %H:%M", time.localtime(int(o.get("created_at") or 0)))
             st_lbl = st_map.get(o.get("status"), str(o.get("status") or "-"))
-            plan_s = "شارژ کیف پول" if o.get("type") == "topup" else f"{int(o.get('gb') or 0)}GB / {int(o.get('months') or 0)}M"
+            plan_s = "شارژ کیف پول" if o.get("type") == "topup" else f"{int(o.get('gb') or 0)} گیگابایت / {int(o.get('months') or 0)} ماهه"
             account = o.get("panel_username")
             account_label = f" | نام کاربری اشتراک: <code>{html.escape(str(account))}</code>" if account else ""
-            lines.append(f"• <code>#{o.get('id')}</code> | {plan_s} | <b>{int(o.get('total_toman') or 0):,} ت</b> | {st_lbl} | {dt}{account_label}")
+            lines.append(f"• <code>#{o.get('id')}</code> | {plan_s} | <b>{int(o.get('total_toman') or 0):,} تومان</b> | {st_lbl} | {dt}{account_label}")
         send_message(token, chat_id, "🧾 <b>تاریخچه خرید و سفارش‌های شما (۱۵ مورد اخیر)</b>\n\n" + "\n".join(lines), env=env, user_id=user_id)
         return
 
@@ -5421,12 +5579,18 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         if not entries:
             send_message(token, chat_id, "📭 هنوز تراکنشی برای این حساب ثبت نشده است.", env=env, user_id=user_id)
             return
-        lines = [f"📜 <b>گزارش تراکنش‌های حساب <code>{target_uid}</code> (۱۵ مورد آخر):</b>\n"]
+        if data == "sales_ledger":
+            title = "📜 <b>گزارش تراکنش‌های کیف فروش شما (۱۵ مورد آخر):</b>\n"
+        elif data.startswith("adm_u_ledger:"):
+            title = f"📜 <b>گزارش تراکنش‌های کیف پول کاربر <code>{target_uid}</code> (۱۵ مورد آخر):</b>\n"
+        else:
+            title = "📜 <b>گزارش تراکنش‌های کیف پول شخصی شما (۱۵ مورد آخر):</b>\n"
+        lines = [title]
         for e in reversed(entries[-15:]):
-            dt_s = (datetime.fromtimestamp(int(e["ts"]), timezone.utc) + timedelta(hours=3, minutes=30)).strftime("%m-%d %H:%M")
+            dt_s = (datetime.fromtimestamp(int(e["ts"]), timezone.utc) + timedelta(hours=3, minutes=30)).strftime("%Y-%m-%d %H:%M")
             d = int(e["delta"])
-            sign = "+" if d > 0 else ""
-            lines.append(f"• <code>{dt_s}</code> | <b>{sign}{d:,}</b> ت | مانده: <code>{int(e['balance']):,}</code> | {html.escape(str(e.get('note', '')))}")
+            direction = f"واریز {d:,} تومان" if d > 0 else f"برداشت {abs(d):,} تومان"
+            lines.append(f"• <code>{dt_s}</code> | <b>{direction}</b> | موجودی بعد: <code>{int(e['balance']):,}</code> تومان | {html.escape(_clear_ledger_note(str(e.get('note', ''))))}")
         send_message(token, chat_id, "\n".join(lines), env=env, user_id=user_id)
         return
 
@@ -5790,15 +5954,19 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         lines = []
         for row in rows:
             label = f"@{html.escape(row['username'].lstrip('@'))} ({row['user_id']})" if row["username"] else row["user_id"]
-            mode = "اختصاصی" if row["dedicated"] else "عادی"
-            line = f"{'↳ ' * row['depth']}<b>{label}</b> ({mode}) | فروش مستقیم {row['total_toman']:,} تومان | {row['approved_count']} سفارش"
+            mode = "اختصاصی (ربات اختصاصی دارد)" if row["dedicated"] else "عادی (بدون ربات اختصاصی)"
+            line = (f"{'↳ ' * row['depth']}<b>{label}</b> ({mode}) | "
+                    f"فروش مستقیم این نماینده در ربات اصلی: {row['total_toman']:,} تومان | {row['approved_count']} سفارش تاییدشده")
             if row["dedicated"]:
-                line += f" | فروش شاخه {row['branch_total_toman']:,} تومان | {row['branch_approved_count']} سفارش"
+                line += (f" | فروش ربات اختصاصی زیرمجموعهٔ این نماینده: {row['branch_total_toman']:,} تومان | "
+                         f"{row['branch_approved_count']} سفارش تاییدشده")
             lines.append(line)
         if not lines:
             lines.append("نماینده‌ای در این شاخه ثبت نشده است.")
+        header = ("📊 <b>گزارش پلکانی فروش</b>\n"
+                  "<i>فروش مستقیم = سفارش‌های ثبت‌شده در همین ربات؛ فروش شاخه = فروش ربات اختصاصی زیرمجموعهٔ آن نماینده.</i>\n\n")
         for start in range(0, len(lines), 10):
-            send_message(token, chat_id, "📊 <b>گزارش پلکانی فروش</b>\n\n" + "\n".join(lines[start:start + 10]))
+            send_message(token, chat_id, header + "\n".join(lines[start:start + 10]))
         return
 
 
@@ -5810,11 +5978,22 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         if not rows:
             send_message(token, chat_id, "سفارش مالی نیمه‌تمامی وجود ندارد.")
             return
+        _type_labels = {"buy": "خرید سرویس", "renew": "تمدید", "topup": "شارژ کیف پول",
+                        "reseller_buy": "ساخت سرویس (نماینده)", "reseller_renew": "تمدید (نماینده)",
+                        "trial": "تست"}
+        _pay_labels = {"wallet": "کیف پول", "wallet_miniapp": "کیف پول (مینی‌اپ)",
+                       "card": "کارت‌به‌کارت", "card_miniapp": "کارت‌به‌کارت (مینی‌اپ)",
+                       "usdt": "تتر", "usdt_miniapp": "تتر (مینی‌اپ)",
+                       "admin_manual": "شارژ دستی ادمین", "admin_miniapp": "شارژ دستی ادمین (مینی‌اپ)"}
         for row in rows:
+            reason = str(row["reason"])
+            reason_line = (f"دلیل بررسی دستی: {html.escape(reason[len('بررسی دستی:'):].strip())}"
+                           if reason.startswith("بررسی دستی:") else f"وضعیت: {html.escape(reason)}")
+            tx_line = f"\nشناسه پرداخت: <code>{html.escape(row['tx_hash'])}</code>" if row["tx_hash"] else ""
             send_message(token, chat_id,
-                         f"🧾 <code>#{html.escape(row['id'])}</code> | کاربر {row['user_id']} | {row['total_toman']:,} تومان\n"
-                         f"{html.escape(row['reason'])}\n"
-                         f"<code>{html.escape(row['tx_hash'])}</code>")
+                         f"🧾 <code>#{html.escape(row['id'])}</code> | {_type_labels.get(str(row.get('type') or ''), 'سفارش')} | کاربر {row['user_id']} | {row['total_toman']:,} تومان\n"
+                         f"روش پرداخت: {_pay_labels.get(str(row.get('pay_method') or ''), str(row.get('pay_method') or '-'))} | تاریخ ثبت سفارش: {row['time_text']}\n"
+                         f"{reason_line}{tx_line}")
         return
 
     if data == "adm_refresh":
@@ -5984,7 +6163,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             return
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         if action == "adm_rst_ask":
-            edit_message(token, chat_id, msg_id, f"آیا کاربران نماینده <code>{reseller}</code> غیرفعال شوند؟",
+            edit_message(token, chat_id, msg_id, f"آیا همهٔ اشتراک‌های ساخته‌شده توسط نماینده <code>{reseller}</code> در پنل غیرفعال شوند؟ (اشتراک‌های ربات اختصاصی او هم شامل می‌شوند.)",
                          reply_markup={"inline_keyboard": [[
                              {"text": "⛔ تأیید غیرفعال‌سازی", "callback_data": f"adm_rst_off:{reseller}"},
                              {"text": "انصراف", "callback_data": f"adm_res_view:{reseller}"},
@@ -6018,12 +6197,12 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         status = "فعال" if record.get("active") else "غیرفعال"
         lines = [
             f"💼 <b>{title}{uid}</b> | {status}",
-            f"\n<b>حساب مالی</b>\nموجودی: {balance:,} تومان\nکل شارژ تأییدشده: {stats['topup_toman']:,} تومان",
-            f"خرید اشتراک: {stats['total_spent_toman']:,} تومان\nتعرفه: {int(rate):,} تومان/گیگ",
-            f"\n<b>کاربران و اشتراک‌ها</b>\nاشتراک ثبت‌شده: {stats['accounts_created']:,}\nتعلیق‌شده توسط مدیریت: {suspended:,}",
+            f"\n<b>حساب مالی این نماینده</b>\nموجودی کیف پول این نماینده: {balance:,} تومان\nمجموع شارژهای تاییدشدهٔ کیف پول این نماینده: {stats['topup_toman']:,} تومان",
+            f"مجموع هزینهٔ خرید اشتراک توسط این نماینده: {stats['total_spent_toman']:,} تومان\nتعرفهٔ این نماینده: {int(rate):,} تومان به ازای هر گیگابایت",
+            f"\n<b>کاربران و اشتراک‌ها</b>\nاشتراک‌های ساخته‌شده توسط این نماینده: {stats['accounts_created']:,} اشتراک\nکاربران تعلیق‌شده توسط مدیریت: {suspended:,} کاربر",
         ]
         if record.get("sub_bot_username"):
-            lines.append(f"ربات اختصاصی: @{html.escape(record['sub_bot_username'])}\nکاربران ربات: {stats['sub_bot_users_count']:,}\nفروش ربات: {stats['sub_bot_sales_toman']:,} تومان")
+            lines.append(f"ربات اختصاصی این نماینده: @{html.escape(record['sub_bot_username'])}\nکاربران ربات اختصاصی: {stats['sub_bot_users_count']:,} کاربر\nفروش ربات اختصاصی (سفارش‌های تاییدشدهٔ مشتریان آن ربات): {stats['sub_bot_sales_toman']:,} تومان")
         rows = [
             [{"text": "⛔ غیرفعال‌سازی کاربران", "callback_data": f"adm_rst_ask:{uid}"}],
             [{"text": "✅ فعال‌سازی کاربران", "callback_data": f"adm_rst_on:{uid}"}],
@@ -6086,7 +6265,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 tg_api(token, "editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id, "reply_markup": {"inline_keyboard": []}})
             except Exception:
                 pass
-            send_message(token, chat_id, f"✅ کاربر <code>{t_uid}</code> به عنوان نماینده فعال شد.")
+            send_message(token, chat_id, f"✅ کاربر <code>{t_uid}</code> به عنوان نماینده فعال شد (تعرفه: {get_reseller_price_per_gb(t_uid, env):,} تومان به ازای هر گیگابایت).")
             try:
                 send_message(token, t_uid, "🎉 <b>درخواست نمایندگی شما تایید شد!</b>\nاز دکمهٔ <b>💼 پنل نمایندگی</b> در منو استفاده کنید.", env=env, user_id=t_uid)
             except Exception:
@@ -6104,7 +6283,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 pass
         else:
             deactivate_reseller(t_uid)
-            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "🚫 نمایندگی لغو شد"})
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"🚫 نمایندگی کاربر {t_uid} لغو شد"})
             show_admin_panel(token, chat_id, env, message_id=msg_id)
         return
 
@@ -6147,7 +6326,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     tg_api(token, "editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id, "reply_markup": {"inline_keyboard": []}})
                 except Exception:
                     pass
-                send_message(token, chat_id, f"✅ واریز سفارش <code>#{order_id}</code> (<code>{order['total_toman']:,}</code> ت) تایید نهایی شد.")
+                send_message(token, chat_id, f"✅ واریز سفارش <code>#{order_id}</code> (مبلغ <code>{order['total_toman']:,}</code> تومان) تایید نهایی شد.")
                 return
             if order.get("type") == "topup" and "credited_revenue_owner" in order:
                 # Ledger-based fake-top-up reversal (replaces the old
@@ -6162,11 +6341,11 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     done, message = reverse_rejected_topup(env, order_id, orders, token)
                 except Exception:
                     log.exception("Could not finish rejecting wallet top-up %s", order_id)
-                    tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "رد رسید ثبت شد؛ ربات مراحل باقی‌مانده را خودکار دوباره بررسی می‌کند.", "show_alert": True})
+                    tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "رد رسید ثبت شد؛ ربات مراحل باقی‌ماندهٔ برگشت شارژ را خودکار دوباره بررسی می‌کند.", "show_alert": True})
                     return
                 if done:
-                    tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "رسید رد شد؛ کاربر مسدود نشد."})
-                    send_message(token, int(target_uid), "رسید شارژ تأیید نشد. اعتبار آن کسر شد و رسیدهای بعدی کارت‌به‌کارت نیاز به تأیید دستی دارند.")
+                    tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"رسید رد شد؛ شارژ #{order_id} لغو شد. کاربر مسدود نشد."})
+                    send_message(token, int(target_uid), f"رسید شارژ #{order_id} به مبلغ {int(order['total_toman'] or 0):,} تومان تأیید نشد. اعتبار آن از کیف پول شما کسر شد و رسیدهای بعدی کارت‌به‌کارت نیاز به تأیید دستی دارند.")
                 else:
                     tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": message[:180], "show_alert": True})
                 return
@@ -6206,13 +6385,14 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     disabled_cnt += 1
                 except Exception:
                     pass
-            action_note = f"مبلغ شارژ کسر شد (تراز: {rem_b:,} ت) | اکانت غیرفعال‌شده: {disabled_cnt}"
+            action_note = (f"مبلغ شارژ {int(order['total_toman'] or 0):,} تومان از کیف پول کاربر کسر شد "
+                           f"(موجودی بعد: {rem_b:,} تومان)؛ اشتراک‌های غیرفعال‌شده: {disabled_cnt} اشتراک")
         elif order.get("panel_username"):
             if rev_owner and str(target_uid) != str(rev_owner) and order.get("pay_method") in ("card", "usdt", "card_miniapp", "usdt_miniapp"):
                 add_sales_wallet_balance(rev_owner, -int(order.get("total_toman") or 0), note=f"کسر فیش جعلی #{order_id}", exclude_order_id=order_id)
             try:
                 panel_request(env, f"/api/user/{urllib.parse.quote(order['panel_username'])}", method="PUT", body={"status": "disabled"})
-                action_note = f"اکانت <code>{html.escape(order['panel_username'])}</code> غیرفعال شد"
+                action_note = f"اشتراک <code>{html.escape(order['panel_username'])}</code> در پنل غیرفعال شد"
             except Exception as e:
                 action_note = f"خطا در غیرفعال‌سازی اکانت: {html.escape(str(e))}"
 
@@ -6227,9 +6407,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         else:
             blk_adm = f"به دلیل تکرار (دفعهٔ <b>{fake_count}</b>) <b>به‌صورت دائمی</b> مسدود گردید تا زمانی که دستی رفع مسدودیت کنید."
             blk_usr = "به دلیل تکرار ارسال رسید نامعتبر، <b>به‌صورت دائمی</b> مسدود شد."
-        send_message(token, chat_id, f"🚫 سفارش <code>#{order_id}</code> به عنوان فیش جعلی ثبت شد.\n• {action_note}\n• کاربر <code>{target_uid}</code> {blk_adm}")
+        send_message(token, chat_id, f"🚫 سفارش <code>#{order_id}</code> (به مبلغ {int(order.get('total_toman') or 0):,} تومان) به عنوان فیش جعلی ثبت شد.\n• {action_note}\n• کاربر <code>{target_uid}</code> {blk_adm}")
         try:
-            send_message(token, target_uid, f"🚫 سفارش <code>#{order_id}</code> به دلیل عدم تایید واریز لغو، اشتراک شما قطع و دسترسی شما {blk_usr}")
+            send_message(token, target_uid, f"🚫 سفارش <code>#{order_id}</code> (به مبلغ {int(order.get('total_toman') or 0):,} تومان) به دلیل عدم تایید واریز لغو شد؛ اشتراک شما قطع شد و دسترسی شما {blk_usr}")
         except Exception:
             pass
         return
@@ -6627,10 +6807,11 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             orders = load_json(ORDERS_PATH)
             order = orders.get(order_id)
             if not order:
-                tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "سفارش پیدا نشد", "show_alert": True})
+                tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "سفارش با این کد پیدا نشد", "show_alert": True})
                 return
             if order["status"] != "pending":
-                tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"قبلاً {order['status']} شده است", "show_alert": True})
+                _st_lbl = {"pending": "در انتظار", "approved": "تاییدشده", "rejected": "ردشده", "reverted": "لغوشده", "processing": "در حال پردازش", "reverting": "در حال لغو", "crediting": "در حال ثبت شارژ"}.get(str(order["status"]), str(order["status"]))
+                tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"وضعیت این سفارش دیگر «در انتظار» نیست؛ وضعیت فعلی: {_st_lbl}", "show_alert": True})
                 return
             if action == "adm_ok" and order.get("pay_method") in ("usdt", "usdt_miniapp"):
                 tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "پرداخت تتر باید روی شبکه تأیید شود", "show_alert": True})
@@ -6643,8 +6824,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     tg_api(token, "editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id, "reply_markup": {"inline_keyboard": []}})
                 except Exception:
                     pass
-                send_message(token, chat_id, f"❌ سفارش <code>#{order_id}</code> رد شد.")
-                send_message(token, order["user_id"], f"❌ سفارش <code>#{order_id}</code> توسط مدیریت رد شد. در صورت نیاز با پشتیبانی تماس بگیرید.", env=env, user_id=order["user_id"])
+                send_message(token, chat_id, f"❌ سفارش <code>#{order_id}</code> (به مبلغ {int(order.get('total_toman') or 0):,} تومان) رد شد؛ هیچ اشتراکی برای آن ساخته نشد.")
+                send_message(token, order["user_id"], f"❌ سفارش <code>#{order_id}</code> (به مبلغ {int(order.get('total_toman') or 0):,} تومان) توسط مدیریت رد شد؛ اشتراکی برای آن ساخته نشد. در صورت نیاز با پشتیبانی تماس بگیرید.", env=env, user_id=order["user_id"])
                 return
             order["status"] = "processing"
             save_json(ORDERS_PATH, orders)
@@ -6656,7 +6837,10 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 tg_api(token, "editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id, "reply_markup": {"inline_keyboard": []}})
             except Exception:
                 pass
-            send_message(token, chat_id, f"✅ سفارش <code>#{order_id}</code> تایید شد و اشتراک <code>{html.escape(uname)}</code> برای مشتری ارسال گردید.")
+            if order.get("type") == "topup":
+                send_message(token, chat_id, f"✅ شارژ کیف پول <code>#{order_id}</code> (به مبلغ {int(order.get('total_toman') or 0):,} تومان) تایید شد و به کیف پول مشتری اضافه شد.")
+            else:
+                send_message(token, chat_id, f"✅ سفارش <code>#{order_id}</code> (به مبلغ {int(order.get('total_toman') or 0):,} تومان) تایید شد و اشتراک <code>{html.escape(uname)}</code> برای مشتری ارسال گردید.")
         except Exception as e:
             with orders_lock:
                 orders = load_json(ORDERS_PATH)
@@ -6665,7 +6849,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     return
                 orders[order_id]["status"] = "pending"
                 save_json(ORDERS_PATH, orders)
-            send_message(token, chat_id, f"❌ خطا در ساخت اشتراک <code>#{order_id}</code>: {html.escape(str(e))}")
+            send_message(token, chat_id, f"❌ خطا در ساخت اشتراک سفارش <code>#{order_id}</code> (به مبلغ {int(order.get('total_toman') or 0):,} تومان): {html.escape(str(e))} سفارش به وضعیت «در انتظار» برگشت.")
 
 
 def expiry_reminder_loop(token: str, env: dict[str, str]) -> None:
@@ -6779,7 +6963,8 @@ def _finalize_rejected_topup(order_id: str, orders: dict) -> tuple[bool, str]:
     order.update(status="rejected", audit_status="fake")
     save_json(ORDERS_PATH, orders)
     _flag_rejected_topup_user(str(order.get("user_id") or ""))
-    return True, "رسید رد شد؛ کاربر مسدود نشد."
+    return True, ("رسید رد شد؛ شارژ #{order_id} لغو شد؛ مبلغ خرج‌نشدهٔ آن از کیف پول کسر شد. "
+                  "کاربر مسدود نشد، ولی رسیدهای بعدی کارت‌به‌کارت او نیاز به تأیید دستی دارند.")
 
 
 def reverse_rejected_topup(env: dict[str, str], order_id: str, orders: dict, token: str = "") -> tuple[bool, str]:
@@ -6801,7 +6986,7 @@ def reverse_rejected_topup(env: dict[str, str], order_id: str, orders: dict, tok
     """
     order = orders.get(order_id)
     if not order or order.get("type") != "topup":
-        return False, "سفارش شارژ پیدا نشد"
+        return False, "سفارش شارژ با این کد پیدا نشد"
     if order.get("status") == "rejected" and order.get("audit_status") == "fake":
         return True, "این شارژ قبلاً رد شده است"
     if order.get("status") == "reverted":
@@ -6810,7 +6995,7 @@ def reverse_rejected_topup(env: dict[str, str], order_id: str, orders: dict, tok
         # fake rejection: rejected/fake, not reverted.
         return _finalize_rejected_topup(order_id, orders)
     if order.get("status") not in ("approved", "reverting"):
-        return False, "این شارژ در وضعیتی نیست که بتوان ردش کرد"
+        return False, f"این شارژ در وضعیتی نیست که بتوان ردش کرد (وضعیت فعلی: {order.get('status')})"
     uid = str(order["user_id"])
     with users_file_lock(USERS_PATH):
         ledger_entries = load_json(LEDGER_PATH).get(uid, [])
@@ -6821,7 +7006,7 @@ def reverse_rejected_topup(env: dict[str, str], order_id: str, orders: dict, tok
             _finish_legacy_rejected_topup(env, order_id, orders, order)
         except Exception:
             log.exception("Could not finish legacy rejected top-up %s", order_id)
-            return False, "رد رسید ثبت شد؛ ربات مراحل باقی‌مانده را خودکار دوباره بررسی می‌کند"
+            return False, "رد رسید ثبت شد؛ ربات مراحل باقی‌ماندهٔ برگشت شارژ را خودکار دوباره بررسی می‌کند"
         return _finalize_rejected_topup(order_id, orders)
     if order.get("audit_status") != "rejecting_topup":
         order["audit_status"] = "rejecting_topup"
@@ -6835,15 +7020,15 @@ def reverse_rejected_topup(env: dict[str, str], order_id: str, orders: dict, tok
                 save_json(ORDERS_PATH, orders)
                 return False, str(exc)
             log.exception("Could not queue rejected top-up reversal %s", order_id)
-            return False, "رد رسید ثبت شد؛ ربات مراحل باقی‌مانده را خودکار دوباره بررسی می‌کند"
+            return False, "رد رسید ثبت شد؛ ربات مراحل باقی‌ماندهٔ برگشت شارژ را خودکار دوباره بررسی می‌کند"
         except Exception:
             log.exception("Could not queue rejected top-up reversal %s", order_id)
-            return False, "رد رسید ثبت شد؛ ربات مراحل باقی‌مانده را خودکار دوباره بررسی می‌کند"
+            return False, "رد رسید ثبت شد؛ ربات مراحل باقی‌ماندهٔ برگشت شارژ را خودکار دوباره بررسی می‌کند"
     try:
         resume_spent_topup_reversal(env, order_id, orders)
     except Exception:
         log.exception("Rejected top-up reversal %s scheduled for retry", order_id)
-        return False, "رد رسید ثبت شد؛ ربات مراحل باقی‌مانده را خودکار دوباره بررسی می‌کند"
+        return False, "رد رسید ثبت شد؛ ربات مراحل باقی‌ماندهٔ برگشت شارژ را خودکار دوباره بررسی می‌کند"
     return _finalize_rejected_topup(order_id, orders)
 
 
@@ -6880,7 +7065,7 @@ def retry_rejected_topups(token: str, env: dict[str, str]) -> None:
             log.exception("Automatic retry failed for top-up rejection %s", oid)
             continue
         try:
-            send_message(token, uid, "رسید شارژ تأیید نشد. اعتبار آن کسر شد و رسیدهای بعدی کارت‌به‌کارت نیاز به تأیید دستی دارند.")
+            send_message(token, uid, f"رسید شارژ #{oid} به مبلغ {int(order.get('total_toman') or 0):,} تومان تأیید نشد. اعتبار آن از کیف پول شما کسر شد و رسیدهای بعدی کارت‌به‌کارت نیاز به تأیید دستی دارند.")
         except Exception:
             log.exception("Could not notify customer of rejected top-up %s", oid)
 
