@@ -6068,24 +6068,27 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
     if data.startswith(("purchase_alias:", "purchase_auto:", "purchase_default:", "purchase_default_clear:", "purchase_once:", "purchase_saved:")):
         action, inv_id = data.split(":", 1)
         invoice = get_invoice(inv_id)
-        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         if (not invoice or invoice.get("user_id") != user_id or invoice.get("paid")
                 or invoice.get("target_username") or time.time() - int(invoice.get("ts") or 0) >= PAYMENT_QUOTE_TTL):
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "فاکتور قابل تغییر نیست."})
             return
         if action == "purchase_once":
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
             show_invoice(token, chat_id, invoice["gb"], invoice["months"], message_id=msg_id, env=env, inv_id=inv_id,
                          coupon_code=invoice.get("coupon_code", ""), coupon_pct=invoice.get("coupon_pct", 0))
             return
         if action in ("purchase_default", "purchase_default_clear"):
             alias = str(invoice.get("subscription_alias") or "") if action == "purchase_default" else ""
             if action == "purchase_default" and (not alias or get_default_purchase_alias(user_id)):
-                return
-            set_default_purchase_alias(user_id, alias)
-            send_message(token, chat_id, f"✅ نام <code>{html.escape(alias)}</code> برای خریدهای بعدی ذخیره شد." if alias
-                         else "✅ نام ذخیره‌شده حذف شد.")
+                notice = "نام پیش‌فرض قبلاً تنظیم شده است." if alias else "نامی برای ذخیره وجود ندارد."
+            else:
+                set_default_purchase_alias(user_id, alias)
+                notice = "✅ نام برای خریدهای بعدی ذخیره شد." if alias else "✅ نام ذخیره‌شده حذف شد."
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": notice})
             show_invoice(token, chat_id, invoice["gb"], invoice["months"], message_id=msg_id, env=env, inv_id=inv_id,
                          coupon_code=invoice.get("coupon_code", ""), coupon_pct=invoice.get("coupon_pct", 0))
             return
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         if action in ("purchase_auto", "purchase_saved"):
             alias = get_default_purchase_alias(user_id) if action == "purchase_saved" else ""
             if action == "purchase_saved" and not alias:
