@@ -806,6 +806,14 @@ def create_panel_user(
         try:
             res = panel_request(env, "/api/user", method="POST", body=payload)
             is_tr = pay_method in ("trial", "trial_miniapp") or str(base_uname).startswith("trial")
+            if is_tr:
+                path = f"/api/user/{urllib.parse.quote(uname, safe='')}"
+                res = panel_request(env, path)
+                if res.get("status") != "active" or not res.get("expire"):
+                    panel_request(env, path, method="PUT", body={"status": "active", "expire": expire})
+                    res = panel_request(env, path)
+                if res.get("status") != "active" or not res.get("expire"):
+                    raise RuntimeError("پنل فعال‌شدن و شروع اعتبار تست را تأیید نکرد")
             sub_u = normalize_sub_url(env, res.get("subscription_url") or "", is_trial=is_tr)
             if sub_u:
                 res["subscription_url"] = sub_u
