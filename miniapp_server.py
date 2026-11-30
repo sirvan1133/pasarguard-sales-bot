@@ -184,6 +184,26 @@ def _admin_coupons() -> dict:
     }
 
 
+def _receipt_quote(quote: dict | None) -> dict | None:
+    if not quote or quote.get("kind") in ("buy", "topup"):
+        return quote
+    state = quote.get("receipt_state")
+    if not isinstance(state, dict):
+        return quote
+    return {
+        **quote,
+        "kind": "topup" if state.get("is_topup") else "buy",
+        "total_toman": state.get("topup_toman") if state.get("is_topup") else state.get("quoted_total_toman"),
+        "usdt_amount": state.get("usdt_amount"),
+        "gb": state.get("gb"),
+        "months": state.get("months"),
+        "target_username": state.get("target_username") or "",
+        "coupon": state.get("coupon_code") or "",
+        "coupon_pct": state.get("coupon_pct") or 0.0,
+        "renew_link_proof": state.get("renew_link_proof") or "",
+    }
+
+
 def _safe_usdt_rate() -> int | None:
     """USDT rate in Toman, or None when no provider answers. Callers must
     not invent a price: a missing rate is a 503, not a fake 100000 Toman."""
@@ -1814,6 +1834,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 invoices = bot.load_json(bot.INVOICES_PATH)
             requests = []
             for quote_id, quote in reversed(list(invoices.items())):
+                quote = _receipt_quote(quote)
                 kind, method = quote.get("kind"), quote.get("method")
                 if (quote.get("user_id") != uid or kind not in ("buy", "topup")
                         or method not in ("card", "usdt") or quote.get("paid")
@@ -1891,7 +1912,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 if not ok_c:
                     return self._send_json(400, {"error": err_c})
             quote_id = str(body.get("quote_id") or "")
-            quote = bot.get_invoice(quote_id)
+            quote = _receipt_quote(bot.get_invoice(quote_id))
             proof = ""
             if quote and quote.get("user_id") == uid:
                 proof = str(quote.get("renew_link_proof") or "")
@@ -2231,7 +2252,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(400, {"error": "لطفاً عکس رسید یا کد پیگیری را وارد کنید"})
             cfg = bot.get_settings(env)
             quote_id = str(body.get("quote_id") or "")
-            quote = bot.get_invoice(quote_id)
+            quote = _receipt_quote(bot.get_invoice(quote_id))
             if (not quote or quote.get("paid") or quote.get("cancelled") or quote.get("kind") != "topup"
                     or quote.get("user_id") != uid or quote.get("method") != method or quote.get("total_toman") != amt
                     or time.time() - quote["ts"] >= bot.PAYMENT_QUOTE_TTL):
