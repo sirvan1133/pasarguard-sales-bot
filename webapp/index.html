@@ -376,6 +376,9 @@
       gap: 4px;
     }
     .reseller-actions .btn { width: 100%; padding: 5px 3px; font-size: 10px; line-height: 1.4; }
+    .reseller-bot-panel { margin: 6px 0; padding: 8px; border: 1px solid var(--card-border); border-radius: 10px; background: rgba(0,0,0,.12); }
+    .reseller-bot-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; padding-bottom: 6px; }
+    .reseller-bot-heading bdi { color: #93c5fd; overflow-wrap: anywhere; max-width: 100%; }
     .reseller-finance .reseller-value { display: block; margin-top: 2px; }
     .reseller-finance > :nth-child(even) {
       border-inline-start: 1px solid var(--card-border);
@@ -2573,11 +2576,11 @@
           const format = value => Number(value || 0).toLocaleString('fa-IR');
           const rate = format(r.custom_price_per_gb || r.effective_price_per_gb);
           const subBotLine = safeSubU
-            ? `<div class="reseller-section muted">ربات اختصاصی <bdi dir="ltr">@${safeSubU}</bdi></div>
+            ? `<div class="reseller-bot-panel"><div class="reseller-bot-heading"><strong>ربات اختصاصی</strong><bdi dir="ltr">@${safeSubU}</bdi></div>
                <div class="reseller-section reseller-finance muted" aria-label="آمار ربات اختصاصی">
                  <div>کاربران ربات<strong class="reseller-value">${format(r.sub_bot_users_count)}&nbsp;کاربر</strong></div>
                  <div>فروش تأییدشدهٔ ربات<strong class="reseller-value">${format(r.sub_bot_sales_toman)}&nbsp;تومان</strong></div>
-               </div>`
+               </div></div>`
             : '';
           return `<details class="stat-box reseller-card reseller-sub" data-reseller-id="${Number(r.user_id)}">
             <summary><strong dir="ltr">${Number(r.user_id)}</strong><span class="muted">${safeU ? `<bdi dir="ltr">@${safeU}</bdi>` : 'بدون نام کاربری'}</span></summary>
