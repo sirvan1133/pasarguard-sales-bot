@@ -543,7 +543,7 @@
         <div class="user-meta">
           <h1 id="uName">در حال بارگذاری...</h1>
           <span id="uIdCopy" onclick="copyUid()">🆔 آیدی: ...</span>
-          <span id="uUsernameCopy" onclick="copyUsername()" dir="ltr" hidden>@...</span>
+          <span id="uUsernameCopy" onclick="copyUsername()" hidden>@...</span>
         </div>
       </div>
       <div class="pill-bal" id="topBal">0 تومان</div>
@@ -1323,7 +1323,17 @@
         profileUsername.textContent = d.user.username ? `@${d.user.username}` : '';
         const topUsername = document.getElementById('uUsernameCopy');
         topUsername.hidden = !d.user.username;
-        topUsername.textContent = d.user.username ? `@${d.user.username} (کپی)` : '';
+        topUsername.replaceChildren();
+        if (d.user.username) {
+          // The handle is an isolated LTR unit inside the RTL line, so it
+          // sits on the right and "(کپی)" on the left — exactly like the
+          // ID line above it (before this, the whole line was LTR and its
+          // "(کپی)" landed on the opposite side).
+          const handle = document.createElement('bdi');
+          handle.dir = 'ltr';
+          handle.textContent = `@${d.user.username}`;
+          topUsername.append(handle, ' (کپی)');
+        }
         document.getElementById('profUid').innerText = String(d.user.id);
         document.getElementById('profFirstName').textContent = d.user.first_name || '—';
         document.getElementById('profLastName').textContent = d.user.last_name || '—';

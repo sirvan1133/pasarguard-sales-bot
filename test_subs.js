@@ -135,6 +135,10 @@ check('home topbar has a username line with copy',
   html.includes('id="uUsernameCopy"') && html.includes('onclick="copyUsername()"'));
 check('home topbar username is hidden when the user has none',
   html.includes("topUsername.hidden = !d.user.username"));
+check('home topbar username copy sits on the same side as the ID copy',
+  !html.includes('id="uUsernameCopy" onclick="copyUsername()" dir="ltr"')
+  && html.includes("document.createElement('bdi')")
+  && html.includes("topUsername.append(handle, ' (کپی)')"));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
