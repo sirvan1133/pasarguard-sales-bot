@@ -147,20 +147,21 @@ check('time is Persian digits (HH:MM)',
 check('no Latin-digit Jalali date leaks into the rows',
   !/\b14\d\d-\d\d-\d\d\b/.test(box.innerHTML), box.innerHTML.slice(0, 400));
 
-// ---- 14. accordion: tap a row to open its full details ----
+// ---- 14. tap-to-swap: same size, rearranged into small boxes ----
 setAdminSalesFilter('all');
 renderAdminSalesLedger(1);
-check('rows are expandable (accordion toggle + chevron + sub-box)',
+check('rows swap (same size) instead of growing: compact + detail view',
   box.innerHTML.includes(`onclick="this.classList.toggle('open')"`)
-  && box.innerHTML.includes('ledger-chev') && box.innerHTML.includes('ledger-more'), box.innerHTML.slice(0, 400));
-check('expanded details show every bit untruncated (labelled rows)',
-  box.innerHTML.includes('شماره سفارش') && box.innerHTML.includes('کاربر') && box.innerHTML.includes('موجودی'), box.innerHTML.slice(0, 600));
-check('expanded topup row shows its user id in full',
-  salesEntryMore({ note: 'شارژ دستی کاربر/نماینده 177898661 (#4E3633EB)', balance: 19901784 }).includes('177898661'), '');
-check('expanded sale row shows its buyer username in full',
-  salesEntryMore({ note: 'فروش مستقیم #AE919BA7 (hazheh1369)', balance: 20187225 }).includes('@hazheh1369'), '');
-check('expanded unknown note falls back to the raw note',
-  salesEntryMore({ note: 'چیزی عجیب', balance: null }).includes('چیزی عجیب'), '');
+  && box.innerHTML.includes('ledger-compact') && box.innerHTML.includes('ledger-detail-view')
+  && !box.innerHTML.includes('ledger-more'), box.innerHTML.slice(0, 400));
+check('detail view shows every bit as small boxes (kind, #id, user, amount, balance, date, time)',
+  box.innerHTML.includes('ledger-chip') && box.innerHTML.includes('ledger-date') && box.innerHTML.includes('ledger-time'), box.innerHTML.slice(0, 600));
+check('detail view of a topup shows its user id in full',
+  salesEntryDetailView({ note: 'شارژ دستی کاربر/نماینده 177898661 (#4E3633EB)', balance: 19901784, delta: 4000000, time_text: '1405-09-10 19:40' }).includes('177898661'), '');
+check('detail view of a sale shows its buyer username in full',
+  salesEntryDetailView({ note: 'فروش مستقیم #AE919BA7 (hazheh1369)', balance: 20187225, delta: 150185, time_text: '1405-09-11 00:00' }).includes('@hazheh1369'), '');
+check('detail view of an unknown note shows its raw title',
+  salesEntryDetailView({ note: 'چیزی عجیب', balance: null, delta: 12345, time_text: '2026-12-01 10:00' }).includes('چیزی عجیب'), '');
 
 console.log(failed ? `\n${failed} FAILED` : '\nALL LEDGER TESTS PASSED');
 process.exit(failed ? 1 : 0);
