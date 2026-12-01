@@ -289,6 +289,8 @@ bot.ORDERS_PATH = D10 / "orders.json"
 bot.TENANTS_DIR = D10 / "tenants"
 # Migrate, then change the store WITHOUT touching the JSON files.
 store.migrate_all(D10)
+bot.save_json(D10 / "idempotency.json",
+              {"1:key-abc": {"created_at": 1796150000, "status": "done", "result": {"order_id": "X1"}}})
 with bot.users_file_lock(D10 / "users.json"):
     u = bot.load_json(D10 / "users.json")
     u["1"]["balance_toman"] = 777
@@ -300,6 +302,7 @@ def _fake_send(token, chat_id, file_path, caption="", **kw):
     with zipfile.ZipFile(file_path) as zf:
         captured["names"] = zf.namelist()
         captured["users"] = json.loads(zf.read("users.json"))
+        captured["idempotency"] = json.loads(zf.read("idempotency.json"))
     return {"ok": True}
 
 
@@ -309,6 +312,9 @@ sent = bot.send_backup_zip("real-token-123", env)
 check("backup sent", sent >= 1, str(sent))
 check("backup zip holds the store's users (not the stale JSON)",
       captured.get("users") == {"1": {"balance_toman": 777}}, str(captured.get("users")))
+check("backup zip includes the idempotency keys (24h replay window)",
+      captured.get("idempotency") == {"1:key-abc": {"created_at": 1796150000, "status": "done", "result": {"order_id": "X1"}}},
+      str(captured.get("idempotency")))
 
 # --- 11. stale JSON with a fresh mtime never reverts store data ---
 # (reproduces the reported bug: balance 100 -> 500 in the store, then an

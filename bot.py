@@ -3037,7 +3037,7 @@ def send_backup_zip(token: str, env: dict[str, str], targets: set[int] | None = 
             targets = {int(raw_cid)}
         else:
             targets = get_admin_ids(env)
-    files = [ORDERS_PATH, USERS_PATH, SETTINGS_PATH, COUPONS_PATH, REMINDERS_PATH, META_PATH, RESELLERS_PATH, LEDGER_PATH, TICKETS_PATH, INVOICES_PATH, DATA_DIR / "reseller-user-controls.json"]
+    files = [ORDERS_PATH, USERS_PATH, SETTINGS_PATH, COUPONS_PATH, REMINDERS_PATH, META_PATH, RESELLERS_PATH, LEDGER_PATH, TICKETS_PATH, INVOICES_PATH, DATA_DIR / "reseller-user-controls.json", DATA_DIR / "idempotency.json"]
     # .env files are NEVER included in a backup: they hold the bot token,
     # the panel password and every tenant token in plain text.
     with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
