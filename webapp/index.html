@@ -755,23 +755,6 @@
         <button class="btn btn-dark" onclick="toggleTopupBox()">+ شارژ کیف پول</button>
       </div>
 
-      <div id="adminSalesWalletCard" class="card" style="display:none">
-        <div class="card-title"><span>💵 کیف فروش شما (درآمد فروش و شارژ دستی)</span></div>
-        <div id="adminSalesBalBig" style="font-size:24px;font-weight:800;color:#34e3a1;margin:6px 0">0 تومان</div>
-        <div class="muted" style="font-size:11.5px;margin-bottom:8px">موجودی فعلی کیف فروش شما: درآمد فروش مستقیم به کاربران عادی و نماینده‌ها، به‌علاوهٔ شارژهای دستی که به کیف پول کاربران و نمایندگان اضافه کرده‌اید.</div>
-        <div class="ledger-sum" id="adminSalesSummary"></div>
-        <div class="seg-group" id="adminSalesFilters" style="margin-bottom:8px">
-          <div class="seg-btn active" data-kind="all" onclick="setAdminSalesFilter('all')">همه</div>
-          <div class="seg-btn" data-kind="sale" onclick="setAdminSalesFilter('sale')">فروش</div>
-          <div class="seg-btn" data-kind="topup" onclick="setAdminSalesFilter('topup')">شارژ دستی</div>
-          <div class="seg-btn" data-kind="refund" onclick="setAdminSalesFilter('refund')">برگشت</div>
-          <div class="seg-btn" data-kind="deduct" onclick="setAdminSalesFilter('deduct')">کسر</div>
-        </div>
-        <input id="adminSalesSearch" type="text" placeholder="🔍 جستجو در تراکنش‌های درآمد (آیدی، توضیح یا مبلغ)..." oninput="renderAdminSalesLedger(1)" style="margin-bottom:8px" />
-        <div id="adminSalesLedgerBox"></div>
-        <nav id="adminSalesLedgerPages" class="order-pages" aria-label="صفحه‌های تراکنش‌های کیف فروش"></nav>
-      </div>
-
       <div id="topupBox" class="card" style="display:none">
         <div class="card-title">
           <span>➕ شارژ مستقیم کیف پول</span>
@@ -797,6 +780,24 @@
         <input id="topupNote" placeholder="کد پیگیری یا توضیحات..." />
         <button id="btnSubmitTopup" class="btn btn-success" style="margin-top:10px" onclick="submitTopup()">📤 ثبت شارژ کیف پول</button>
       </div>
+
+      <div id="adminSalesWalletCard" class="card" style="display:none">
+        <div class="card-title"><span>💵 کیف فروش شما (درآمد فروش و شارژ دستی)</span></div>
+        <div id="adminSalesBalBig" style="font-size:24px;font-weight:800;color:#34e3a1;margin:6px 0">0 تومان</div>
+        <div class="muted" style="font-size:11.5px;margin-bottom:8px">موجودی فعلی کیف فروش شما: درآمد فروش مستقیم به کاربران عادی و نماینده‌ها، به‌علاوهٔ شارژهای دستی که به کیف پول کاربران و نمایندگان اضافه کرده‌اید.</div>
+        <div class="ledger-sum" id="adminSalesSummary"></div>
+        <div class="seg-group" id="adminSalesFilters" style="margin-bottom:8px">
+          <div class="seg-btn active" data-kind="all" onclick="setAdminSalesFilter('all')">همه</div>
+          <div class="seg-btn" data-kind="sale" onclick="setAdminSalesFilter('sale')">فروش</div>
+          <div class="seg-btn" data-kind="topup" onclick="setAdminSalesFilter('topup')">شارژ دستی</div>
+          <div class="seg-btn" data-kind="refund" onclick="setAdminSalesFilter('refund')">برگشت</div>
+          <div class="seg-btn" data-kind="deduct" onclick="setAdminSalesFilter('deduct')">کسر</div>
+        </div>
+        <input id="adminSalesSearch" type="text" placeholder="🔍 جستجو در تراکنش‌های درآمد (آیدی، توضیح یا مبلغ)..." oninput="renderAdminSalesLedger(1)" style="margin-bottom:8px" />
+        <div id="adminSalesLedgerBox"></div>
+        <nav id="adminSalesLedgerPages" class="order-pages" aria-label="صفحه‌های تراکنش‌های کیف فروش"></nav>
+      </div>
+
 
       <div class="card">
         <div class="card-title"><span>💸 انتقال موجودی به کاربر دیگر</span></div>
@@ -2178,7 +2179,10 @@
     function toggleTopupBox() {
       const box = document.getElementById('topupBox');
       box.style.display = box.style.display === 'none' ? 'block' : 'none';
-      if (box.style.display === 'block') refreshTopupInfo();
+      if (box.style.display === 'block') {
+        refreshTopupInfo();
+        box.scrollIntoView({ block: 'start' });
+      }
     }
     function parseNumInput(elOrVal) {
       const raw = (typeof elOrVal === 'string' ? elOrVal : (elOrVal?.value || '')).toString()
