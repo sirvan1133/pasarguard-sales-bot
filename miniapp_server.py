@@ -822,6 +822,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
+            # Never cache the MiniApp page itself: without this, Telegram
+            # keeps serving the previous index.html after a deploy and a
+            # just-shipped fix looks "still not fixed".
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(data)
             return
