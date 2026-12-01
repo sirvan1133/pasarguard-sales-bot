@@ -44,7 +44,24 @@
       display: flex; align-items: center; justify-content: space-between;
       padding: 2px 2px 10px; margin-bottom: 4px;
     }
-    .brand { display: flex; align-items: center; gap: 8px; }
+    .brand {
+      display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1;
+      padding: 5px 6px; border-radius: 14px;
+      background: linear-gradient(115deg, #7970ff10, transparent 80%);
+    }
+    .brand .user-meta { min-width: 0; }
+    .brand #uName {
+      width: fit-content; max-width: 100%; overflow: hidden;
+      text-overflow: ellipsis; white-space: nowrap;
+      font-size: 15px; color: #f3edff;
+    }
+    .brand #uAvatar {
+      width: 42px; height: 42px; border-radius: 13px; border: 1px solid #b49aff;
+      background: linear-gradient(135deg, #6d4feb, #a566df);
+      box-shadow: 0 0 0 2px #9675ff26, 0 3px 10px #7e55ec35;
+    }
+    .topbar { gap: 6px; }
+    .topbar .pill-bal { flex-shrink: 0; }
     .avatar {
       width: 36px; height: 36px; border-radius: 10px;
       background: var(--accent);
