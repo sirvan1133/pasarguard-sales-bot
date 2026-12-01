@@ -282,5 +282,117 @@ check("concurrent transfers leave 10 entries on each side",
       len(led.get("111", [])) == 10 and len(led.get("222", [])) == 10,
       f"{len(led.get('111', []))} {len(led.get('222', []))}")
 
+# --- admin cancel of pending orders (manual + 24h auto) ---
+# Admin MiniApp gained a cancel action for open orders: a pending order
+# has not been fulfilled (no sub, no wallet credit, no revenue), so
+# cancelling it only leaves the queue — but the owner must be told
+# whether an admin or the system cancelled it, and pointed at support.
+print("-- cancel_pending_order + auto-cancel sweep")
+now = int(time.time())
+(TMP / "orders.json").write_text(json.dumps({
+    "P1": {"id": "P1", "user_id": 111, "type": "buy", "gb": 30, "months": 1,
+           "total_toman": 150000, "pay_method": "card", "status": "pending",
+           "created_at": now - 3600},
+    "P2": {"id": "P2", "user_id": 222, "type": "topup", "gb": 0, "months": 0,
+           "total_toman": 50000, "pay_method": "card", "status": "pending",
+           "created_at": now - 25 * 3600},
+    "P3": {"id": "P3", "user_id": 222, "type": "buy", "gb": 10, "months": 1,
+           "total_toman": 50000, "pay_method": "card", "status": "approved",
+           "created_at": now - 25 * 3600},
+    "P4": {"id": "P4", "user_id": 222, "type": "buy", "gb": 10, "months": 1,
+           "total_toman": 50000, "pay_method": "card", "status": "pending",
+           "created_at": now - 60},
+}), encoding="utf-8")
+sent = []
+orig_send = bot.send_message
+bot.send_message = lambda token, chat_id, text, **kw: sent.append((chat_id, text))
+try:
+    ok, msg = bot.cancel_pending_order({}, "P1", "tok", by_admin=True)
+    check("manual cancel succeeds", ok is True, str(msg))
+    o1 = json.loads((TMP / "orders.json").read_text())["P1"]
+    check("manual cancel marks the order cancelled",
+          o1.get("status") == "cancelled" and o1.get("cancelled_by") == "admin", str(o1))
+    check("manual cancel notifies the owner (admin + support)",
+          len(sent) == 1 and sent[0][0] == 111
+          and "مدیریت" in sent[0][1] and "پشتیبانی" in sent[0][1], str(sent))
+    ok, _ = bot.cancel_pending_order({}, "P1", "tok", by_admin=True)
+    check("cancelling twice fails the second time", ok is False)
+    check("second cancel sends no new notification", len(sent) == 1)
+    ok, _ = bot.cancel_pending_order({}, "P3", "tok", by_admin=True)
+    check("cancelling an approved order fails", ok is False)
+    ok, _ = bot.cancel_pending_order({}, "NOPE", "tok", by_admin=True)
+    check("cancelling a missing order fails", ok is False)
+    cancelled = bot.cancel_expired_pending_orders({}, "tok", now=now)
+    check("auto-cancel sweep voids only the 25h-old pending order",
+          cancelled == ["P2"], str(cancelled))
+    o2 = json.loads((TMP / "orders.json").read_text())["P2"]
+    check("auto-cancel marks cancelled_by=auto",
+          o2.get("status") == "cancelled" and o2.get("cancelled_by") == "auto", str(o2))
+    check("auto-cancel notifies the owner (automatic + support)",
+          len(sent) == 2 and sent[1][0] == 222
+          and "خودکار" in sent[1][1] and "پشتیبانی" in sent[1][1], str(sent))
+    check("fresh pending order survives the sweep",
+          json.loads((TMP / "orders.json").read_text())["P4"]["status"] == "pending")
+finally:
+    bot.send_message = orig_send
+# endpoint: admin/order_action with action=cancel (real admin token).
+# The S7 section shut its server down, so start a fresh one here.
+server2 = ThreadingHTTPServer(("127.0.0.1", 0), ms.MiniAppHandler)
+port2 = server2.server_address[1]
+threading.Thread(target=server2.serve_forever, daemon=True).start()
+(TMP / "orders.json").write_text(json.dumps({
+    "P9": {"id": "P9", "user_id": 222, "type": "buy", "gb": 30, "months": 1,
+           "total_toman": 150000, "pay_method": "card", "status": "pending",
+           "created_at": now - 60},
+    "P8": {"id": "P8", "user_id": 222, "type": "buy", "gb": 30, "months": 1,
+           "total_toman": 150000, "pay_method": "card", "status": "approved",
+           "created_at": now - 60},
+}), encoding="utf-8")
+
+
+def post_as(path, body, token, uid):
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port2}{path}",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json",
+                 "X-Tg-Init-Data": make_init_data(token, uid)},
+        method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+sent = []
+bot.send_message = lambda token, chat_id, text, **kw: sent.append((chat_id, text))
+try:
+    st, r = post_as("/vpnapp/api/admin/order_action",
+                    {"order_id": "P9", "action": "cancel"}, "real-token-123", 111)
+    check("admin endpoint cancels a pending order",
+          st == 200 and "لغو شد" in str(r.get("message") or ""), f"{st} {r}")
+    check("endpoint cancel updates the order",
+          json.loads((TMP / "orders.json").read_text())["P9"]["status"] == "cancelled")
+    check("endpoint cancel notifies the owner",
+          len(sent) == 1 and sent[0][0] == 222, str(sent))
+    st, r = post_as("/vpnapp/api/admin/order_action",
+                    {"order_id": "P9", "action": "cancel"}, "real-token-123", 111)
+    check("endpoint cancel twice is 404", st == 404, f"{st} {r}")
+    st, r = post_as("/vpnapp/api/admin/order_action",
+                    {"order_id": "P8", "action": "cancel"}, "real-token-123", 111)
+    check("endpoint cancel of an approved order is 404", st == 404, f"{st} {r}")
+    st, r = post_as("/vpnapp/api/admin/order_action",
+                    {"order_id": "P9", "action": "cancel"}, "real-token-123", 999)
+    check("non-admin cannot cancel", st == 403, f"{st} {r}")
+finally:
+    bot.send_message = orig_send
+webapp = HERE / "webapp" / "index.html"
+if not webapp.exists():
+    webapp = HERE / "index.html"
+check("admin pending list has a cancel button",
+      "admOrderAct('${o.id}','cancel')" in webapp.read_text(encoding="utf-8"))
+check("cancelled status has a Persian label in the MiniApp",
+      "cancelled: ['لغوشده', 'b-closed']" in webapp.read_text(encoding="utf-8"))
+
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL SERVER-FIX TESTS PASSED")
 sys.exit(1 if FAILED else 0)

@@ -1422,8 +1422,13 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if path == "/vpnapp/api/admin/order_action":
                 oid = str(body.get("order_id") or "").strip()
                 act = str(body.get("action") or "").strip()
-                if act not in ("ok", "no") or not oid:
+                if act not in ("ok", "no", "cancel") or not oid:
                     return self._send_json(400, {"error": "درخواست نامعتبر"})
+                if act == "cancel":
+                    ok_c, msg_c = bot.cancel_pending_order(env, oid, token, by_admin=True)
+                    if not ok_c:
+                        return self._send_json(404, {"error": msg_c})
+                    return self._send_json(200, {"message": msg_c})
                 with bot.orders_lock:
                     orders = bot.load_json(bot.ORDERS_PATH)
                     o = orders.get(oid)

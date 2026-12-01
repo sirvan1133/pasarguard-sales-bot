@@ -2677,6 +2677,67 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
     return True, f"🚫 سفارش #{order_id} لغو شد.\n{money_line}" + (f"\n{sub_line}" if sub_line else "")
 
 
+def cancel_pending_order(env: dict[str, str], order_id: str, token: str = "", *, by_admin: bool) -> tuple[bool, str]:
+    """Void a still-pending order and tell its owner why.
+
+    A pending order has not been fulfilled: no subscription was created,
+    no wallet was credited and no revenue was recorded, so cancelling it
+    touches no accounting — it only leaves the pending queue. The owner
+    is told whether an admin cancelled it or the system did, and is
+    pointed at support. Returns (False, reason) when the order is not
+    pending anymore (e.g. already approved, rejected or cancelled).
+    """
+    now = int(time.time())
+    with orders_lock:
+        orders = load_json(ORDERS_PATH)
+        order = orders.get(order_id)
+        if not order or order.get("status") != "pending":
+            return False, "سفارش معلق یافت نشد"
+        order["status"] = "cancelled"
+        order["cancelled_by"] = "admin" if by_admin else "auto"
+        order["cancelled_at"] = now
+        save_json(ORDERS_PATH, orders)
+        owner_id = int(order.get("user_id") or 0)
+        amount = int(order.get("total_toman") or 0)
+    if owner_id and token:
+        if by_admin:
+            why = "توسط مدیریت لغو شد"
+        else:
+            why = "به‌صورت خودکار لغو شد؛ بیش از ۲۴ ساعت در انتظار بررسی ماند"
+        try:
+            send_message(
+                token, owner_id,
+                f"🚫 سفارش <code>#{order_id}</code> (به مبلغ {amount:,} تومان) {why}.\n"
+                "در صورت سوال به پشتیبانی پیام بدهید.",
+                env=env, user_id=owner_id,
+            )
+        except Exception:
+            log.exception("Failed to notify user %s about cancelled order %s", owner_id, order_id)
+    return True, f"🚫 سفارش #{order_id} لغو شد"
+
+
+def cancel_expired_pending_orders(env: dict[str, str], token: str = "", *, now: int | None = None) -> list[str]:
+    """Auto-cancel pending orders older than the payment window (24h).
+
+    Only the payment invoice used to expire after 24h; the order itself
+    stayed pending forever, so the admin queue never drained on its own.
+    This sweep (run from the nightly loop) voids those stale orders and
+    notifies each owner that the cancellation was automatic.
+    """
+    now_ts = int(now if now is not None else time.time())
+    cutoff = now_ts - PAYMENT_QUOTE_TTL
+    with orders_lock:
+        orders = load_json(ORDERS_PATH)
+        expired = [oid for oid, o in orders.items()
+                   if o.get("status") == "pending" and int(o.get("created_at") or now_ts) <= cutoff]
+    cancelled = []
+    for oid in expired:
+        ok, _ = cancel_pending_order(env, oid, token, by_admin=False)
+        if ok:
+            cancelled.append(oid)
+    return cancelled
+
+
 def get_reseller_price_per_gb(user_id: int, env: dict[str, str]) -> int:
     cfg = get_settings(env)
     rec = get_reseller(user_id)
@@ -4237,7 +4298,10 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
             [
                 {"text": "✅ تایید و ساخت خودکار", "callback_data": f"adm_ok:{order_id}", "style": "success"},
                 {"text": "❌ رد سفارش", "callback_data": f"adm_no:{order_id}", "style": "danger"},
-            ]
+            ],
+            [
+                {"text": "🚫 لغو سفارش", "callback_data": f"adm_cancel:{order_id}"},
+            ],
         ]
     }
     for adm_id in get_admin_ids(env):
@@ -5946,7 +6010,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         if not my_ords:
             send_message(token, chat_id, "🧾 هنوز هیچ خرید یا سفارشی برای شما ثبت نشده است.", env=env, user_id=user_id)
             return
-        st_map = {"approved": "✅ تاییدشده", "pending": "⏳ در انتظار", "processing": "⏳ در حال پردازش", "refunded": "♻️ برگشت وجه", "reverted": "🚫 لغو شده", "rejected": "❌ رد شده"}
+        st_map = {"approved": "✅ تاییدشده", "pending": "⏳ در انتظار", "processing": "⏳ در حال پردازش", "refunded": "♻️ برگشت وجه", "reverted": "🚫 لغو شده", "rejected": "❌ رد شده", "cancelled": "🚫 لغوشده"}
         lines = []
         for o in my_ords:
             dt = _fmt_jalali_dt(datetime.fromtimestamp(int(o.get("created_at") or 0)))
@@ -7196,11 +7260,21 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         send_message(token, chat_id, f"✏️ مقدار جدید برای <b>{labels.get(key, key)}</b> را بفرستید:\n\n📌 مقدار فعلی: <code>{html.escape(str(cur_val))}</code>", env=env, user_id=user_id)
         return
 
-    if data.startswith("adm_ok:") or data.startswith("adm_no:"):
+    if data.startswith("adm_ok:") or data.startswith("adm_no:") or data.startswith("adm_cancel:"):
         if user_id not in get_admin_ids(env):
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "فقط ادمین مجاز است", "show_alert": True})
             return
         action, order_id = data.split(":", 1)
+        if action == "adm_cancel":
+            ok_c, msg_c = cancel_pending_order(env, order_id, token, by_admin=True)
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": msg_c, "show_alert": not ok_c})
+            if ok_c:
+                try:
+                    tg_api(token, "editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id, "reply_markup": {"inline_keyboard": []}})
+                except Exception:
+                    pass
+                send_message(token, chat_id, f"🚫 سفارش <code>#{order_id}</code> لغو شد؛ به کاربر اطلاع داده شد.")
+            return
         with orders_lock:
             orders = load_json(ORDERS_PATH)
             order = orders.get(order_id)
@@ -7208,7 +7282,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "سفارش با این کد پیدا نشد", "show_alert": True})
                 return
             if order["status"] != "pending":
-                _st_lbl = {"pending": "در انتظار", "approved": "تاییدشده", "rejected": "ردشده", "reverted": "لغوشده", "processing": "در حال پردازش", "reverting": "در حال لغو", "crediting": "در حال ثبت شارژ"}.get(str(order["status"]), str(order["status"]))
+                _st_lbl = {"pending": "در انتظار", "approved": "تاییدشده", "rejected": "ردشده", "reverted": "لغوشده", "cancelled": "لغوشده", "processing": "در حال پردازش", "reverting": "در حال لغو", "crediting": "در حال ثبت شارژ"}.get(str(order["status"]), str(order["status"]))
                 tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"وضعیت این سفارش دیگر «در انتظار» نیست؛ وضعیت فعلی: {_st_lbl}", "show_alert": True})
                 return
             if action == "adm_ok" and order.get("pay_method") in ("usdt", "usdt_miniapp"):
@@ -7530,6 +7604,9 @@ def backup_and_report_loop(token: str, env: dict[str, str]) -> None:
                         "inline_keyboard": [[
                             {"text": "✅ تایید و ساخت خودکار", "callback_data": f"adm_ok:{oid}"},
                             {"text": "❌ رد سفارش", "callback_data": f"adm_no:{oid}"},
+                        ],
+                        [
+                            {"text": "🚫 لغو سفارش", "callback_data": f"adm_cancel:{oid}"},
                         ]]
                     }
                     for adm_id in get_admin_ids(env):
@@ -7544,6 +7621,14 @@ def backup_and_report_loop(token: str, env: dict[str, str]) -> None:
                             )
                         except Exception:
                             pass
+            # Auto-cancel pending orders older than the 24h payment window:
+            # the invoice already expires, but the order itself used to
+            # stay pending forever and the queue never drained on its own.
+            try:
+                for oid in cancel_expired_pending_orders(env, token):
+                    log.info("Auto-cancelled stale pending order %s", oid)
+            except Exception:
+                log.exception("Auto-cancel sweep failed")
         except Exception as e:
             log.warning("Backup/report loop error: %s", e)
         time.sleep(600)

@@ -1803,6 +1803,7 @@
         refunded: ['برگشت وجه', 'b-closed'],
         reverted: ['لغو شده', 'b-closed'],
         rejected: ['رد شده', 'b-closed'],
+        cancelled: ['لغوشده', 'b-closed'],
       };
       const tMap = { topup: 'شارژ کیف پول', renew: 'تمدید سرویس', buy: 'خرید سرویس', reseller_single: 'ساخت نماینده', reseller_buy: 'ساخت نماینده', reseller_bulk: 'ساخت گروهی', reseller_renew: 'تمدید نماینده' };
       const pMap = { card: 'کارت‌به‌کارت', card_miniapp: 'کارت‌به‌کارت', usdt: 'تتر', usdt_miniapp: 'تتر', wallet: 'کیف پول', wallet_miniapp: 'کیف پول', reseller_wallet: 'کیف پول نماینده', reseller_miniapp: 'کیف پول نماینده', admin_manual: 'شارژ مدیریت', admin_miniapp: 'شارژ مدیریت' };
@@ -2504,15 +2505,19 @@
       });
       const oBox = document.getElementById('admOrdersList');
       const orders = adm.pending_orders || [];
-      oBox.innerHTML = orders.length ? orders.map(o => `
+      oBox.innerHTML = orders.length ? orders.map(o => {
+        const ageMin = Math.max(0, Math.floor((Date.now() / 1000 - (o.created_at || 0)) / 60));
+        const ageTxt = ageMin >= 1440 ? `${Math.floor(ageMin / 1440)} روز پیش` : ageMin >= 60 ? `${Math.floor(ageMin / 60)} ساعت پیش` : `${ageMin} دقیقه پیش`;
+        return `
         <div class="stat-box" style="margin-bottom:8px">
           <strong>#${o.id}</strong> • ${o.gb}GB / ${o.months}M • ${(o.total_toman||0).toLocaleString()} ت
-          <div class="muted">کاربر: ${o.user_id} | روش: ${o.pay_method}</div>
+          <div class="muted">کاربر: ${o.user_id} | روش: ${o.pay_method} | 🕐 ${ageTxt}</div>
           <div class="btn-row" style="margin-top:6px">
             <button class="btn btn-success btn-sm" onclick="admOrderAct('${o.id}','ok')">✅ تایید</button>
             <button class="btn btn-danger btn-sm" onclick="admOrderAct('${o.id}','no')">❌ رد</button>
+            <button class="btn btn-sm" onclick="admOrderAct('${o.id}','cancel')">🚫 لغو</button>
           </div>
-        </div>`).join('') : '<div class="muted">سفارش معلقی نیست.</div>';
+        </div>`;}).join('') : '<div class="muted">سفارش معلقی نیست.</div>';
       const tBox = document.getElementById('admTicketsList');
       const tks = [...(adm.open_tickets || [])].sort((a, b) => (isTicketUnans(a) ? 0 : 1) - (isTicketUnans(b) ? 0 : 1));
       tBox.innerHTML = tks.length ? tks.map(t => {
@@ -2866,7 +2871,7 @@
     }
 
     function activityRecord(title, amount, time, status, amountLabel = '') {
-      const labels = {approved:'تأییدشده',refunded:'برگشت‌خورده',reverted:'لغوشده',pending:'در انتظار',rejected:'ردشده'};
+      const labels = {approved:'تأییدشده',refunded:'برگشت‌خورده',reverted:'لغوشده',pending:'در انتظار',rejected:'ردشده',cancelled:'لغوشده'};
       const card = document.createElement('div');
       card.className = 'activity-item activity-record';
       card.innerHTML = '<div class="approved-order-line approved-order-head"></div><div class="approved-order-line activity-context"></div><div class="approved-order-line approved-order-footer"></div>';
