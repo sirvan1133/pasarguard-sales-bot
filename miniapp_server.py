@@ -272,6 +272,34 @@ def _receipt_quote(quote: dict | None) -> dict | None:
     }
 
 
+def _load_daily_quotes() -> list[dict]:
+    """Persian motivational quotes shipped with the bot (quotes_fa.json).
+
+    The file is translated once (Gemini) and bundled, so the daily quote
+    needs no API key and no network at display time. GitHub installers get
+    the same file; the key is only needed to regenerate it.
+    """
+    for path in (bot.DATA_DIR / "quotes_fa.json", Path(__file__).parent / "quotes_fa.json"):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                items = json.load(fh)
+            if isinstance(items, list) and items:
+                return [it for it in items
+                        if isinstance(it, dict) and str(it.get("fa") or "").strip()]
+        except (OSError, ValueError):
+            continue
+    return []
+
+
+def quote_of_the_day() -> dict | None:
+    """One quote per day, deterministic: the day-of-year rotates the list."""
+    quotes = _load_daily_quotes()
+    if not quotes:
+        return None
+    day = datetime.now(timezone.utc).timetuple().tm_yday
+    item = quotes[(day - 1) % len(quotes)]
+    return {"fa": str(item.get("fa") or ""), "author": str(item.get("author") or "")}
+
 def _open_quotes(uid: int | None = None) -> list[dict]:
     """Unpaid payment quotes still inside the 24h window, newest first.
 
@@ -826,6 +854,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     except Exception:
                         pass
                 return self._send_json(200, {
+                    "quote_of_the_day": quote_of_the_day(),
                     "user": {
                         "id": uid,
                         "first_name": u.get("first_name", "") + " (حالت تست)",
@@ -1074,6 +1103,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     for key in bot.TENANT_LOCKED_SETTINGS:
                         adm_data["settings"].pop(key, None)
             self._send_json(200, {
+                "quote_of_the_day": quote_of_the_day(),
                 "user": {
                     "id": uid,
                     "first_name": u.get("first_name", ""),

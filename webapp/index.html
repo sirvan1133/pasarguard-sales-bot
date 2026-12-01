@@ -308,6 +308,9 @@
     .admin-queue #admPend { color: #fcd34d; }
     .admin-queue #admUnanswered { color: #93c5fd; }
     .admin-queue #admOpenQuotes { color: #6ee7b7; }
+    .quote-card { padding: 12px 14px; }
+    .quote-text { font-size: 13.5px; line-height: 2; }
+    .quote-author { font-size: 11px; color: var(--muted); text-align: left; margin-top: 6px; }
     #page-admin label,
     #page-admin .lbl,
     #page-admin .muted,
@@ -612,6 +615,11 @@
           <div class="lbl">👥 کل کاربران ربات</div>
           <div class="val" id="homeUsersCnt">0</div>
         </div>
+      </div>
+
+      <div class="card quote-card" id="dailyQuote" style="display:none">
+        <div class="quote-text" id="dailyQuoteText"></div>
+        <div class="quote-author" id="dailyQuoteAuthor" dir="ltr"></div>
       </div>
 
       <div class="card">
@@ -1308,6 +1316,15 @@
           }
         }
         document.getElementById('homeSubsCnt').innerText = `${state.subs.length} عدد`;
+        const qCard = document.getElementById('dailyQuote');
+        const q = d.quote_of_the_day;
+        if (q && q.fa) {
+          qCard.style.display = 'block';
+          document.getElementById('dailyQuoteText').textContent = '«' + q.fa + '»';
+          document.getElementById('dailyQuoteAuthor').textContent = q.author ? '— ' + q.author : '';
+        } else {
+          qCard.style.display = 'none';
+        }
         document.getElementById('refLinkBox').innerText = d.referral_link || '';
         const nb = document.getElementById('noticeBanner');
         const nbTxt = (d.settings?.notice_banner || '').trim();
