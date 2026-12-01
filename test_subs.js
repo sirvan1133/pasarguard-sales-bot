@@ -147,10 +147,15 @@ check('home topbar box keeps the handle LTR-isolated',
 check('long usernames truncate with dots inside the box',
   html.includes('#uUsernameHandle { overflow: hidden; text-overflow: ellipsis;'));
 check('copy items have a tap motion',
-  html.includes('.id-box span:active') && html.includes('transform: scale(.92)'));
+  html.includes('.id-box .id-line:active') && html.includes('transform: scale(.97)'));
 check('home topbar avatar and name are a bit bigger',
-  html.includes('width: 44px; height: 44px;') && html.includes('font-size: 18px;')
+  html.includes('width: 64px; height: 64px;') && html.includes('font-size: 24px;')
   && html.includes('.user-meta h1 { margin: 0; font-size: 16px;'));
+check('home topbar stacks name, username and ID top to bottom in the box',
+  html.includes('.id-box {\n      display: flex; flex-direction: column;')
+  && html.includes('<div class="id-box" dir="ltr">\n            <h1 id="uName">')
+  && html.includes('class="id-line" onclick="copyUsername()"')
+  && html.includes('class="id-line" onclick="copyUid()"'));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

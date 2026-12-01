@@ -46,9 +46,9 @@
     }
     .brand { display: flex; align-items: center; gap: 8px; }
     .avatar {
-      width: 44px; height: 44px; border-radius: 12px;
+      width: 64px; height: 64px; border-radius: 14px;
       background: var(--accent);
-      display: grid; place-items: center; font-weight: 800; font-size: 18px;
+      display: grid; place-items: center; font-weight: 800; font-size: 24px;
       overflow: hidden; position: relative; flex: none;
     }
     .avatar img, .prof-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; }
@@ -70,16 +70,20 @@
     .user-meta h1 { margin: 0; font-size: 16px; font-weight: 800; text-align: left; }
     .user-meta span { font-size: 11.5px; color: var(--muted); cursor: pointer; display: block; margin-top: 1px; }
     .id-box {
-      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+      display: flex; flex-direction: column; gap: 2px;
       width: 100%;
-      margin-top: 4px; padding: 3px 8px;
-      border: 1px solid var(--card-border); border-radius: 8px;
+      padding: 6px 10px;
+      border: 1px solid var(--card-border); border-radius: 10px;
       background: rgba(255,255,255,.03);
     }
-    .id-box span { margin-top: 0; transition: transform .15s ease, background-color .15s ease; border-radius: 6px; }
-    .id-box span:active { transform: scale(.92); background: rgba(251,191,36,.15); }
-    .id-box .id-sep { width: 1px; align-self: stretch; background: var(--card-border); }
-    #uUsernameCopy { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
+    .id-box .id-line {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      margin-top: 0; padding: 2px 4px; border-radius: 6px;
+      transition: transform .15s ease, background-color .15s ease;
+    }
+    .id-box .id-line:active { transform: scale(.97); background: rgba(251,191,36,.15); }
+    .id-box .id-sep { height: 1px; width: 100%; background: var(--card-border); }
+    .id-box .copy-ico { flex: none; }
     #uUsernameHandle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
     .copy-btn:active { transform: scale(.93); }
     .pill-bal {
@@ -553,11 +557,11 @@
       <div class="brand">
         <div class="avatar" id="uAvatar">V</div>
         <div class="user-meta">
-          <h1 id="uName">در حال بارگذاری...</h1>
-          <div class="id-box" dir="rtl">
-            <span id="uIdCopy" onclick="copyUid()">🆔 <bdi dir="ltr" id="uIdNum">...</bdi> 📋</span>
+          <div class="id-box" dir="ltr">
+            <h1 id="uName">در حال بارگذاری...</h1>
+            <span id="uUsernameCopy" class="id-line" onclick="copyUsername()" hidden><bdi dir="ltr" id="uUsernameHandle">@...</bdi><span class="copy-ico">📋</span></span>
             <span class="id-sep" aria-hidden="true"></span>
-            <span id="uUsernameCopy" onclick="copyUsername()" hidden><bdi dir="ltr" id="uUsernameHandle">@...</bdi> 📋</span>
+            <span id="uIdCopy" class="id-line" onclick="copyUid()"><span class="id-text">🆔 <bdi dir="ltr" id="uIdNum">...</bdi></span><span class="copy-ico">📋</span></span>
           </div>
         </div>
       </div>
