@@ -2017,7 +2017,8 @@
       box.innerHTML = rows.map(({sub: s, index}) => {
         const displayName = ticketText(s.alias || s.username);
         const pct = s.limit_gb > 0 ? Math.min(100, Math.round((s.used_gb / s.limit_gb) * 100)) : 0;
-        const stBadge = s.status === 'active' ? '<span class="badge b-open">فعال</span>' : `<span class="badge b-closed">${s.status || 'نامشخص'}</span>`;
+        const statusFa = { active: 'فعال', expired: 'منقضی‌شده', disabled: 'غیرفعال', limited: 'تمام‌شده', on_hold: 'متوقف' };
+        const stBadge = s.status === 'active' ? '<span class="badge b-open">فعال</span>' : `<span class="badge b-closed">${statusFa[s.status] || s.status || 'نامشخص'}</span>`;
         return `
           ${state.isReseller
             ? `<details class="stat-box reseller-sub"><summary><strong dir="auto">🆔 ${displayName}</strong> ${stBadge}</summary><div class="reseller-sub-body">`

@@ -478,6 +478,26 @@ def fetch_user_subs(env: dict[str, str], user_id: int) -> list[dict]:
                     item["rem_days"] = max(0, (int(exp) - int(time.time()) + 86399) // 86400)
                 else:
                     item["expire_text"] = str(exp)[:10]
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                # The panel no longer has this user: the subscription
+                # expired and the panel removed it (e.g. a 1-hour trial).
+                # The old fallback left the defaults (status "active",
+                # no expiry), so a dead subscription looked alive.
+                # A trial's expiry is exact (created_at + trial_hours);
+                # for other orders the panel was the only source, so
+                # the expiry stays unknown ("-").
+                item["status"] = "expired"
+                item["sub_url"] = ""
+                item["rem_days"] = 0
+                if o.get("type") == "trial":
+                    hours = int(bot.get_settings(env).get("trial_hours") or 0)
+                    created = int(o.get("created_at") or 0)
+                    if hours > 0 and created:
+                        item["expire_text"] = fmt_ts(created + hours * 3600)
+            # Any other panel error (down, timeout, 5xx): keep the
+            # bot-side fallback (active, no expiry) as before, so a
+            # temporary panel outage does not kill live subscriptions.
         except Exception:
             pass
         res.append(item)
