@@ -154,6 +154,8 @@ check('home topbar avatar fills the right side',
 check('home topbar photo height equals the identity box height',
   html.includes('.brand { display: flex; align-items: stretch;')
   && html.includes('.avatar img { position: absolute; inset: 0; }'));
+check('home topbar stays put across tabs (sticky header)',
+  html.includes('.topbar {\n      position: sticky; top: 0; z-index: 20; background: var(--bg);'));
 check('home topbar identity box stretches to fill the left side',
   html.includes('.brand { display: flex; align-items: stretch; gap: 8px; flex: 1;')
   && html.includes('.user-meta { flex: 1; min-width: 0; }')
