@@ -128,5 +128,13 @@ check('copy buttons have the gold style', html.includes('.copy-btn'));
 check('copyText falls back when the clipboard API is missing',
   html.includes('function fallbackCopy'));
 
+// --- 7. Compact home identity (topbar) ----------------------------------
+check('home topbar shows the full name (first + last)',
+  html.includes("document.getElementById('uName').innerText = fullName"));
+check('home topbar has a username line with copy',
+  html.includes('id="uUsernameCopy"') && html.includes('onclick="copyUsername()"'));
+check('home topbar username is hidden when the user has none',
+  html.includes("topUsername.hidden = !d.user.username"));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
