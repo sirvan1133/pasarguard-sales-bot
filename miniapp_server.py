@@ -371,9 +371,14 @@ TEHRAN_TZ = ZoneInfo("Asia/Tehran")
 
 
 def fmt_ts(ts: int) -> str:
+    """Display only: Jalali "YYYY-MM-DD HH:MM" in Tehran time.
+
+    Same shape as before (Latin digits, date + space + time), so every
+    place that splits, searches or groups on the string keeps working.
+    """
     if not ts:
         return "-"
-    return datetime.fromtimestamp(int(ts), tz=TEHRAN_TZ).strftime("%Y-%m-%d %H:%M")
+    return sales_common.fmt_jalali_dt(datetime.fromtimestamp(int(ts), tz=TEHRAN_TZ))
 
 
 def load_tickets() -> dict:

@@ -28,6 +28,8 @@ from pathlib import Path
 
 from sales_common import safe_float as _safe_float
 from sales_common import safe_int as _safe_int
+from sales_common import fmt_jalali_date as _fmt_jalali_date
+from sales_common import fmt_jalali_dt as _fmt_jalali_dt
 
 try:
     import fcntl
@@ -2958,7 +2960,7 @@ def send_backup_zip(token: str, env: dict[str, str], targets: set[int] | None = 
                 for p in tenant_files:
                     if p.name not in ("users.json", "ledger.json"):
                         zf.write(p, arcname=str(p.relative_to(DATA_DIR)))
-        now_tehran = (datetime.now(timezone.utc) + timedelta(hours=3, minutes=30)).strftime("%Y-%m-%d %H:%M")
+        now_tehran = _fmt_jalali_dt(datetime.now(timezone.utc) + timedelta(hours=3, minutes=30))
         caption = f"🗄 <b>بکاپ خودکار دیتابیس ربات</b>\n🕒 {now_tehran}"
         for adm_id in targets:
             try:
@@ -3351,7 +3353,7 @@ def finance_review_orders(orders: dict) -> list[dict]:
             "reason": o.get("spent_topup_review_reason") or o.get("review_reason") or labels[o["status"]],
             "pay_method": str(o.get("pay_method") or ""),
             "tx_hash": str(o.get("tx_hash") or o.get("tx_key") or ""),
-            "time_text": datetime.fromtimestamp(created, _tehran).strftime("%Y-%m-%d %H:%M") if created else "-",
+            "time_text": _fmt_jalali_dt(datetime.fromtimestamp(created, _tehran)) if created else "-",
         })
     return rows
 
@@ -3450,9 +3452,9 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
     _tehran = timezone(timedelta(hours=3, minutes=30))
     _sales_reset = int(cfg.get("sales_reset_at") or 0)
     _appr_reset = int(cfg.get("approved_reset_at") or 0)
-    sales_period = ("از " + datetime.fromtimestamp(_sales_reset, _tehran).strftime("%Y-%m-%d")
+    sales_period = ("از " + _fmt_jalali_date(datetime.fromtimestamp(_sales_reset, _tehran))
                     if _sales_reset else "از ابتدای کار ربات")
-    appr_period = ("از " + datetime.fromtimestamp(_appr_reset, _tehran).strftime("%Y-%m-%d")
+    appr_period = ("از " + _fmt_jalali_date(datetime.fromtimestamp(_appr_reset, _tehran))
                    if _appr_reset else "از ابتدای کار ربات")
     tenant = is_tenant_bot(env)
     if tenant:
@@ -3591,7 +3593,7 @@ def renewal_preview(user: dict, gb: int, months: int, *, breakdown: bool = False
         expiry = 0
     now = int(time.time())
     tz = timezone(timedelta(hours=3, minutes=30))
-    date = lambda ts: datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%d %H:%M")
+    date = lambda ts: _fmt_jalali_dt(datetime.fromtimestamp(ts, tz))
     if start_fresh:
         days = months * 30
         return (f"📦 حجم دورهٔ جدید: {gb} گیگابایت\n"
@@ -5935,7 +5937,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         st_map = {"approved": "✅ تاییدشده", "pending": "⏳ در انتظار", "processing": "⏳ در حال پردازش", "refunded": "♻️ برگشت وجه", "reverted": "🚫 لغو شده", "rejected": "❌ رد شده"}
         lines = []
         for o in my_ords:
-            dt = time.strftime("%Y-%m-%d %H:%M", time.localtime(int(o.get("created_at") or 0)))
+            dt = _fmt_jalali_dt(datetime.fromtimestamp(int(o.get("created_at") or 0)))
             st_lbl = st_map.get(o.get("status"), str(o.get("status") or "-"))
             plan_s = "شارژ کیف پول" if o.get("type") == "topup" else f"{int(o.get('gb') or 0)} گیگابایت / {int(o.get('months') or 0)} ماهه"
             account = o.get("panel_username")
@@ -5963,7 +5965,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             title = "📜 <b>گزارش تراکنش‌های کیف پول شخصی شما (۱۵ مورد آخر):</b>\n"
         lines = [title]
         for e in reversed(entries[-15:]):
-            dt_s = (datetime.fromtimestamp(int(e["ts"]), timezone.utc) + timedelta(hours=3, minutes=30)).strftime("%Y-%m-%d %H:%M")
+            dt_s = _fmt_jalali_dt(datetime.fromtimestamp(int(e["ts"]), timezone.utc) + timedelta(hours=3, minutes=30))
             d = int(e["delta"])
             direction = f"واریز {d:,} تومان" if d > 0 else f"برداشت {abs(d):,} تومان"
             lines.append(f"• <code>{dt_s}</code> | <b>{direction}</b> | موجودی بعد: <code>{int(e['balance']):,}</code> تومان | {html.escape(_clear_ledger_note(str(e.get('note', ''))))}")
@@ -6601,7 +6603,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         tehran_now = now_utc + timedelta(hours=3, minutes=30)
         tehran_midnight = tehran_now.replace(hour=0, minute=0, second=0, microsecond=0)
         start_ts = int((tehran_midnight - timedelta(hours=3, minutes=30)).timestamp())
-        rep = build_sales_report(start_ts, int(time.time()) + 1, f"گزارش فروش امروز ({tehran_now.strftime('%Y-%m-%d')})", user_id)
+        rep = build_sales_report(start_ts, int(time.time()) + 1, f"گزارش فروش امروز ({_fmt_jalali_date(tehran_now)})", user_id)
         send_message(token, chat_id, rep, env=env, user_id=user_id)
         return
 
@@ -7480,7 +7482,7 @@ def backup_and_report_loop(token: str, env: dict[str, str]) -> None:
                 start_ts = int((tehran_midnight - timedelta(hours=3, minutes=30)).timestamp())
                 for adm_id in get_admin_ids(env):
                     try:
-                        rep = build_sales_report(start_ts, now_ts + 1, f"گزارش فروش شبانه ({today_str})", adm_id)
+                        rep = build_sales_report(start_ts, now_ts + 1, f"گزارش فروش شبانه ({_fmt_jalali_date(tehran_now)})", adm_id)
                         send_message(token, adm_id, rep)
                     except Exception:
                         pass

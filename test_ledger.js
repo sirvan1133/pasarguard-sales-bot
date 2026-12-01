@@ -31,7 +31,7 @@ const pairDay = new Date((ts + 90000) * 1000);
 entries.push({ ts: ts + 90000, delta: 2000000, balance: bal + 2000000, note: 'شارژ دستی کاربر/نماینده 100000099 (#ZZ99AA11)', time_text: '' });
 entries.push({ ts: ts + 90100, delta: -2000000, balance: bal, note: 'بازگردانی سفارش #ZZ99AA11', time_text: '' });
 // time_text like the server: YYYY-MM-DD HH:MM (Asia/Tehran)
-const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tehran', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+const fmt = new Intl.DateTimeFormat('en-CA-u-ca-persian', { timeZone: 'Asia/Tehran', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
 for (const e of entries) {
   const p = fmt.formatToParts(new Date(e.ts * 1000));
   const g = k => p.find(x => x.type === k).value;

@@ -238,8 +238,8 @@ def test_r4_6_bot_texts_clear():
           "کل حجم فروخته‌شده" in src)
     check("ledger uses the clear-note helper and the unified balance label",
           "_clear_ledger_note(" in src and "موجودی بعد:" in src)
-    check("ledger dates carry the year (Tehran, %Y-%m-%d %H:%M)",
-          'strftime("%Y-%m-%d %H:%M")' in src)
+    check("ledger dates carry the year (Tehran Jalali, YYYY-MM-DD HH:MM)",
+          '_fmt_jalali_dt(' in src and 'strftime("%Y-%m-%d %H:%M")' not in src)
     check("clear-note helper translates an invoice payment with units",
           'return f"پرداخت فاکتور سفارش: {int(m.group(1)):,} گیگابایت / {int(m.group(2))} ماهه"' in src)
     check("cancel return message is per payment method, not 'لغو و در حسابداری کسر شد'",
@@ -247,7 +247,7 @@ def test_r4_6_bot_texts_clear():
     check("cancel user notice says what was refunded / disabled",
           "تمدید اشتراک" in src and "در پنل غیرفعال شد" in src)
     check("finance review rows carry type and Tehran order time",
-          '"time_text": datetime.fromtimestamp(created, _tehran)' in src)
+          '"time_text": _fmt_jalali_dt(datetime.fromtimestamp(created, _tehran))' in src)
     check("sales tree explains direct vs dedicated-branch sales",
           "فروش مستقیم این نماینده در ربات اصلی" in src
           and "فروش ربات اختصاصی زیرمجموعهٔ این نماینده" in src)

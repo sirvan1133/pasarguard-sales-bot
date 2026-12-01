@@ -194,7 +194,7 @@ def test_r3_3_fmt_ts_tehran():
     os.environ["BOT_DATA_DIR"] = str(make_data_dir())
     import miniapp_server as ms
     ts = int(datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc).timestamp())
-    check("noon UTC is 15:30 Tehran", ms.fmt_ts(ts) == "2026-11-30 15:30", f"got {ms.fmt_ts(ts)}")
+    check("noon UTC is 15:30 Tehran (Jalali date)", ms.fmt_ts(ts) == "1405-09-09 15:30", f"got {ms.fmt_ts(ts)}")
     check("zero ts is a dash", ms.fmt_ts(0) == "-")
 
 
