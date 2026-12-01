@@ -515,5 +515,139 @@ check("admin stat labels never wrap mid-phrase",
 check("first stat label shortened to fit one line",
       '<div class="lbl">⏳ سفارش‌های باز</div>' in html_src)
 
+# --- S1: safe GitHub self-update (update_installed_bot) ---
+print("-- S1 safe GitHub self-update")
+import importlib.util
+import shutil
+import unittest.mock as mock
+
+S1_SHA = "a" * 40
+S1_APP = Path(tempfile.mkdtemp(prefix="s1-app-"))
+S1_DATA = Path(tempfile.mkdtemp(prefix="s1-data-"))
+for _name in ("bot.py", "sales_common.py", "topup_recovery.py"):
+    shutil.copy(HERE / _name, S1_APP / _name)
+# Sentinel data files an update must never touch.
+(S1_APP / "users.json").write_text('{"sentinel": true}', encoding="utf-8")
+(S1_APP / "settings.json").write_text('{"sentinel": true}', encoding="utf-8")
+(S1_APP / ".env").write_text("BOT_TOKEN=x\n", encoding="utf-8")
+(S1_APP / "webapp").mkdir()
+for _name in ("index.html", "site.html"):
+    (S1_APP / "webapp" / _name).write_text("old", encoding="utf-8")
+for _name in ("v2rayng.png", "v2box.png", "streisand.svg"):
+    (S1_APP / "webapp" / _name).write_bytes(b"old-bytes")
+
+# Fresh import of the sandboxed bot copy, so its app root is S1_APP.
+for _m in ("bot", "sales_common", "topup_recovery"):
+    sys.modules.pop(_m, None)
+os.environ["BOT_DATA_DIR"] = str(S1_DATA)
+sys.path.insert(0, str(S1_APP))
+_s1_spec = importlib.util.spec_from_file_location("bot_s1", S1_APP / "bot.py")
+bot_s1 = importlib.util.module_from_spec(_s1_spec)
+_s1_spec.loader.exec_module(bot_s1)
+sys.path.remove(str(S1_APP))
+
+S1_FILES = ("bot.py", "miniapp_server.py", "sales_common.py", "topup_recovery.py",
+            "webapp/index.html", "webapp/site.html", "webapp/v2rayng.png",
+            "webapp/v2box.png", "webapp/streisand.svg")
+S1_NEW = {rel: (b"x = 1\n" if rel.endswith(".py") else f"new-{rel}".encode())
+          for rel in S1_FILES}
+S1_API_CALLS = []
+
+
+class _S1Resp:
+    def __init__(self, data):
+        self._data = data
+
+    def read(self):
+        return self._data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _s1_urlopen(req, timeout=None):
+    url = req.full_url if hasattr(req, "full_url") else str(req)
+    if url.endswith("/commits/main"):
+        S1_API_CALLS.append(url)
+        return _S1Resp(json.dumps({"sha": S1_SHA}).encode())
+    for rel in S1_FILES:
+        if url.endswith("/" + rel):
+            return _S1Resp(S1_NEW[rel])
+    raise AssertionError("unexpected fetch: " + url)
+
+
+S1_RUNS = []
+
+
+def _s1_run(cmd, **kw):
+    S1_RUNS.append(cmd)
+
+    class _P:
+        returncode = 0
+
+    return _P()
+
+
+try:
+    bot_s1.update_installed_bot({})
+    _s1_refused = False
+except ValueError:
+    _s1_refused = True
+check("update with neither channel nor pinned refuses", _s1_refused)
+with mock.patch("urllib.request.urlopen", side_effect=_s1_urlopen), \
+        mock.patch("subprocess.run", side_effect=_s1_run):
+    _s1_changed = bot_s1.update_installed_bot({"UPDATE_CHANNEL": "main"})
+check("update installs the new revision", _s1_changed is True)
+check("marker records the new revision",
+      (S1_APP / ".installed-commit").read_text().strip() == S1_SHA)
+check("all nine files replaced with the fetched content",
+      all((S1_APP / rel).read_bytes() == S1_NEW[rel] for rel in S1_FILES))
+check("data files untouched by the update",
+      (S1_APP / "users.json").read_text() == '{"sentinel": true}'
+      and (S1_APP / "settings.json").read_text() == '{"sentinel": true}'
+      and (S1_APP / ".env").read_text() == "BOT_TOKEN=x\n")
+check("restart-installed requested once",
+      len(S1_RUNS) == 1 and S1_RUNS[0][-1] == "restart-installed", str(S1_RUNS))
+with mock.patch("urllib.request.urlopen", side_effect=_s1_urlopen), \
+        mock.patch("subprocess.run", side_effect=_s1_run):
+    _s1_changed2 = bot_s1.update_installed_bot({"UPDATE_CHANNEL": "main"})
+check("second update is a no-op (marker matches)",
+      _s1_changed2 is False and len(S1_RUNS) == 1)
+# Pinned revision wins over the channel (no API call for the revision).
+S1_PINNED = "b" * 40
+S1_API_CALLS.clear()
+(S1_APP / ".installed-commit").unlink()
+with mock.patch("urllib.request.urlopen", side_effect=_s1_urlopen), \
+        mock.patch("subprocess.run", side_effect=_s1_run):
+    bot_s1.update_installed_bot({"UPDATE_PINNED_COMMIT": S1_PINNED})
+check("pinned revision is installed without asking the API",
+      (S1_APP / ".installed-commit").read_text().strip() == S1_PINNED
+      and not S1_API_CALLS)
+
+
+def _s1_failing_urlopen(req, timeout=None):
+    url = req.full_url if hasattr(req, "full_url") else str(req)
+    if url.endswith("webapp/index.html"):
+        raise RuntimeError("boom")
+    return _s1_urlopen(req, timeout)
+
+
+(S1_APP / ".installed-commit").unlink()
+(S1_APP / "bot.py").write_bytes(b"old-bot")
+try:
+    with mock.patch("urllib.request.urlopen", side_effect=_s1_failing_urlopen), \
+            mock.patch("subprocess.run", side_effect=_s1_run):
+        bot_s1.update_installed_bot({"UPDATE_CHANNEL": "main"})
+    _s1_raised = False
+except RuntimeError:
+    _s1_raised = True
+check("failed fetch aborts the update before touching anything",
+      _s1_raised and (S1_APP / "bot.py").read_bytes() == b"old-bot"
+      and not (S1_APP / ".installed-commit").exists())
+os.environ["BOT_DATA_DIR"] = str(TMP)
+
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL SERVER-FIX TESTS PASSED")
 sys.exit(1 if FAILED else 0)

@@ -24,6 +24,9 @@ argument itself), and this script only forwards a fixed allowlist:
 Anything else exits 2 without running anything. The script is owned by
 root and must never be writable by salesbot (mode 755, root:root).
 
+Test seams (unset in production): SALESBOT_SYSTEMCTL overrides the
+systemctl binary, SALESBOT_UNIT_DIR overrides the unit directory (default
+/etc/systemd/system).
 """
 import os
 import re
@@ -31,8 +34,8 @@ import subprocess
 import sys
 import tempfile
 
-SYSTEMCTL = "/usr/bin/systemctl"
-UNIT_DIR = "/etc/systemd/system"
+SYSTEMCTL = os.environ.get("SALESBOT_SYSTEMCTL", "/usr/bin/systemctl")
+UNIT_DIR = os.environ.get("SALESBOT_UNIT_DIR", "/etc/systemd/system")
 TENANT_UNIT = re.compile(r"sales-bot-t-[0-9]+\.service")
 
 

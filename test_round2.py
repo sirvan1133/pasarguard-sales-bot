@@ -348,8 +348,23 @@ def test_h1_salesbot_systemctl_helper_allowlists():
     res = run(["write-unit", str(unit_dir / "sales-bot-t-77.service")],
               inp=b"[Unit]\nDescription=x\n")
     written = unit_dir / "sales-bot-t-77.service"
-    check("write-unit writes the body", res.returncode == 0 and written.read_bytes() == b"[Unit]\nDescription=x\n",
+    # The helper ignores the caller-supplied body and writes the fixed
+    # tenant template (F22): a compromised bot must not be able to smuggle
+    # an arbitrary unit (e.g. User=root) into /etc/systemd/system.
+    expected_unit = (
+        "[Unit]\nDescription=Sales Bot Tenant 77\nAfter=network-online.target\n\n"
+        "[Service]\nType=simple\nWorkingDirectory=/opt/sales-bot/tenants/77\n"
+        "Environment=BOT_DATA_DIR=/opt/sales-bot/tenants/77\n"
+        "ExecStart=/usr/bin/python3 /opt/sales-bot/bot.py\n"
+        "Restart=always\nRestartSec=5\nUser=salesbot\nGroup=salesbot\n\n"
+        "[Install]\nWantedBy=multi-user.target\n"
+    )
+    check("write-unit writes the fixed tenant template (caller body ignored)",
+          res.returncode == 0 and written.read_text() == expected_unit,
           res.stderr.decode())
+    res = run(["restart-installed"])
+    check("restart-installed with no active units returns 1",
+          res.returncode == 1, res.stderr.decode())
 
 
 # ---------------------------------------------------------------- S3
