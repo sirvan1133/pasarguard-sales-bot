@@ -220,6 +220,10 @@
     .ledger-sum .stat-box .val { font-size: 14px; margin-top: 2px; }
     .ledger-row { align-items: flex-start; }
     .ledger-note { font-size: 12.5px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+    .ledger-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+    .ledger-chunk { white-space: nowrap; }
+    .ledger-sum .val { white-space: nowrap; }
+    .ledger-amount { white-space: nowrap; }
 
     /* Ticket Chat */
     .chat-box { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; padding: 4px 0; }
@@ -1329,7 +1333,7 @@
           const led = d.ledger || [];
           wlBox.innerHTML = led.length ? led.map(e => {
             const pos = Number(e.delta || 0) >= 0;
-            return `<div class="info-row"><div><div><bdi>${isolateLatin(e.note || 'تراکنش')}</bdi></div><div class="muted" style="font-size:10.5px"><time dir="ltr">${e.time_text || ''}</time></div></div><strong dir="ltr" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong></div>`;
+            return `<div class="info-row"><div><div><bdi>${isolateLatin(e.note || 'تراکنش')}</bdi></div><div class="muted" style="font-size:10.5px"><time dir="ltr">${e.time_text || ''}</time></div></div><strong dir="ltr" class="ledger-amount" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong></div>`;
           }).join('') : '<div class="muted">تراکنشی ثبت نشده است.</div>';
         }
         const bBan = document.getElementById('blockedBanner');
@@ -1832,11 +1836,11 @@
     // "شارژ کاربر/زیردست ...", "بازگردانی سفارش #ID", "بازگردانی شارژ #ID",
     // "کسر فیش جعلی #ID".
     const ADMIN_SALES_KINDS = {
-      sale: { label: 'فروش', badge: 'b-open' },
-      topup: { label: 'شارژ دستی', badge: 'b-ans' },
-      refund: { label: 'برگشت', badge: 'b-wait' },
-      deduct: { label: 'کسر', badge: 'b-red' },
-      other: { label: 'سایر', badge: 'b-closed' },
+      sale: { label: 'فروش', dot: '#34e3a1' },
+      topup: { label: 'شارژ دستی', dot: '#60a5fa' },
+      refund: { label: 'برگشت', dot: '#fbbf24' },
+      deduct: { label: 'کسر', dot: '#f87171' },
+      other: { label: 'سایر', dot: '#94a3b8' },
     };
     function salesEntryKind(e) {
       const note = String(e.note || '');
@@ -1860,9 +1864,9 @@
       const id = (note.match(/#([A-Za-z0-9]+)/) || [])[1];
       const uid = (note.match(/(\d{6,})/) || [])[1];
       const parts = [];
-      if (id) parts.push('<span dir="ltr">#' + id + '</span>');
-      if (uid) parts.push('کاربر <span dir="ltr">' + uid + '</span>');
-      if (e.balance !== undefined && e.balance !== null) parts.push('موجودی <span dir="ltr">' + Number(e.balance).toLocaleString() + '</span> ت');
+      if (id) parts.push('<span class="ledger-chunk"><span dir="ltr">#' + id + '</span></span>');
+      if (uid) parts.push('<span class="ledger-chunk">کاربر <span dir="ltr">' + uid + '</span></span>');
+      if (e.balance !== undefined && e.balance !== null) parts.push('<span class="ledger-chunk">موجودی <span dir="ltr">' + Number(e.balance).toLocaleString() + '</span> ت</span>');
       return parts.join(' · ');
     }
     function faDigits(s) { return String(s).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]); }
@@ -1916,7 +1920,7 @@
         const pos = Number(e.delta || 0) >= 0;
         const time = String(e.time_text || '').split(' ')[1] || '';
         const detail = salesEntryDetail(e);
-        html += `<div class="info-row ledger-row"><div><div class="ledger-note"><span class="ledger-badge ${meta.badge}">${meta.label}</span>${salesEntryTitle(e)}</div><div class="muted" style="font-size:10.5px">${time ? `<bdi>${faDigits(time)}</bdi> · ` : ''}${detail}</div></div><strong dir="ltr" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong></div>`;
+        html += `<div class="info-row ledger-row"><div><div class="ledger-note"><span class="ledger-dot" style="background:${meta.dot}"></span>${salesEntryTitle(e)}</div><div class="muted" style="font-size:10.5px">${time ? `<span class="ledger-chunk"><bdi>${faDigits(time)}</bdi></span> · ` : ''}${detail}</div></div><strong dir="ltr" class="ledger-amount" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong></div>`;
       }
       if (!shown.length) html = `<div class="muted">${q || adminSalesFilter !== 'all' ? 'نتیجه‌ای یافت نشد.' : 'تراکنش درآمدی ثبت نشده است.'}</div>`;
       asBox.innerHTML = html;

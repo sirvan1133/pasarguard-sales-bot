@@ -82,16 +82,16 @@ const maxTs = Math.max(...entries.map(e => e.ts));
 check('newest entry first', box.innerHTML.includes('برگشت'), box.innerHTML.slice(0, 200));
 const days = new Set(entries.slice().sort((a, b) => b.ts - a.ts).slice(0, 10).map(e => e.time_text.split(' ')[0]));
 check('date headers group rows', count(box.innerHTML, 'ledger-day') === days.size, `headers=${count(box.innerHTML, 'ledger-day')} days=${days.size}`);
-check('10 rows on page 1', count(box.innerHTML, 'ledger-badge') === 10, `badges=${count(box.innerHTML, 'ledger-badge')}`);
+check('10 rows on page 1', count(box.innerHTML, 'ledger-row') === 10, `rows=${count(box.innerHTML, 'ledger-row')}`);
 check('running balance shown per row', box.innerHTML.includes('موجودی'), '');
 setAdminSalesFilter('sale');
-check('filter sale: 4 rows', count(box.innerHTML, 'ledger-badge') === 4 && summary.innerHTML.includes('۴'), '');
+check('filter sale: 4 rows', count(box.innerHTML, 'ledger-row') === 4 && summary.innerHTML.includes('۴'), '');
 setAdminSalesFilter('topup');
-check('filter topup: 21 rows, 3 pages', count(box.innerHTML, 'ledger-badge') === 10 && summary.innerHTML.includes('۲۱'), '');
+check('filter topup: 21 rows, 3 pages', count(box.innerHTML, 'ledger-row') === 10 && summary.innerHTML.includes('۲۱'), '');
 setAdminSalesFilter('refund');
-check('filter refund: 15 rows', count(box.innerHTML, 'ledger-badge') === 10 && summary.innerHTML.includes('۱۵'), '');
+check('filter refund: 15 rows', count(box.innerHTML, 'ledger-row') === 10 && summary.innerHTML.includes('۱۵'), '');
 setAdminSalesFilter('deduct');
-check('filter deduct: 3 rows', count(box.innerHTML, 'ledger-badge') === 3 && summary.innerHTML.includes('۳'), '');
+check('filter deduct: 3 rows', count(box.innerHTML, 'ledger-row') === 3 && summary.innerHTML.includes('۳'), '');
 setAdminSalesFilter('all');
 search.value = 'ZZ99AA11';
 renderAdminSalesLedger(1);
@@ -100,12 +100,12 @@ search.value = '';
 renderAdminSalesLedger(1);
 const page1 = box.innerHTML;
 renderAdminSalesLedger(2);
-check('page 2 shows different rows', box.innerHTML !== page1 && count(box.innerHTML, 'ledger-badge') === 10, '');
+check('page 2 shows different rows', box.innerHTML !== page1 && count(box.innerHTML, 'ledger-row') === 10, '');
 renderAdminSalesLedger(5);
-check('page 5 has the last rows', count(box.innerHTML, 'ledger-badge') === 3, `badges=${count(box.innerHTML, 'ledger-badge')}`);
+check('page 5 has the last rows', count(box.innerHTML, 'ledger-row') === 3, `rows=${count(box.innerHTML, 'ledger-row')}`);
 state.adminSalesLedger = [{ ts: 1796100000, delta: 12345, balance: 999, note: 'چیزی عجیب', time_text: '2026-12-01 10:00' }];
 renderAdminSalesLedger(1);
-check('unknown note renders as سایر with raw title', box.innerHTML.includes('سایر') && box.innerHTML.includes('چیزی عجیب'), box.innerHTML.slice(0, 200));
+check('unknown note renders with grey dot and raw title', box.innerHTML.includes('چیزی عجیب') && box.innerHTML.includes('background:#94a3b8'), box.innerHTML.slice(0, 200));
 
 // ---- bidi isolation checks ----
 // 10. order id, user id, balance and time are direction-isolated
@@ -120,6 +120,10 @@ check('summary amounts are dir=ltr isolated', summary.innerHTML.includes('<span 
 const iso = isolateLatin('فروش مستقیم #33CA65A2 (u_33ca65a2)');
 check('isolateLatin wraps #id and (user)', iso.includes('<span dir="ltr">#33CA65A2</span>') && iso.includes('<span dir="ltr">(u_33ca65a2)</span>'), iso);
 check('isolateLatin leaves Persian untouched', isolateLatin('شارژ دستی') === 'شارژ دستی', '');
+// 12. polish: coloured dot instead of the duplicated badge text, no-wrap chunks/amounts
+check('type shown as coloured dot, not a duplicated badge', box.innerHTML.includes('ledger-dot') && !box.innerHTML.includes('ledger-badge'), box.innerHTML.slice(0, 300));
+check('detail chunks stay whole (no mid-chunk wrap)', box.innerHTML.includes('ledger-chunk'), '');
+check('amount never wraps away from its ت', box.innerHTML.includes('ledger-amount'), '');
 
 console.log(failed ? `\n${failed} FAILED` : '\nALL LEDGER TESTS PASSED');
 process.exit(failed ? 1 : 0);
