@@ -1318,12 +1318,14 @@
         document.getElementById('homeSubsCnt').innerText = `${state.subs.length} عدد`;
         const qCard = document.getElementById('dailyQuote');
         const q = d.quote_of_the_day;
-        if (q && q.fa) {
-          qCard.style.display = 'block';
-          document.getElementById('dailyQuoteText').textContent = '«' + q.fa + '»';
-          document.getElementById('dailyQuoteAuthor').textContent = q.author ? '— ' + q.author : '';
-        } else {
-          qCard.style.display = 'none';
+        if (qCard) {
+          if (q && q.fa) {
+            qCard.style.display = 'block';
+            document.getElementById('dailyQuoteText').textContent = '«' + q.fa + '»';
+            document.getElementById('dailyQuoteAuthor').textContent = q.author ? '— ' + q.author : '';
+          } else {
+            qCard.style.display = 'none';
+          }
         }
         document.getElementById('refLinkBox').innerText = d.referral_link || '';
         const nb = document.getElementById('noticeBanner');
