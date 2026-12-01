@@ -227,12 +227,25 @@ const flyFromRect = flyFromEl.getBoundingClientRect();
 const flyRan = flyAvatar(flyFromEl, flyToEl, flyFromRect);
 const flyEl = appendedFly[0];
 const flyLog = flyEl ? flyEl._styleLog : [];
-const firstTop = flyLog.find(([p]) => p === 'top');
-const lastTop = [...flyLog].reverse().find(([p]) => p === 'top');
 check('avatar flight runs and creates one flying clone', flyRan === true && appendedFly.length === 1, `ran=${flyRan} appended=${appendedFly.length}`);
-check('flying clone starts at the small avatar rect', firstTop && firstTop[1] === '10px' && flyLog.find(([p]) => p === 'left')[1] === '400px' && flyLog.find(([p]) => p === 'width')[1] === '80px', `first top=${firstTop && firstTop[1]}`);
-check('flying clone animates to the big photo rect', lastTop && lastTop[1] === '120px' && flyEl.style.width === '350px' && flyEl.style.height === '350px', `last top=${lastTop && lastTop[1]} w=${flyEl && flyEl.style.width}`);
-check('flying clone morphs the corner radius (18px -> 12px)', flyEl && flyEl.style.borderRadius === '12px', `radius=${flyEl && flyEl.style.borderRadius}`);
+check('flying clone sits on the big photo rect (transform does the moving)',
+  flyEl && flyEl.style.top === '120px' && flyEl.style.left === '20px' && flyEl.style.width === '350px' && flyEl.style.height === '350px',
+  `top=${flyEl && flyEl.style.top}`);
+check('flying clone starts at the small avatar via transform', (() => {
+  const firstT = flyLog.find(([p]) => p === 'transform');
+  return firstT && firstT[1].indexOf('translate(380px, -110px)') === 0 && firstT[1].indexOf('scale(0.228') !== -1;
+})());
+check('flying clone animates to the big photo via transform', (() => {
+  const lastT = [...flyLog].reverse().find(([p]) => p === 'transform');
+  return lastT && lastT[1] === 'translate(0px, 0px) scale(1, 1)';
+})());
+check('flying clone takes the big photo corner radius', flyEl && flyEl.style.borderRadius === '12px', `radius=${flyEl && flyEl.style.borderRadius}`);
+check('flying clone animates transform only (GPU, no layout thrash)',
+  html.includes('transition: transform .45s cubic-bezier(.22,1,.36,1);')
+  && html.includes("fly.style.transform = 'translate(0px, 0px) scale(1, 1)';"));
+check('profile tab hides the small avatar so the identity box stretches right',
+  html.includes('.avatar.gone { display: none; }')
+  && html.includes("topAv.classList.toggle('gone', tab === 'profile');"));
 check('source and target hide during the flight', flyFromEl.style.opacity === '0' && flyToEl.style.opacity === '0');
 check('flight hides instantly (transition none, no dark/light fade)', flyFromEl.style.transition === 'none' && flyToEl.style.transition === 'none');
 check('flying clone shows the photo at once', flyEl && flyEl.style.backgroundImage === 'url("photo.jpg")' && flyEl.style.backgroundSize === 'cover');

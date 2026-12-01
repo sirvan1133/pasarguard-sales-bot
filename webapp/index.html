@@ -59,15 +59,18 @@
     }
     .avatar img, .prof-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; }
     .avatar img { position: absolute; inset: 0; }
-    /* Flying avatar: the small topbar photo animating onto the big profile photo (and back). */
+    /* Flying avatar: the small topbar photo animating onto the big profile photo (and back).
+       The flight moves with transform (GPU) only: animating top/left/width/height
+       (layout) made the photo blink in the Telegram WebView. */
     .avatar-fly {
       position: fixed; z-index: 100; pointer-events: none;
       overflow: hidden; display: grid; place-items: center;
       background: var(--accent); color: #eef2ff; font-weight: 800; font-size: 30px;
-      transition: top .45s cubic-bezier(.22,1,.36,1), left .45s cubic-bezier(.22,1,.36,1),
-        width .45s cubic-bezier(.22,1,.36,1), height .45s cubic-bezier(.22,1,.36,1),
-        border-radius .45s cubic-bezier(.22,1,.36,1);
+      transition: transform .45s cubic-bezier(.22,1,.36,1);
     }
+    /* On the profile tab the small avatar has flown away, so hide it from the
+       layout entirely and let the identity box stretch into its place. */
+    .avatar.gone { display: none; }
     .avatar-fly img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .prof-avatar {
       width: 64px; height: 64px; border-radius: 16px; margin: 0 auto 8px;
@@ -1313,11 +1316,16 @@
         fly.style.backgroundSize = 'cover';
         fly.style.backgroundPosition = 'center';
       }
-      fly.style.top = fromRect.top + 'px';
-      fly.style.left = fromRect.left + 'px';
-      fly.style.width = fromRect.width + 'px';
-      fly.style.height = fromRect.height + 'px';
-      fly.style.borderRadius = radiusOf(fromEl);
+      // Sit the clone on the TARGET rect and show it at the SOURCE rect with
+      // transform; only the transform animates (GPU), so there is no layout
+      // thrash and no blink. The corner radius is the target's from the start.
+      fly.style.top = toR.top + 'px';
+      fly.style.left = toR.left + 'px';
+      fly.style.width = toR.width + 'px';
+      fly.style.height = toR.height + 'px';
+      fly.style.borderRadius = radiusOf(toEl);
+      fly.style.transformOrigin = 'top left';
+      fly.style.transform = 'translate(' + (fromRect.left - toR.left) + 'px, ' + (fromRect.top - toR.top) + 'px) scale(' + (fromRect.width / toR.width) + ', ' + (fromRect.height / toR.height) + ')';
       document.body.appendChild(fly);
       // Hide source + target instantly (no opacity fade) so the photo never
       // goes dark-then-light during the flight; the clone covers the swap.
@@ -1326,11 +1334,7 @@
       fromEl.style.opacity = '0';
       toEl.style.opacity = '0';
       void fly.offsetWidth;
-      fly.style.top = toR.top + 'px';
-      fly.style.left = toR.left + 'px';
-      fly.style.width = toR.width + 'px';
-      fly.style.height = toR.height + 'px';
-      fly.style.borderRadius = radiusOf(toEl);
+      fly.style.transform = 'translate(0px, 0px) scale(1, 1)';
       let finished = false;
       const finish = () => {
         if (finished) return;
@@ -1340,7 +1344,12 @@
         toEl.style.transition = '';
         fromEl.style.transition = '';
       };
-      fly.addEventListener('transitionend', finish, { once: true });
+      // Finish on the transform only: the radius does not animate, so the
+      // first transitionend (whatever it is) must not cut the flight short.
+      fly.addEventListener('transitionend', (ev) => {
+        if (ev && ev.propertyName && ev.propertyName !== 'transform') return;
+        finish();
+      });
       setTimeout(finish, 750);
       return true;
     }
@@ -1378,6 +1387,12 @@
         lastBootTs = Date.now();
         loadBootstrap();
       }
+      // On the profile tab the small avatar has flown to the big photo, so
+      // take it out of the layout and let the identity box stretch to the
+      // right edge into its place (done before the flight, so the reverse
+      // flight measures the avatar back at its real rect).
+      const topAv = document.getElementById('uAvatar');
+      if (topAv) topAv.classList.toggle('gone', tab === 'profile');
       if (flyFrom && flyTo) {
         const ran = flyAvatar(flyFrom, flyTo, flyFromRect);
         if (!ran) { flyFrom.style.opacity = ''; flyTo.style.opacity = ''; }
