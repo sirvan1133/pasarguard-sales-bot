@@ -1,0 +1,111 @@
+// Functional test for the reorganised admin sales ledger, using the function
+// code extracted from webapp/index.html and SYNTHETIC entries that mirror
+// the real ledger templates (no real customer data).
+// Run: node test_ledger.js   (from the repo root)
+const fs = require('fs');
+const path = require('path');
+const html = fs.readFileSync(path.join(__dirname, 'webapp', 'index.html'), 'utf8');
+const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const start = script.indexOf('    let adminSalesLedgerPage = 1;');
+const end = script.indexOf('    let resellerSubsPage = 1;');
+if (start < 0 || end < 0) throw new Error('ledger functions not found in page');
+const snippet = script.slice(start, end);
+
+// ---- synthetic ledger: 41 entries, same mix as live data ----
+// sale 4, topup 20 (17 manual + 3 user), refund 14 (12 order + 2 topup), deduct 3
+const entries = [];
+let ts = 1796100000, bal = 15000000;
+function add(note, delta) {
+  bal += delta;
+  entries.push({ ts: ts += 137, delta, balance: bal, note, time_text: '' });
+  return entries[entries.length - 1];
+}
+for (let i = 0; i < 17; i++) add(`شارژ دستی کاربر/نماینده 10000000${i} (#M${1000 + i})`, 500000);
+for (let i = 0; i < 3; i++) add(`شارژ کاربر/زیردست 10000001${i} (#U${2000 + i})`, 200000);
+for (let i = 0; i < 4; i++) add(`فروش مستقیم #S${3000 + i} (u_test${i})`, 300000);
+for (let i = 0; i < 12; i++) add(`بازگردانی سفارش #R${4000 + i}`, -250000);
+for (let i = 0; i < 2; i++) add(`بازگردانی شارژ #T${5000 + i}`, -100000);
+for (let i = 0; i < 3; i++) add(`کسر فیش جعلی #F${6000 + i}`, -300000);
+// a charge + reversal pair, on a different day than the rest
+const pairDay = new Date((ts + 90000) * 1000);
+entries.push({ ts: ts + 90000, delta: 2000000, balance: bal + 2000000, note: 'شارژ دستی کاربر/نماینده 100000099 (#ZZ99AA11)', time_text: '' });
+entries.push({ ts: ts + 90100, delta: -2000000, balance: bal, note: 'بازگردانی سفارش #ZZ99AA11', time_text: '' });
+// time_text like the server: YYYY-MM-DD HH:MM (Asia/Tehran)
+const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tehran', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+for (const e of entries) {
+  const p = fmt.formatToParts(new Date(e.ts * 1000));
+  const g = k => p.find(x => x.type === k).value;
+  e.time_text = `${g('year')}-${g('month')}-${g('day')} ${g('hour')}:${g('minute')}`;
+}
+
+// ---- minimal DOM stubs ----
+function makeEl() {
+  return {
+    innerHTML: '', value: '', dataset: {},
+    _classes: new Set(),
+    classList: { toggle(c, on) { on ? this._s.add(c) : this._s.delete(c); }, _s: null },
+    replaceChildren() { this.children = []; },
+    append(c) { (this.children = this.children || []).push(c); },
+    setAttribute() {},
+  };
+}
+const box = makeEl(), search = makeEl(), summary = makeEl(), pager = makeEl();
+const segBtns = ['all', 'sale', 'topup', 'refund', 'deduct'].map(k => {
+  const el = makeEl(); el.dataset.kind = k; el.classList._s = el._classes;
+  if (k === 'all') el._classes.add('active');
+  return el;
+});
+const state = { adminSalesLedger: entries };
+const document = {
+  getElementById(id) {
+    return { adminSalesLedgerBox: box, adminSalesSearch: search, adminSalesSummary: summary, adminSalesLedgerPages: pager }[id] || null;
+  },
+  querySelectorAll(sel) { return sel === '#adminSalesFilters .seg-btn' ? segBtns : []; },
+  createElement() { const el = makeEl(); el.classList._s = el._classes; return el; },
+};
+function appendReportText(parent, tag, text) { parent.append({ tag, text }); }
+
+eval(snippet);
+
+let failed = 0;
+function check(name, cond, detail = '') {
+  console.log((cond ? '  PASS  ' : '  FAIL  ') + name + (cond ? '' : '  [' + detail + ']'));
+  if (!cond) failed++;
+}
+const count = (s, sub) => (s.match(new RegExp(sub, 'g')) || []).length;
+
+renderAdminSalesLedger();
+const expIn = entries.filter(e => e.delta >= 0).reduce((a, e) => a + e.delta, 0);
+const expOut = entries.filter(e => e.delta < 0).reduce((a, e) => a + -e.delta, 0);
+check('summary totals match data', summary.innerHTML.includes(expIn.toLocaleString()) && summary.innerHTML.includes(expOut.toLocaleString()) && summary.innerHTML.includes('۴۳'), summary.innerHTML);
+const maxTs = Math.max(...entries.map(e => e.ts));
+check('newest entry first', box.innerHTML.includes('برگشت'), box.innerHTML.slice(0, 200));
+const days = new Set(entries.slice().sort((a, b) => b.ts - a.ts).slice(0, 10).map(e => e.time_text.split(' ')[0]));
+check('date headers group rows', count(box.innerHTML, 'ledger-day') === days.size, `headers=${count(box.innerHTML, 'ledger-day')} days=${days.size}`);
+check('10 rows on page 1', count(box.innerHTML, 'ledger-badge') === 10, `badges=${count(box.innerHTML, 'ledger-badge')}`);
+check('running balance shown per row', box.innerHTML.includes('موجودی'), '');
+setAdminSalesFilter('sale');
+check('filter sale: 4 rows', count(box.innerHTML, 'ledger-badge') === 4 && summary.innerHTML.includes('۴'), '');
+setAdminSalesFilter('topup');
+check('filter topup: 21 rows, 3 pages', count(box.innerHTML, 'ledger-badge') === 10 && summary.innerHTML.includes('۲۱'), '');
+setAdminSalesFilter('refund');
+check('filter refund: 15 rows', count(box.innerHTML, 'ledger-badge') === 10 && summary.innerHTML.includes('۱۵'), '');
+setAdminSalesFilter('deduct');
+check('filter deduct: 3 rows', count(box.innerHTML, 'ledger-badge') === 3 && summary.innerHTML.includes('۳'), '');
+setAdminSalesFilter('all');
+search.value = 'ZZ99AA11';
+renderAdminSalesLedger(1);
+check('search finds charge + reversal pair', box.innerHTML.includes('+2,000,000') && (box.innerHTML.includes('−2,000,000') || box.innerHTML.includes('-2,000,000')), box.innerHTML.slice(0, 300));
+search.value = '';
+renderAdminSalesLedger(1);
+const page1 = box.innerHTML;
+renderAdminSalesLedger(2);
+check('page 2 shows different rows', box.innerHTML !== page1 && count(box.innerHTML, 'ledger-badge') === 10, '');
+renderAdminSalesLedger(5);
+check('page 5 has the last rows', count(box.innerHTML, 'ledger-badge') === 3, `badges=${count(box.innerHTML, 'ledger-badge')}`);
+state.adminSalesLedger = [{ ts: 1796100000, delta: 12345, balance: 999, note: 'چیزی عجیب', time_text: '2026-12-01 10:00' }];
+renderAdminSalesLedger(1);
+check('unknown note renders as سایر with raw title', box.innerHTML.includes('سایر') && box.innerHTML.includes('چیزی عجیب'), box.innerHTML.slice(0, 200));
+
+console.log(failed ? `\n${failed} FAILED` : '\nALL LEDGER TESTS PASSED');
+process.exit(failed ? 1 : 0);

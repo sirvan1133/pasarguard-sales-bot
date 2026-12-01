@@ -210,6 +210,16 @@
     .b-wait { background: rgba(245,158,11,0.18); color: #fcd34d; }
     .b-ans { background: rgba(79,140,255,0.2); color: #93c5fd; }
     .b-closed { background: rgba(148,163,184,0.18); color: #cbd5e1; }
+    .b-red { background: rgba(239,68,68,0.16); color: #fda4af; }
+    .ledger-day { font-size: 11.5px; font-weight: 800; color: var(--muted); margin: 10px 2px 6px; }
+    .ledger-day:first-child { margin-top: 2px; }
+    .ledger-badge { padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; white-space: nowrap; }
+    .ledger-sum { display: flex; gap: 6px; margin-bottom: 8px; }
+    .ledger-sum .stat-box { flex: 1; padding: 8px 10px; }
+    .ledger-sum .stat-box .lbl { font-size: 10.5px; }
+    .ledger-sum .stat-box .val { font-size: 14px; margin-top: 2px; }
+    .ledger-row { align-items: flex-start; }
+    .ledger-note { font-size: 12.5px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
 
     /* Ticket Chat */
     .chat-box { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; padding: 4px 0; }
@@ -745,6 +755,14 @@
         <div class="card-title"><span>💵 کیف فروش شما (درآمد فروش و شارژ دستی)</span></div>
         <div id="adminSalesBalBig" style="font-size:24px;font-weight:800;color:#34e3a1;margin:6px 0">0 تومان</div>
         <div class="muted" style="font-size:11.5px;margin-bottom:8px">موجودی فعلی کیف فروش شما: درآمد فروش مستقیم به کاربران عادی و نماینده‌ها، به‌علاوهٔ شارژهای دستی که به کیف پول کاربران و نمایندگان اضافه کرده‌اید.</div>
+        <div class="ledger-sum" id="adminSalesSummary"></div>
+        <div class="seg-group" id="adminSalesFilters" style="margin-bottom:8px">
+          <div class="seg-btn active" data-kind="all" onclick="setAdminSalesFilter('all')">همه</div>
+          <div class="seg-btn" data-kind="sale" onclick="setAdminSalesFilter('sale')">فروش</div>
+          <div class="seg-btn" data-kind="topup" onclick="setAdminSalesFilter('topup')">شارژ دستی</div>
+          <div class="seg-btn" data-kind="refund" onclick="setAdminSalesFilter('refund')">برگشت</div>
+          <div class="seg-btn" data-kind="deduct" onclick="setAdminSalesFilter('deduct')">کسر</div>
+        </div>
         <input id="adminSalesSearch" type="text" placeholder="🔍 جستجو در تراکنش‌های درآمد (آیدی، توضیح یا مبلغ)..." oninput="renderAdminSalesLedger(1)" style="margin-bottom:8px" />
         <div id="adminSalesLedgerBox"></div>
         <nav id="adminSalesLedgerPages" class="order-pages" aria-label="صفحه‌های تراکنش‌های کیف فروش"></nav>
@@ -1807,26 +1825,93 @@
     }
 
     let adminSalesLedgerPage = 1;
+    let adminSalesFilter = 'all';
+    // Sales-ledger entry kinds, classified from the server note text.
+    // The ledger only ever contains these templates (verified on live data):
+    // "فروش مستقیم #ID (user)", "شارژ دستی کاربر/نماینده UID (#ID)",
+    // "شارژ کاربر/زیردست ...", "بازگردانی سفارش #ID", "بازگردانی شارژ #ID",
+    // "کسر فیش جعلی #ID".
+    const ADMIN_SALES_KINDS = {
+      sale: { label: 'فروش', badge: 'b-open' },
+      topup: { label: 'شارژ دستی', badge: 'b-ans' },
+      refund: { label: 'برگشت', badge: 'b-wait' },
+      deduct: { label: 'کسر', badge: 'b-red' },
+      other: { label: 'سایر', badge: 'b-closed' },
+    };
+    function salesEntryKind(e) {
+      const note = String(e.note || '');
+      if (note.startsWith('فروش مستقیم') || note.includes('درآمد فروش')) return 'sale';
+      if (note.includes('شارژ دستی') || note.startsWith('شارژ کاربر')) return 'topup';
+      if (note.startsWith('بازگردانی')) return 'refund';
+      if (note.startsWith('کسر')) return 'deduct';
+      return 'other';
+    }
+    function salesEntryTitle(e) {
+      const note = String(e.note || '');
+      const kind = salesEntryKind(e);
+      if (kind === 'sale') return 'فروش مستقیم';
+      if (kind === 'topup') return note.includes('شارژ دستی') ? 'شارژ دستی' : 'شارژ کاربر';
+      if (kind === 'refund') return note.startsWith('بازگردانی شارژ') ? 'برگشت شارژ' : 'برگشت سفارش';
+      if (kind === 'deduct') return 'کسر فیش جعلی';
+      return note || 'تراکنش';
+    }
+    function salesEntryDetail(e) {
+      const note = String(e.note || '');
+      const id = (note.match(/#([A-Za-z0-9]+)/) || [])[1];
+      const uid = (note.match(/(\d{6,})/) || [])[1];
+      const parts = [];
+      if (id) parts.push('#' + id);
+      if (uid) parts.push('کاربر ' + uid);
+      return parts.join(' · ');
+    }
+    function faDigits(s) { return String(s).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]); }
+    function setAdminSalesFilter(kind) {
+      adminSalesFilter = kind;
+      document.querySelectorAll('#adminSalesFilters .seg-btn').forEach(el => {
+        el.classList.toggle('active', el.dataset.kind === kind);
+      });
+      renderAdminSalesLedger(1);
+    }
     function renderAdminSalesLedger(page = adminSalesLedgerPage) {
       const asBox = document.getElementById('adminSalesLedgerBox');
       if (!asBox) return;
       const q = (document.getElementById('adminSalesSearch')?.value || '').trim().toLowerCase();
-      const all = state.adminSalesLedger || [];
+      // Newest first, whatever order the server sent.
+      const all = [...(state.adminSalesLedger || [])].sort((a, b) => Number(b.ts || 0) - Number(a.ts || 0));
       const filtered = all.filter(e => {
+        if (adminSalesFilter !== 'all' && salesEntryKind(e) !== adminSalesFilter) return false;
         if (!q) return true;
-        return String(e.note || '').toLowerCase().includes(q)
-          || String(e.delta || '').toLowerCase().includes(q)
-          || String(e.time_text || '').toLowerCase().includes(q);
+        const hay = (ADMIN_SALES_KINDS[salesEntryKind(e)].label + ' ' + String(e.note || '') + ' ' + String(e.delta || '') + ' ' + String(e.time_text || '')).toLowerCase();
+        return hay.includes(q);
       });
+      let sumIn = 0, sumOut = 0;
+      for (const e of filtered) { const d = Number(e.delta || 0); if (d >= 0) sumIn += d; else sumOut += -d; }
+      const sumBox = document.getElementById('adminSalesSummary');
+      if (sumBox) {
+        sumBox.innerHTML = `<div class="stat-box"><div class="lbl">ورودی</div><div class="val" style="color:#34e3a1">+${sumIn.toLocaleString()} ت</div></div><div class="stat-box"><div class="lbl">خروجی</div><div class="val" style="color:#ff5f7e">−${sumOut.toLocaleString()} ت</div></div><div class="stat-box"><div class="lbl">تراکنش</div><div class="val">${filtered.length.toLocaleString('fa-IR')}</div></div>`;
+      }
       const pageSize = 10;
       const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
       adminSalesLedgerPage = Math.max(1, Math.min(pageCount, page));
       const offset = (adminSalesLedgerPage - 1) * pageSize;
       const shown = filtered.slice(offset, offset + pageSize);
-      const html = shown.length ? shown.map(e => {
+      let html = '';
+      let lastDay = '';
+      for (const e of shown) {
+        const kind = salesEntryKind(e);
+        const meta = ADMIN_SALES_KINDS[kind];
+        const day = String(e.time_text || '').split(' ')[0] || '—';
+        if (day !== lastDay) {
+          html += `<div class="ledger-day">${faDigits(day)}</div>`;
+          lastDay = day;
+        }
         const pos = Number(e.delta || 0) >= 0;
-        return `<div class="info-row"><div><div>${e.note || 'درآمد'}</div><div class="muted" style="font-size:10.5px">${e.time_text || ''}</div></div><strong dir="ltr" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong></div>`;
-      }).join('') : `<div class="muted">${q ? 'نتیجه‌ای یافت نشد.' : 'تراکنش درآمدی ثبت نشده است.'}</div>`;
+        const time = String(e.time_text || '').split(' ')[1] || '';
+        const detail = salesEntryDetail(e);
+        const bal = (e.balance !== undefined && e.balance !== null) ? ` · موجودی ${Number(e.balance).toLocaleString()} ت` : '';
+        html += `<div class="info-row ledger-row"><div><div class="ledger-note"><span class="ledger-badge ${meta.badge}">${meta.label}</span>${salesEntryTitle(e)}</div><div class="muted" style="font-size:10.5px">${time ? faDigits(time) + ' · ' : ''}${detail}${bal}</div></div><strong dir="ltr" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong></div>`;
+      }
+      if (!shown.length) html = `<div class="muted">${q || adminSalesFilter !== 'all' ? 'نتیجه‌ای یافت نشد.' : 'تراکنش درآمدی ثبت نشده است.'}</div>`;
       asBox.innerHTML = html;
       const pager = document.getElementById('adminSalesLedgerPages');
       pager.replaceChildren();
