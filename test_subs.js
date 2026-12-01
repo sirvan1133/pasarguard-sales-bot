@@ -98,8 +98,10 @@ const activeCount = subs.filter(s => s.status === 'active').length;
 check('mock data: 2 of 4 subs are active', activeCount === 2, `got ${activeCount}`);
 
 // --- 5. Renew guide + discount rule (UX for old/external subs) --------
+check('renew guide is a collapsed dropdown by default',
+  html.includes('<details class="renew-guide"') && html.includes('ساب قدیمی دارید؟ راهنمای تمدید'));
 check('renew guide box explains the 3 steps',
-  html.includes('ساب قدیمی دارید؟') && html.includes('کپی لینک')
+  html.includes('کپی لینک')
   && html.includes('همان اشتراک قبلی تمدید می‌شود'));
 check('renew guide states the discount rule',
   html.includes('تخفیف تمدید فقط برای سرویس‌هایی است که با همین حساب در همین ربات ساخته شده‌اند'));

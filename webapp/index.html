@@ -742,13 +742,15 @@
           <input id="renewLinkInput" type="url" dir="ltr" placeholder="لینک سابسکریپشن" aria-label="لینک سابسکریپشن" autocomplete="off" required>
           <button class="btn btn-sm" type="submit">🔄 تمدید</button>
         </form>
-        <div class="muted" style="font-size:12px;line-height:1.9;margin-top:8px">
-          <strong>ساب قدیمی دارید؟</strong><br>
-          ۱. لینک سابسکریپشن را از برنامه‌تان کپی کنید (در Hiddify و V2RayNG از بخش اشتراک‌ها، گزینه‌ی «کپی لینک»).<br>
-          ۲. لینک را بالا بگذارید و «تمدید» را بزنید.<br>
-          ۳. حجم و مدت را انتخاب کنید و پرداخت کنید؛ همان اشتراک قبلی تمدید می‌شود و نیازی به نصب دوباره نیست.<br>
-          تخفیف تمدید فقط برای سرویس‌هایی است که با همین حساب در همین ربات ساخته شده‌اند.
-        </div>
+        <details class="renew-guide" style="font-size:12px;line-height:1.9;margin-top:8px">
+          <summary class="muted" style="cursor:pointer">ساب قدیمی دارید؟ راهنمای تمدید</summary>
+          <div class="muted">
+            ۱. لینک سابسکریپشن را از برنامه‌تان کپی کنید (در Hiddify و V2RayNG از بخش اشتراک‌ها، گزینه‌ی «کپی لینک»).<br>
+            ۲. لینک را بالا بگذارید و «تمدید» را بزنید.<br>
+            ۳. حجم و مدت را انتخاب کنید و پرداخت کنید؛ همان اشتراک قبلی تمدید می‌شود و نیازی به نصب دوباره نیست.<br>
+            تخفیف تمدید فقط برای سرویس‌هایی است که با همین حساب در همین ربات ساخته شده‌اند.
+          </div>
+        </details>
         <div id="resellerSubSearch" hidden>
           <input id="resellerSubQuery" type="search" placeholder="جست‌وجو با نام یا آیدی اشتراک" aria-label="جست‌وجوی اشتراک" oninput="showResellerSubsPage(1)">
           <p id="resellerSubCount" class="muted" aria-live="polite"></p>
