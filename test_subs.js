@@ -296,9 +296,15 @@ check('user ledger shows the full date+time under the amount on every row',
   && !html.includes('ledger-day')
   && !html.includes('<time dir="ltr">${e.time_text'));
 check('ledger rows are compact with a money+time side column',
-  html.includes('.info-row.ledger-row { align-items: flex-start; padding: 6px 0; }')
+  html.includes('.info-row.ledger-row { align-items: flex-start; padding: 6px 0; flex-wrap: wrap; cursor: pointer; }')
   && html.includes('.ledger-side { text-align: left; flex: none; }')
   && html.includes('.ledger-time { font-size: 11px;'));
+check('ledger rows open like an accordion (tap for full details)',
+  html.includes(`onclick="this.classList.toggle('open')"`)
+  && html.includes('.ledger-chev { margin-inline-start: auto;')
+  && html.includes('.ledger-more { display: none;')
+  && html.includes(`.ledger-row.open .ledger-more { display: block; }`)
+  && html.includes('function salesEntryMore(e)'));
 check('ledger rows are one size: one-line title + detail with ellipsis',
   html.includes('.ledger-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }')
   && html.includes('.ledger-detail { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }')

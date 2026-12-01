@@ -264,12 +264,21 @@
     .ledger-sum .stat-box { flex: 1; padding: 8px 10px; }
     .ledger-sum .stat-box .lbl { font-size: 10.5px; }
     .ledger-sum .stat-box .val { font-size: 14px; margin-top: 2px; }
-    .info-row.ledger-row { align-items: flex-start; padding: 6px 0; }
+    .info-row.ledger-row { align-items: flex-start; padding: 6px 0; flex-wrap: wrap; cursor: pointer; }
     /* Ledger row sections: right = what (kind + detail), left = money + time. */
     .ledger-row > div:first-child { min-width: 0; }
     /* One-line title + detail (ellipsis) so every ledger row is one size. */
     .ledger-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .ledger-detail { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* Accordion: tap a row to open its full details in a neat sub-box. */
+    .ledger-chev { margin-inline-start: auto; flex: none; font-size: 11px; color: var(--muted); transition: transform .2s ease; }
+    .ledger-row.open .ledger-chev { transform: rotate(180deg); }
+    .ledger-more { display: none; flex-basis: 100%; box-sizing: border-box; margin-top: 6px; border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; background: rgba(255,255,255,.03); }
+    .ledger-row.open .ledger-more { display: block; }
+    .ledger-more-row { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; padding: 2px 0; }
+    .ledger-more-row span { color: var(--muted); }
+    .ledger-more-row bdi { font-weight: 700; }
+    .ledger-more-note { font-size: 11.5px; color: var(--muted); word-break: break-word; padding: 2px 0; }
     .ledger-side { text-align: left; flex: none; }
     /* Date+time in its own small box: box-shadow (not border) and
        horizontal-only padding, so the box adds zero height and the
@@ -1523,7 +1532,10 @@
             const dt = time ? `${day} ${time}` : day;
             const pos = Number(e.delta || 0) >= 0;
             const col = pos ? '#34e3a1' : '#ff5f7e';
-            wlHtml += `<div class="info-row ledger-row"><div><div class="ledger-note"><span class="ledger-dot" style="background:${col}"></span><span class="ledger-title" style="color:${col}"><bdi>${isolateLatin(e.note || 'تراکنش')}</bdi></span></div></div><div class="ledger-side"><strong dir="ltr" class="ledger-amount" style="color:${col}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong><div class="ledger-time"><bdi>${faDigits(dt)}</bdi></div></div></div>`;
+            // Accordion: the full note (the title above truncates when long)
+            // plus the running balance, in a neat sub-box.
+            const wlMore = `${e.balance !== undefined && e.balance !== null ? `<div class="ledger-more-row"><span>موجودی</span><bdi dir="ltr">${Number(e.balance).toLocaleString()} ت</bdi></div>` : ''}<div class="ledger-more-note">${isolateLatin(e.note || 'تراکنش')}</div>`;
+            wlHtml += `<div class="info-row ledger-row" onclick="this.classList.toggle('open')"><div><div class="ledger-note"><span class="ledger-dot" style="background:${col}"></span><span class="ledger-title" style="color:${col}"><bdi>${isolateLatin(e.note || 'تراکنش')}</bdi></span><span class="ledger-chev">▾</span></div></div><div class="ledger-side"><strong dir="ltr" class="ledger-amount" style="color:${col}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong><div class="ledger-time"><bdi>${faDigits(dt)}</bdi></div></div><div class="ledger-more">${wlMore}</div></div>`;
           }
           wlBox.innerHTML = led.length ? wlHtml : '<div class="muted">تراکنشی ثبت نشده است.</div>';
         }
@@ -2051,30 +2063,49 @@
       if (kind === 'deduct') return 'کسر فیش جعلی';
       return note || 'تراکنش';
     }
-    function salesEntryDetail(e) {
+    // Parse the structured bits out of a sales-ledger note (#order id,
+    // buyer as a numeric id or an @username, running balance). The buyer
+    // is a numeric id for topups and the @username for direct sales (the
+    // sale note carries "(username)", not a numeric id). Strip the #id and
+    // the (username) first so a long digit run inside them is never
+    // mistaken for a user id.
+    function salesEntryParts(e) {
       const note = String(e.note || '');
-      const id = (note.match(/#([A-Za-z0-9]+)/) || [])[1];
-      // The buyer: a numeric id for topups, the @username for direct sales
-      // (the sale note carries "(username)", not a numeric id). Strip the
-      // #id and the (username) first so a long digit run inside them is
-      // never mistaken for a user id.
-      const uname = (note.match(/\(([A-Za-z0-9_]+)\)/) || [])[1];
+      const id = (note.match(/#([A-Za-z0-9]+)/) || [])[1] || '';
+      const uname = (note.match(/\(([A-Za-z0-9_]+)\)/) || [])[1] || '';
       let rest = note;
       if (id) rest = rest.replace(`#${id}`, '');
       if (uname) rest = rest.replace(`(${uname})`, '');
-      const uid = (rest.match(/(\d{6,})/) || [])[1];
+      const uid = (rest.match(/(\d{6,})/) || [])[1] || '';
+      return { id, uid, uname, balance: (e.balance !== undefined && e.balance !== null) ? Number(e.balance) : null };
+    }
+    function salesEntryDetail(e) {
+      const { id, uid, uname, balance } = salesEntryParts(e);
       const parts = [];
       if (id) parts.push('<span class="ledger-chunk"><span dir="ltr">#' + id + '</span></span>');
       if (uid) parts.push('<span class="ledger-chunk">کاربر <span dir="ltr">' + uid + '</span></span>');
       else if (uname) parts.push('<span class="ledger-chunk">کاربر <span dir="ltr">@' + uname + '</span></span>');
-      if (e.balance !== undefined && e.balance !== null) parts.push('<span class="ledger-chunk">موجودی <span dir="ltr">' + Number(e.balance).toLocaleString() + '</span> ت</span>');
+      if (balance !== null) parts.push('<span class="ledger-chunk">موجودی <span dir="ltr">' + balance.toLocaleString() + '</span> ت</span>');
       return parts.join(' · ');
+    }
+    // Full details for the accordion (the one-line detail above truncates
+    // when long): every structured bit as a labelled row, untruncated.
+    // Falls back to the raw note when the note carries no structured bits.
+    function salesEntryMore(e) {
+      const { id, uid, uname, balance } = salesEntryParts(e);
+      const rows = [];
+      if (id) rows.push('<div class="ledger-more-row"><span>شماره سفارش</span><bdi dir="ltr">#' + id + '</bdi></div>');
+      if (uid) rows.push('<div class="ledger-more-row"><span>کاربر</span><bdi dir="ltr">' + uid + '</bdi></div>');
+      else if (uname) rows.push('<div class="ledger-more-row"><span>کاربر</span><bdi dir="ltr">@' + uname + '</bdi></div>');
+      if (balance !== null) rows.push('<div class="ledger-more-row"><span>موجودی</span><bdi dir="ltr">' + balance.toLocaleString() + ' ت</bdi></div>');
+      if (!rows.length && e.note) rows.push('<div class="ledger-more-note">' + isolateLatin(String(e.note)) + '</div>');
+      return rows.join('');
     }
     function faDigits(s) { return String(s).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]); }
     // ONE date style for every wallet report (sales ledger + user ledger):
-    // Jalali day "YYYY-MM-DD" as a Persian-digit day header, and the time
-    // "HH:MM" in Persian digits under the amount. time_text always arrives
-    // as "YYYY-MM-DD HH:MM" (fmt_ts, Latin digits), so sale and topup rows
+    // the full Jalali date+time "YYYY-MM-DD HH:MM" in Persian digits,
+    // under the amount on every row. time_text always arrives as
+    // "YYYY-MM-DD HH:MM" (fmt_ts, Latin digits), so sale and topup rows
     // can no longer drift apart.
     function ledgerDayTime(timeText) {
       const parts = String(timeText || '').split(' ');
@@ -2139,7 +2170,8 @@
         const dt = time ? `${day} ${time}` : day;
         const pos = Number(e.delta || 0) >= 0;
         const detail = salesEntryDetail(e);
-        html += `<div class="info-row ledger-row"><div><div class="ledger-note"><span class="ledger-dot" style="background:${meta.dot}"></span><span class="ledger-title" style="color:${meta.dot}">${salesEntryTitle(e)}</span></div>${detail ? `<div class="ledger-detail">${detail}</div>` : ''}</div><div class="ledger-side"><strong dir="ltr" class="ledger-amount" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong><div class="ledger-time"><bdi>${faDigits(dt)}</bdi></div></div></div>`;
+        const more = salesEntryMore(e);
+        html += `<div class="info-row ledger-row" onclick="this.classList.toggle('open')"><div><div class="ledger-note"><span class="ledger-dot" style="background:${meta.dot}"></span><span class="ledger-title" style="color:${meta.dot}">${salesEntryTitle(e)}</span><span class="ledger-chev">▾</span></div>${detail ? `<div class="ledger-detail">${detail}</div>` : ''}</div><div class="ledger-side"><strong dir="ltr" class="ledger-amount" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong><div class="ledger-time"><bdi>${faDigits(dt)}</bdi></div></div>${more ? `<div class="ledger-more">${more}</div>` : ''}</div>`;
       }
       if (!shown.length) html = `<div class="muted">${q || adminSalesFilter !== 'all' ? 'نتیجه‌ای یافت نشد.' : 'تراکنش درآمدی ثبت نشده است.'}</div>`;
       asBox.innerHTML = html;
