@@ -163,9 +163,9 @@ check('profile avatar flight: small topbar photo animates onto the big profile p
   && html.includes("if (tab === 'profile' && fromTab !== 'profile')")
   && html.includes("else if (fromTab === 'profile' && tab !== 'profile')")
   && html.includes('flyAvatar(flyFrom, flyTo, flyFromRect)'));
-check('avatar flight hides instantly, no dark/light fade',
+check('flight hides the source instantly, target fades in (no dark gap)',
   html.includes("fromEl.style.transition = 'none';")
-  && html.includes("toEl.style.transition = 'none';")
+  && html.includes("toEl.style.transition = 'opacity .45s cubic-bezier(.22,1,.36,1)';")
   && html.includes("toEl.style.transition = '';")
   && html.includes("fromEl.style.transition = '';"));
 check('flying clone shows the photo at once (no accent flash)',
@@ -246,8 +246,8 @@ check('flying clone animates transform only (GPU, no layout thrash)',
 check('profile tab hides the small avatar so the identity box stretches right',
   html.includes('.avatar.gone { display: none; }')
   && html.includes("topAv.classList.toggle('gone', tab === 'profile');"));
-check('source and target hide during the flight', flyFromEl.style.opacity === '0' && flyToEl.style.opacity === '0');
-check('flight hides instantly (transition none, no dark/light fade)', flyFromEl.style.transition === 'none' && flyToEl.style.transition === 'none');
+check('source hides instantly during the flight', flyFromEl.style.opacity === '0' && flyFromEl.style.transition === 'none');
+check('target fades in over the flight (no dark gap)', flyToEl.style.transition === 'opacity .45s cubic-bezier(.22,1,.36,1)' && flyToEl.style.opacity === '');
 check('flying clone shows the photo at once', flyEl && flyEl.style.backgroundImage === 'url("photo.jpg")' && flyEl.style.backgroundSize === 'cover');
 check('flight finish reveals the target and removes the clone', (() => {
   if (flyEl && flyEl._listeners.transitionend) flyEl._listeners.transitionend();

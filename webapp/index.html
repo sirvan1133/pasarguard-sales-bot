@@ -1327,14 +1327,17 @@
       fly.style.transformOrigin = 'top left';
       fly.style.transform = 'translate(' + (fromRect.left - toR.left) + 'px, ' + (fromRect.top - toR.top) + 'px) scale(' + (fromRect.width / toR.width) + ', ' + (fromRect.height / toR.height) + ')';
       document.body.appendChild(fly);
-      // Hide source + target instantly (no opacity fade) so the photo never
-      // goes dark-then-light during the flight; the clone covers the swap.
+      // Hide the source instantly (the clone covers it), but let the TARGET
+      // fade in over the flight, in sync with the clone: hiding it until the
+      // end left its whole area dark while the clone was still small, and
+      // that dark gap is the blink. Now the destination is never empty.
       fromEl.style.transition = 'none';
-      toEl.style.transition = 'none';
       fromEl.style.opacity = '0';
+      toEl.style.transition = 'opacity .45s cubic-bezier(.22,1,.36,1)';
       toEl.style.opacity = '0';
       void fly.offsetWidth;
       fly.style.transform = 'translate(0px, 0px) scale(1, 1)';
+      toEl.style.opacity = '';
       let finished = false;
       const finish = () => {
         if (finished) return;
