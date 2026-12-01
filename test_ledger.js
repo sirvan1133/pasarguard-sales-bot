@@ -147,22 +147,23 @@ check('time is Persian digits (HH:MM)',
 check('no Latin-digit Jalali date leaks into the rows',
   !/\b14\d\d-\d\d-\d\d\b/.test(box.innerHTML), box.innerHTML.slice(0, 400));
 
-// ---- 14. accordion: tap to open (bigger, boxed), one row at a time ----
+// ---- 14. tap: small view fades out, big view fades in (one at a time) ----
 setAdminSalesFilter('all');
 renderAdminSalesLedger(1);
-check('rows are expandable (toggle + chevron + sub-box)',
+check('rows have a small compact view and a hidden big view (fade)',
   box.innerHTML.includes(`onclick="toggleLedgerRow(this)"`)
-  && box.innerHTML.includes('ledger-chev') && box.innerHTML.includes('ledger-more'), box.innerHTML.slice(0, 400));
-check('opened details are a grid of labelled boxes (order, user, amount, balance, date, time)',
-  box.innerHTML.includes('ledger-more-grid') && box.innerHTML.includes('ledger-more-box')
+  && box.innerHTML.includes('ledger-compact') && box.innerHTML.includes('ledger-big')
+  && !box.innerHTML.includes('class="ledger-more"'), box.innerHTML.slice(0, 400));
+check('big view shows every bit in labelled boxes (order, user, balance, date, time)',
+  box.innerHTML.includes('ledger-big-head') && box.innerHTML.includes('ledger-more-grid') && box.innerHTML.includes('ledger-more-box')
   && box.innerHTML.includes('شماره سفارش') && box.innerHTML.includes('کاربر') && box.innerHTML.includes('موجودی')
   && box.innerHTML.includes('تاریخ') && box.innerHTML.includes('ساعت'), box.innerHTML.slice(0, 600));
-check('opened topup row shows its user id in full',
-  salesEntryMore({ note: 'شارژ دستی کاربر/نماینده 177898661 (#4E3633EB)', balance: 19901784, delta: 4000000, time_text: '1405-09-10 19:40' }).includes('177898661'), '');
-check('opened sale row shows its buyer username in full',
-  salesEntryMore({ note: 'فروش مستقیم #AE919BA7 (hazheh1369)', balance: 20187225, delta: 150185, time_text: '1405-09-11 00:00' }).includes('@hazheh1369'), '');
-check('opened unknown note still shows a grid with its amount and date',
-  (() => { const m = salesEntryMore({ note: 'چیزی عجیب', balance: null, delta: 12345, time_text: '2026-12-01 10:00' }); return m.includes('ledger-more-grid') && m.includes('12,345') && m.includes('۲۰۲۶-۱۲-۰۱'); })(), '');
+check('big view of a topup shows its user id in full',
+  salesEntryBig({ note: 'شارژ دستی کاربر/نماینده 177898661 (#4E3633EB)', balance: 19901784, delta: 4000000, time_text: '1405-09-10 19:40' }).includes('177898661'), '');
+check('big view of a sale shows its buyer username in full',
+  salesEntryBig({ note: 'فروش مستقیم #AE919BA7 (hazheh1369)', balance: 20187225, delta: 150185, time_text: '1405-09-11 00:00' }).includes('@hazheh1369'), '');
+check('big view of an unknown note still shows a grid with its amount and date',
+  (() => { const m = salesEntryBig({ note: 'چیزی عجیب', balance: null, delta: 12345, time_text: '2026-12-01 10:00' }); return m.includes('ledger-more-grid') && m.includes('12,345') && m.includes('۲۰۲۶-۱۲-۰۱'); })(), '');
 // exclusive: opening one row closes the one that was open
 const mkLedgerRow = (open) => {
   const el = { _open: open, parentElement: null,

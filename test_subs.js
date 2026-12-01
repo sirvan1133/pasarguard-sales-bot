@@ -298,20 +298,21 @@ check('user ledger shows the date and time in separate boxes under the amount',
   && !html.includes('ledger-day')
   && !html.includes('<time dir="ltr">${e.time_text'));
 check('ledger rows are compact with a money+time side column',
-  html.includes('.info-row.ledger-row { align-items: flex-start; padding: 6px 0; flex-wrap: wrap; cursor: pointer; }')
+  html.includes('.info-row.ledger-row { display: block; padding: 6px 0; cursor: pointer; }')
   && html.includes('.ledger-side { text-align: left; flex: none; }')
   && html.includes('.ledger-time { font-size: 11px;'));
-check('ledger rows open like an accordion (bigger, boxed details), one at a time',
+check('ledger rows fade from small to big on tap (one at a time)',
   html.includes(`onclick="toggleLedgerRow(this)"`)
-  && html.includes('.ledger-more { display: none;')
-  && html.includes(`.ledger-row.open .ledger-more { display: block; }`)
-  && html.includes('.ledger-more-grid { display: grid;')
+  && html.includes('.ledger-compact { display: flex;')
+  && html.includes('.ledger-big { max-height: 0; opacity: 0;')
+  && html.includes(`.ledger-row.open .ledger-big { max-height: 300px; opacity: 1; }`)
+  && html.includes(`.ledger-row.open .ledger-compact { max-height: 0; opacity: 0; }`)
   && html.includes('function toggleLedgerRow(el)')
-  && html.includes('function salesEntryMore(e)'));
+  && html.includes('function salesEntryBig(e)'));
 check('ledger rows are one size: one-line title + detail with ellipsis',
   html.includes('.ledger-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }')
   && html.includes('.ledger-detail { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }')
-  && html.includes('.ledger-row > div:first-child { min-width: 0; }'));
+  && html.includes('.ledger-compact > div:first-child { min-width: 0; }'));
 check('date and time are separate coloured boxes',
   html.includes('.ledger-when { display: flex; gap: 4px; direction: ltr; }')
   && html.includes('.ledger-date { font-size: 11px; color: #60a5fa;')
