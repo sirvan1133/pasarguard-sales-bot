@@ -82,8 +82,9 @@ const maxTs = Math.max(...entries.map(e => e.ts));
 check('newest entry first', box.innerHTML.includes('برگشت'), box.innerHTML.slice(0, 200));
 check('no day headers: every row carries its own date',
   !box.innerHTML.includes('ledger-day'), box.innerHTML.slice(0, 200));
-check('every row shows its full Persian date+time',
-  /[۰-۹]{4}-[۰-۹]{2}-[۰-۹]{2} [۰-۹]{2}:[۰-۹]{2}/.test(box.innerHTML), box.innerHTML.slice(0, 400));
+check('every row shows its date and time in separate boxes',
+  box.innerHTML.includes('ledger-date') && box.innerHTML.includes('ledger-time')
+  && /[۰-۹]{4}-[۰-۹]{2}-[۰-۹]{2}/.test(box.innerHTML) && /[۰-۹]{2}:[۰-۹]{2}/.test(box.innerHTML), box.innerHTML.slice(0, 400));
 check('10 rows on page 1', count(box.innerHTML, 'ledger-row') === 10, `rows=${count(box.innerHTML, 'ledger-row')}`);
 check('running balance shown per row', box.innerHTML.includes('موجودی'), '');
 setAdminSalesFilter('sale');

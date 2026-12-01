@@ -290,9 +290,11 @@ check('wallet hero balance is smaller',
   html.includes('id="walletBalBig" style="font-size:24px;font-weight:800;margin:6px 0 10px"'));
 check('one date style: a shared ledgerDayTime helper splits day and time',
   html.includes('function ledgerDayTime(timeText)'));
-check('user ledger shows the full date+time under the amount on every row',
+check('user ledger shows the date and time in separate boxes under the amount',
   html.includes('const wlSorted') && html.includes('ledgerDayTime(e.time_text)')
-  && html.includes('const dt = time ? `${day} ${time}` : day;')
+  && html.includes('const whenHtml = `<div class="ledger-when">')
+  && html.includes('<span class="ledger-date">')
+  && html.includes('<span class="ledger-time">')
   && !html.includes('ledger-day')
   && !html.includes('<time dir="ltr">${e.time_text'));
 check('ledger rows are compact with a money+time side column',
@@ -309,9 +311,10 @@ check('ledger rows are one size: one-line title + detail with ellipsis',
   html.includes('.ledger-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }')
   && html.includes('.ledger-detail { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }')
   && html.includes('.ledger-row > div:first-child { min-width: 0; }'));
-check('date+time sits in a small separate box without changing row size',
-  html.includes('.ledger-time { font-size: 11px; color: var(--muted); display: inline-block;')
-  && html.includes('box-shadow: 0 0 0 1px var(--border); border-radius: 6px; padding: 0 5px;')
+check('date and time are separate coloured boxes',
+  html.includes('.ledger-when { display: flex; gap: 4px; direction: ltr; }')
+  && html.includes('.ledger-date { font-size: 11px; color: #60a5fa;')
+  && html.includes('.ledger-time { font-size: 11px; color: #fbbf24;')
   && html.includes('.ledger-amount { white-space: nowrap; display: block; }'));
 
 console.log(`\n${pass} passed, ${fail} failed`);

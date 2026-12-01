@@ -280,10 +280,12 @@
     .ledger-more-row bdi { font-weight: 700; }
     .ledger-more-note { font-size: 11.5px; color: var(--muted); word-break: break-word; padding: 2px 0; }
     .ledger-side { text-align: left; flex: none; }
-    /* Date+time in its own small box: box-shadow (not border) and
-       horizontal-only padding, so the box adds zero height and the
-       row size does not change at all. */
-    .ledger-time { font-size: 11px; color: var(--muted); display: inline-block; background: rgba(255,255,255,.04); box-shadow: 0 0 0 1px var(--border); border-radius: 6px; padding: 0 5px; }
+    /* Date and time in two small separate coloured boxes (box-shadow,
+       not border, and horizontal-only padding, so the boxes add zero
+       height and the row size does not change at all). */
+    .ledger-when { display: flex; gap: 4px; direction: ltr; }
+    .ledger-date { font-size: 11px; color: #60a5fa; display: inline-block; background: rgba(96,165,250,.08); box-shadow: 0 0 0 1px rgba(96,165,250,.45); border-radius: 6px; padding: 0 5px; }
+    .ledger-time { font-size: 11px; color: #fbbf24; display: inline-block; background: rgba(251,191,36,.08); box-shadow: 0 0 0 1px rgba(251,191,36,.45); border-radius: 6px; padding: 0 5px; }
     .ledger-note { font-size: 12.5px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
     .ledger-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
     .ledger-chunk { white-space: nowrap; }
@@ -1529,13 +1531,13 @@
           let wlHtml = '';
           for (const e of wlSorted) {
             const { day, time } = ledgerDayTime(e.time_text);
-            const dt = time ? `${day} ${time}` : day;
+            const whenHtml = `<div class="ledger-when"><span class="ledger-date"><bdi>${faDigits(day)}</bdi></span>${time ? `<span class="ledger-time"><bdi>${faDigits(time)}</bdi></span>` : ''}</div>`;
             const pos = Number(e.delta || 0) >= 0;
             const col = pos ? '#34e3a1' : '#ff5f7e';
             // Accordion: the full note (the title above truncates when long)
             // plus the running balance, in a neat sub-box.
             const wlMore = `${e.balance !== undefined && e.balance !== null ? `<div class="ledger-more-row"><span>موجودی</span><bdi dir="ltr">${Number(e.balance).toLocaleString()} ت</bdi></div>` : ''}<div class="ledger-more-note">${isolateLatin(e.note || 'تراکنش')}</div>`;
-            wlHtml += `<div class="info-row ledger-row" onclick="this.classList.toggle('open')"><div><div class="ledger-note"><span class="ledger-dot" style="background:${col}"></span><span class="ledger-title" style="color:${col}"><bdi>${isolateLatin(e.note || 'تراکنش')}</bdi></span><span class="ledger-chev">▾</span></div></div><div class="ledger-side"><strong dir="ltr" class="ledger-amount" style="color:${col}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong><div class="ledger-time"><bdi>${faDigits(dt)}</bdi></div></div><div class="ledger-more">${wlMore}</div></div>`;
+            wlHtml += `<div class="info-row ledger-row" onclick="this.classList.toggle('open')"><div><div class="ledger-note"><span class="ledger-dot" style="background:${col}"></span><span class="ledger-title" style="color:${col}"><bdi>${isolateLatin(e.note || 'تراکنش')}</bdi></span><span class="ledger-chev">▾</span></div></div><div class="ledger-side"><strong dir="ltr" class="ledger-amount" style="color:${col}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong>${whenHtml}</div><div class="ledger-more">${wlMore}</div></div>`;
           }
           wlBox.innerHTML = led.length ? wlHtml : '<div class="muted">تراکنشی ثبت نشده است.</div>';
         }
@@ -2167,11 +2169,11 @@
         // no day headers any more, so no row is dateless and every row
         // is the same size (one-line title + one-line detail).
         const { day, time } = ledgerDayTime(e.time_text);
-        const dt = time ? `${day} ${time}` : day;
+        const whenHtml = `<div class="ledger-when"><span class="ledger-date"><bdi>${faDigits(day)}</bdi></span>${time ? `<span class="ledger-time"><bdi>${faDigits(time)}</bdi></span>` : ''}</div>`;
         const pos = Number(e.delta || 0) >= 0;
         const detail = salesEntryDetail(e);
         const more = salesEntryMore(e);
-        html += `<div class="info-row ledger-row" onclick="this.classList.toggle('open')"><div><div class="ledger-note"><span class="ledger-dot" style="background:${meta.dot}"></span><span class="ledger-title" style="color:${meta.dot}">${salesEntryTitle(e)}</span><span class="ledger-chev">▾</span></div>${detail ? `<div class="ledger-detail">${detail}</div>` : ''}</div><div class="ledger-side"><strong dir="ltr" class="ledger-amount" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong><div class="ledger-time"><bdi>${faDigits(dt)}</bdi></div></div>${more ? `<div class="ledger-more">${more}</div>` : ''}</div>`;
+        html += `<div class="info-row ledger-row" onclick="this.classList.toggle('open')"><div><div class="ledger-note"><span class="ledger-dot" style="background:${meta.dot}"></span><span class="ledger-title" style="color:${meta.dot}">${salesEntryTitle(e)}</span><span class="ledger-chev">▾</span></div>${detail ? `<div class="ledger-detail">${detail}</div>` : ''}</div><div class="ledger-side"><strong dir="ltr" class="ledger-amount" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong>${whenHtml}</div>${more ? `<div class="ledger-more">${more}</div>` : ''}</div>`;
       }
       if (!shown.length) html = `<div class="muted">${q || adminSalesFilter !== 'all' ? 'نتیجه‌ای یافت نشد.' : 'تراکنش درآمدی ثبت نشده است.'}</div>`;
       asBox.innerHTML = html;
