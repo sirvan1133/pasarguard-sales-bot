@@ -556,6 +556,8 @@ check("daily quote card sits at the top of the home page",
       html_src2.index('id="dailyQuote"') < html_src2.index('id="receiptRequestsButton"'))
 check("quote text uses a coloured gradient (with a solid fallback)",
       "linear-gradient(90deg, #c4b5fd, #67e8f9)" in html_src2)
+check("quote text uses a smaller font",
+      ".quote-text { font-size: 12px" in html_src2)
 check("bootstrap quote fills the card",
       "d.quote_of_the_day" in html_src2)
 
