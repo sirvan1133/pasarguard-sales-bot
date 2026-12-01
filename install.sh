@@ -81,13 +81,13 @@ for asset in index.html site.html v2rayng.png v2box.png streisand.svg; do
   curl -fsSL "$REPO_RAW/webapp/$asset" -o "$INSTALL_DIR/webapp/$asset"
 done
 curl -fsSL "$REPO_RAW/bot.py" -o "$INSTALL_DIR/bot.py"
-for module in sales_common.py topup_recovery.py; do
+for module in sales_common.py topup_recovery.py store.py; do
   curl -fsSL "$REPO_RAW/$module" -o "$INSTALL_DIR/$module"
 done
 printf '%s\n' "$INSTALL_REF" > "$INSTALL_DIR/.installed-commit"
 chmod 700 "$INSTALL_DIR/bot.py"
 chown -R salesbot:salesbot "$INSTALL_DIR"
-python3 -m py_compile "$INSTALL_DIR"/{bot,miniapp_server,sales_common,topup_recovery}.py
+python3 -m py_compile "$INSTALL_DIR"/{bot,miniapp_server,sales_common,topup_recovery,store}.py
 
 if [[ -f "$INSTALL_DIR/.env" ]]; then
   echo "ℹ️ Existing $INSTALL_DIR/.env found — updating BOT_TOKEN and ADMIN_IDS only..."
