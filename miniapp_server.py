@@ -1998,7 +1998,23 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 ok_c, err_c, cpct = bot.validate_coupon(coupon, uid)
                 if not ok_c:
                     return self._send_json(400, {"error": err_c})
-            p = bot.calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=cpct, user_id=uid)
+            # Resolve the renew target once: the price (renew discount)
+            # and the renewal preview both use it. An unresolvable target
+            # still gets a price, just without the renew discount.
+            panel_user = None
+            if is_renew:
+                link = str(body.get("renew_link") or "").strip()
+                target = str(body.get("target_username") or "").strip()
+                try:
+                    if link:
+                        panel_user, _ = bot.validate_renewal_link(env, link)
+                    elif target and bot.can_renew_subscription(env, uid, target):
+                        panel_user = bot.panel_request(env, f"/api/user/{urllib.parse.quote(target, safe='')}")
+                except Exception:
+                    panel_user = None
+            renew_un = str((panel_user or {}).get("username") or "")
+            p = bot.calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=cpct, user_id=uid,
+                               renew_username=renew_un)
             if p["usdt_amount"] is None:
                 return self._send_json(503, {"error": "نرخ لحظه‌ای تتر در دسترس نیست؛ لطفاً دقایقی دیگر تلاش کنید"})
             if qty > 1:
@@ -2009,14 +2025,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             p["qty"] = qty
             p["wallet_balance"] = bot.get_wallet_balance(uid)
             if is_renew:
-                link = str(body.get("renew_link") or "").strip()
-                target = str(body.get("target_username") or "").strip()
                 try:
-                    if link:
-                        panel_user, _ = bot.validate_renewal_link(env, link)
-                    elif target and bot.can_renew_subscription(env, uid, target):
-                        panel_user = bot.panel_request(env, f"/api/user/{urllib.parse.quote(target, safe='')}")
-                    else:
+                    if panel_user is None:
                         raise ValueError
                     p["renewal_preview"] = bot.renewal_preview(
                         panel_user, gb, months, breakdown=True, start_fresh=body.get("start_fresh") is True)
@@ -2055,7 +2065,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 ok_c, err_c, cpct = bot.validate_coupon(coupon, uid)
                 if not ok_c:
                     return self._send_json(400, {"error": err_c})
-            p = bot.calc_price(gb, months, env=env, is_renew=bool(target_un), coupon_pct=cpct, user_id=uid)
+            p = bot.calc_price(gb, months, env=env, is_renew=bool(target_un), coupon_pct=cpct, user_id=uid,
+                               renew_username=target_un)
             unit_cost = int(p["total_toman"])
             total_cost = unit_cost * qty
             # Idempotency (S2): claim the key before any deduction. A repeat
@@ -2218,7 +2229,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     ok, msg, pct = bot.validate_coupon(coupon, uid)
                     if not ok:
                         return self._send_json(400, {"error": msg})
-                price = bot.calc_price(gb, months, env=env, is_renew=bool(target), coupon_pct=pct, user_id=uid)
+                price = bot.calc_price(gb, months, env=env, is_renew=bool(target), coupon_pct=pct, user_id=uid,
+                                       renew_username=target)
                 amount = int(price["total_toman"])
                 rate = price["usdt_rate"]
                 # USDT buy with no live rate must not silently issue a 0-USDT

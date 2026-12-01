@@ -665,6 +665,7 @@
             </div>
           </fieldset>
           <div id="renewalPreview" class="report-stack" aria-live="polite" style="margin-top:6px"></div>
+          <div id="renewLinkNote" class="muted" style="display:none;font-size:12px;margin-top:6px">تخفیف تمدید فقط برای سرویس‌هایی است که با همین حساب در همین ربات ساخته شده‌اند.</div>
           <button class="btn btn-sm" style="margin-block-start:10px;margin-inline-start:8px;color:#fda4af" onclick="clearRenewTarget()">لغو تمدید</button>
         </div>
         <div id="purchaseAliasRow" style="margin-bottom:10px">
@@ -741,6 +742,13 @@
           <input id="renewLinkInput" type="url" dir="ltr" placeholder="لینک سابسکریپشن" aria-label="لینک سابسکریپشن" autocomplete="off" required>
           <button class="btn btn-sm" type="submit">🔄 تمدید</button>
         </form>
+        <div class="muted" style="font-size:12px;line-height:1.9;margin-top:8px">
+          <strong>ساب قدیمی دارید؟</strong><br>
+          ۱. لینک سابسکریپشن را از برنامه‌تان کپی کنید (در Hiddify و V2RayNG از بخش اشتراک‌ها، گزینه‌ی «کپی لینک»).<br>
+          ۲. لینک را بالا بگذارید و «تمدید» را بزنید.<br>
+          ۳. حجم و مدت را انتخاب کنید و پرداخت کنید؛ همان اشتراک قبلی تمدید می‌شود و نیازی به نصب دوباره نیست.<br>
+          تخفیف تمدید فقط برای سرویس‌هایی است که با همین حساب در همین ربات ساخته شده‌اند.
+        </div>
         <div id="resellerSubSearch" hidden>
           <input id="resellerSubQuery" type="search" placeholder="جست‌وجو با نام یا آیدی اشتراک" aria-label="جست‌وجوی اشتراک" oninput="showResellerSubsPage(1)">
           <p id="resellerSubCount" class="muted" aria-live="polite"></p>
@@ -898,7 +906,7 @@
         </div>
         <div class="btn-row">
           <div style="flex:1"><label>📦 آستانه عمده (GB):</label><input id="adm_bulk_threshold_gb" type="number" /></div>
-          <div style="flex:1"><label>🔄 تخفیف تمدید (٪):</label><input id="adm_renew_discount_pct" type="number" step="0.5" /></div>
+          <div style="flex:1"><label>🔄 تخفیف تمدید (٪، فقط سرویس‌های خود ربات):</label><input id="adm_renew_discount_pct" type="number" step="0.5" /></div>
         </div>
         <div class="btn-row">
           <div style="flex:1"><label>🏷 تخفیف کمپین (٪):</label><input id="adm_global_discount_pct" type="number" step="0.5" /></div>
@@ -2150,6 +2158,7 @@
       closePayBox();
       state.renewLink = link;
       state.renewTarget = uname;
+      document.getElementById('renewLinkNote').style.display = link ? 'block' : 'none';
       document.getElementById('renewModeAdd').checked = true;
       document.getElementById('renewBadge').style.display = 'inline-block';
       document.getElementById('renewTargetRow').style.display = 'block';
@@ -2160,6 +2169,7 @@
     function clearRenewTarget() {
       state.renewLink = '';
       state.renewTarget = '';
+      document.getElementById('renewLinkNote').style.display = 'none';
       document.getElementById('renewBadge').style.display = 'none';
       document.getElementById('renewTargetRow').style.display = 'none';
       document.getElementById('purchaseAliasRow').style.display = 'block';

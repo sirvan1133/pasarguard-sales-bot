@@ -588,6 +588,61 @@ try:
           "Q2" in [q["quote_id"] for q in ms._open_quotes()])
 finally:
     bot.send_message = orig_send
+
+# --- renew discount only for subs created in this bot by the same user ---
+# The 10% renew discount used to apply to every renewal, including an
+# old sub pasted by link and a sub someone else created and handed over
+# (Ali builds it, Hossein renews it). calc_price now grants it only
+# when the renewing user owns the subscription in this bot's orders.
+print("-- renew discount eligibility")
+(TMP / "settings.json").write_text(json.dumps({"renew_discount_pct": 10}), encoding="utf-8")
+import_fixtures("settings.json")
+(TMP / "orders.json").write_text(json.dumps({
+    "OWN": {"id": "OWN", "user_id": 111, "type": "buy", "gb": 30, "months": 1,
+            "status": "approved", "panel_username": "u_own",
+            "sub_url": "https://panel.example/sub/own", "created_at": now - 30 * 86400},
+    "ALI": {"id": "ALI", "user_id": 222, "type": "buy", "gb": 30, "months": 1,
+            "status": "approved", "panel_username": "u_ali",
+            "sub_url": "https://panel.example/sub/ali", "created_at": now - 30 * 86400},
+}), encoding="utf-8")
+import_fixtures("orders.json")
+base = bot.calc_price(30, 1, env={}, is_renew=False, user_id=111)
+own = bot.calc_price(30, 1, env={}, is_renew=True, user_id=111, renew_username="u_own")
+check("own in-bot sub renew gets the 10% discount", own["discount_pct"] == 10, str(own))
+check("own renew is cheaper than a new buy",
+      own["total_toman"] < base["total_toman"], f'{own["total_toman"]} vs {base["total_toman"]}')
+check("someone else's sub renews at full price",
+      bot.calc_price(30, 1, env={}, is_renew=True, user_id=111, renew_username="u_ali")["discount_pct"] == 0)
+check("external sub (no order) renews at full price",
+      bot.calc_price(30, 1, env={}, is_renew=True, user_id=111, renew_username="u_ext")["discount_pct"] == 0)
+check("renew without a named sub gets no discount",
+      bot.calc_price(30, 1, env={}, is_renew=True, user_id=111)["discount_pct"] == 0)
+check("a new buy never gets the renew discount",
+      bot.calc_price(30, 1, env={}, is_renew=False, user_id=111, renew_username="u_own")["discount_pct"] == 0)
+
+
+def _fake_panel_renew(env, path, method="GET", body=None):
+    un = urllib.parse.unquote(path.rsplit("/", 1)[-1])
+    return {"username": un, "status": "active", "expire": now + 30 * 86400,
+            "used_traffic": 0, "data_limit": 30 * 1024 ** 3,
+            "subscription_url": f"https://panel.example/sub/{un}"}
+
+
+orig_panel_request = bot.panel_request
+bot.panel_request = _fake_panel_renew
+try:
+    st, r = post_as("/vpnapp/api/calc",
+                    {"gb": 30, "months": 1, "is_renew": True, "target_username": "u_own"},
+                    "real-token-123", 111)
+    check("calc endpoint gives the discount for your own sub",
+          st == 200 and r.get("discount_pct") == 10, f"{st} {r}")
+    st, r = post_as("/vpnapp/api/calc",
+                    {"gb": 30, "months": 1, "is_renew": True, "target_username": "u_ali"},
+                    "real-token-123", 111)
+    check("calc endpoint gives no discount for someone else's sub",
+          st == 200 and r.get("discount_pct") == 0, f"{st} {r}")
+finally:
+    bot.panel_request = orig_panel_request
 ms_src = (HERE / "miniapp_server.py").read_text(encoding="utf-8")
 check("admin bootstrap serves pending_quotes",
       '"pending_quotes": quote_list' in ms_src)

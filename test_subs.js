@@ -97,5 +97,18 @@ check('status badges are Persian',
 const activeCount = subs.filter(s => s.status === 'active').length;
 check('mock data: 2 of 4 subs are active', activeCount === 2, `got ${activeCount}`);
 
+// --- 5. Renew guide + discount rule (UX for old/external subs) --------
+check('renew guide box explains the 3 steps',
+  html.includes('ساب قدیمی دارید؟') && html.includes('کپی لینک')
+  && html.includes('همان اشتراک قبلی تمدید می‌شود'));
+check('renew guide states the discount rule',
+  html.includes('تخفیف تمدید فقط برای سرویس‌هایی است که با همین حساب در همین ربات ساخته شده‌اند'));
+check('shop renew row has the link-renew note element',
+  html.includes('id="renewLinkNote"'));
+check('startRenew toggles the note for link renews',
+  html.includes("renewLinkNote').style.display = link ? 'block' : 'none'"));
+check('admin renew-discount label names the rule',
+  html.includes('تخفیف تمدید (٪، فقط سرویس‌های خود ربات)'));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

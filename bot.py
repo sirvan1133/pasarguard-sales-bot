@@ -614,6 +614,7 @@ def calc_price(
     is_renew: bool = False,
     coupon_pct: float = 0.0,
     user_id: int | None = None,
+    renew_username: str = "",
 ) -> dict:
     effective_env = env or load_env()
     cfg = get_settings(effective_env)
@@ -630,7 +631,16 @@ def calc_price(
         threshold = int(cfg["bulk_threshold_gb"])
         pct_under = float(cfg["pct_under_threshold"])
         pct_over = float(cfg["pct_over_threshold"])
-        renew_pct = float(cfg["renew_discount_pct"]) if is_renew else 0.0
+        # The renew discount is only for a subscription this user created
+        # in this bot: an old/external sub pasted by link, or a sub someone
+        # else created and handed over, renews at full price. Ownership
+        # is checked here (the single choke point), so every caller —
+        # MiniApp quote, wallet buy, invoice, receipt — enforces it.
+        if is_renew and renew_username and user_id:
+            renew_pct = float(cfg["renew_discount_pct"]) if owns_subscription(
+                load_json(ORDERS_PATH), int(user_id), renew_username) else 0.0
+        else:
+            renew_pct = 0.0
         global_pct = float(cfg.get("global_discount_pct", 0.0) or 0.0)
         total_discount_pct = min(90.0, renew_pct + global_pct + float(coupon_pct or 0.0))
         if months <= 1:
@@ -3866,7 +3876,8 @@ def show_invoice(
     if not coupon_allowed:
         coupon_code, coupon_pct = "", 0.0
     qty = 1 if is_renew or not inv_id else int((get_invoice(inv_id) or {}).get("qty", 1))
-    p = calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=coupon_pct, user_id=chat_id)
+    p = calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=coupon_pct, user_id=chat_id,
+                   renew_username=target_username)
     if not inv_id:
         proof = chat_renew_link_proofs.get(chat_id)
         link_proof = proof[1] if proof and proof[0] == target_username and proof[2] > time.monotonic() else ""
@@ -4273,7 +4284,8 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
         usdt_amount = float(st.get("usdt_amount") or (round(amt_tmn / rate, 2) if rate else 0))
         p = {"total_toman": amt_tmn, "usdt_rate": rate, "usdt_amount": usdt_amount}
     else:
-        p = calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=coupon_pct, user_id=user_id)
+        p = calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=coupon_pct, user_id=user_id,
+                       renew_username=target_username)
         if pay_method == "card" and st.get("card_toman"):
             p["total_toman"] = int(st["card_toman"])
         if pay_method == "usdt" and st.get("usdt_amount"):
@@ -4841,10 +4853,20 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
         buttons = [[{"text": f"🔄 {un}", "callback_data": f"ren_pick:{un}"}] for un in my_unames[:8]]
         buttons.append([{"text": "✏️ وارد کردن لینک سابسکریپشن", "callback_data": "ren_custom"}])
         buttons.append([{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
+        renew_help = (
+            "• سرویس‌های خودتان را از لیست پایین انتخاب کنید.\n"
+            "• اگر ساب شما قدیمی است یا از جای دیگری آمده، «✏️ وارد کردن لینک سابسکریپشن» را بزنید و لینک کامل آن را بفرستید.\n"
+            "لینک را از برنامه‌تان کپی کنید (در Hiddify و V2RayNG از بخش اشتراک‌ها، گزینه‌ی «کپی لینک»)."
+        )
+        if disc > 0:
+            renew_help += (
+                f"\nتخفیف {disc:g}٪ تمدید فقط برای سرویس‌هایی است که با همین حساب در همین ربات ساخته شده‌اند؛ "
+                "ساب‌های قدیمیِ خارج از ربات شامل تخفیف نمی‌شوند."
+            )
         send_message(
             token,
             chat_id,
-            f"🔄 <b>تمدید اشتراک{discount_label}</b>\n\nاشتراک مورد نظر را انتخاب کنید یا لینک کامل سابسکریپشن را وارد کنید:",
+            f"🔄 <b>تمدید اشتراک{discount_label}</b>\n\n{renew_help}",
             reply_markup={"inline_keyboard": buttons},
         )
         return
@@ -4922,7 +4944,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 )
             except Exception:
                 user_states[user_id] = st
-                send_message(token, chat_id, "❌ اعتبار لینک اشتراک تأیید نشد. لینک کامل و فعلی را دوباره بفرستید:", env=env, user_id=user_id)
+                send_message(token, chat_id, "❌ اعتبار لینک اشتراک تأیید نشد. لینک کامل و فعلی را از برنامه‌تان (بخش اشتراک‌ها ← کپی لینک) کپی کنید و دوباره بفرستید:", env=env, user_id=user_id)
             return
 
         if step == "await_custom_gb":
@@ -6470,7 +6492,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         coupon_pct = float(inv.get("coupon_pct", 0.0) or 0.0)
         if not can_use_coupon(user_id, env):
             coupon_code, coupon_pct = "", 0.0
-        p = calc_price(gb, months, env=env, is_renew=bool(target_username), coupon_pct=coupon_pct, user_id=user_id)
+        p = calc_price(gb, months, env=env, is_renew=bool(target_username), coupon_pct=coupon_pct, user_id=user_id,
+                       renew_username=target_username)
         qty = 1 if target_username else int(inv.get("qty", 1))
         if qty > 1 and method != "wallet":
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "پرداخت گروهی فقط از کیف پول است", "show_alert": True})
