@@ -1562,7 +1562,8 @@
       try {
         const coupon = document.getElementById('couponInput').value.trim();
         const qty = state.renewTarget ? 1 : Math.max(1, Math.min(20, parseInt(state.qty || 1)));
-        const res = await api('buy_wallet', 'POST', { gb: state.gb, months: state.months, target_username: state.renewLink ? '' : state.renewTarget, renew_link: state.renewLink, coupon, qty, subscription_alias: purchaseAliasValue(), start_fresh: document.getElementById('renewModeFresh').checked });
+        const idemKey = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('k-' + Date.now() + '-' + Math.random().toString(36).slice(2));
+        const res = await api('buy_wallet', 'POST', { gb: state.gb, months: state.months, target_username: state.renewLink ? '' : state.renewTarget, renew_link: state.renewLink, coupon, qty, subscription_alias: purchaseAliasValue(), start_fresh: document.getElementById('renewModeFresh').checked, idempotency_key: idemKey });
         showToast('✅ ' + res.message);
         selectQty(1);
         clearRenewTarget();

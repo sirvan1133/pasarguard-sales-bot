@@ -5,6 +5,7 @@ import html
 import json
 import logging
 import os
+import re
 import secrets
 import subprocess
 import tempfile
@@ -57,6 +58,71 @@ bot = _LazyBot()
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger("miniapp")
+
+# Idempotency for /vpnapp/api/buy_wallet (S2): a client retry (double tap,
+# network retry, second tab) must not deduct the wallet twice. The client
+# sends one idempotency_key per purchase attempt; the server claims it
+# before any deduction, stores the successful result for 24h and replays
+# it on a repeat. A claim left "processing" for >5 min is stale and may
+# be retried. Records live in idempotency.json next to the other data
+# files; losing the file only loses the 24h replay window.
+IDEMPOTENCY_TTL = 24 * 3600
+_IDEM_KEY_RE = re.compile(r"[A-Za-z0-9_-]{8,64}")
+
+
+def _idem_path():
+    return bot.DATA_DIR / "idempotency.json"
+
+
+def _idem_load():
+    try:
+        records = bot.load_json(_idem_path())
+    except Exception:
+        return {}
+    if not isinstance(records, dict):
+        return {}
+    now = int(time.time())
+    return {k: v for k, v in records.items()
+            if isinstance(v, dict) and int(v.get("created_at") or 0) + IDEMPOTENCY_TTL > now}
+
+
+def _idem_lookup(uid, key):
+    rec = _idem_load().get(f"{uid}:{key}")
+    if not rec:
+        return None
+    if rec.get("status") == "processing" and int(rec.get("created_at") or 0) + 300 < int(time.time()):
+        return None  # stale claim: the attempt never finished, retry is safe
+    return rec
+
+
+def _idem_claim(uid, key):
+    with bot.orders_lock:
+        records = _idem_load()
+        existing = records.get(f"{uid}:{key}")
+        if existing and existing.get("status") == "done":
+            return False
+        if (existing and existing.get("status") == "processing"
+                and int(existing.get("created_at") or 0) + 300 >= int(time.time())):
+            return False
+        records[f"{uid}:{key}"] = {"status": "processing", "created_at": int(time.time())}
+        bot.save_json(_idem_path(), records)
+    return True
+
+
+def _idem_complete(uid, key, result):
+    with bot.orders_lock:
+        records = _idem_load()
+        records[f"{uid}:{key}"] = {"status": "done", "created_at": int(time.time()), "result": result}
+        bot.save_json(_idem_path(), records)
+
+
+def _idem_release(uid, key):
+    with bot.orders_lock:
+        records = _idem_load()
+        records.pop(f"{uid}:{key}", None)
+        bot.save_json(_idem_path(), records)
+
+
 
 
 def _notify_order_customer(token: str, uid: int, order_id: str, message: str) -> None:
@@ -1594,7 +1660,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(200, {"message": message})
             return self._send_json(404, {"error": "Not found"})
 
-        if is_demo and path in ("/vpnapp/api/payment_quote", "/vpnapp/api/buy_wallet", "/vpnapp/api/submit_receipt", "/vpnapp/api/trial", "/vpnapp/api/transfer", "/vpnapp/api/topup_submit"):
+        if is_demo and path in ("/vpnapp/api/payment_quote", "/vpnapp/api/buy_wallet", "/vpnapp/api/submit_receipt", "/vpnapp/api/trial", "/vpnapp/api/transfer", "/vpnapp/api/topup_submit",
+                               "/vpnapp/api/create_order", "/vpnapp/api/sub_revoke",
+                               "/vpnapp/api/subscription_alias", "/vpnapp/api/default_purchase_alias",
+                               "/vpnapp/api/tickets", "/vpnapp/api/tickets/reply",
+                               "/vpnapp/api/tickets/close", "/vpnapp/api/tickets/reopen"):
             return self._send_json(200, {"ok": True, "message": "🧪 این عملیات در حالت تست و نمایشی شبیه‌سازی شد (تغییری در سرور واقعی ثبت نشد)."})
 
         if is_demo and path in ("/vpnapp/api/reseller_apply", "/vpnapp/api/reseller_sub_delete"):
@@ -1698,20 +1768,44 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             p = bot.calc_price(gb, months, env=env, is_renew=bool(target_un), coupon_pct=cpct, user_id=uid)
             unit_cost = int(p["total_toman"])
             total_cost = unit_cost * qty
+            # Idempotency (S2): claim the key before any deduction. A repeat
+            # with the same key replays the stored result instead of
+            # charging the wallet again. No key = old behaviour (no guard).
+            idem_key = str(body.get("idempotency_key") or "").strip()
+            if idem_key and not _IDEM_KEY_RE.fullmatch(idem_key):
+                return self._send_json(400, {"error": "کلید یکتای خرید نامعتبر است"})
+            if idem_key:
+                existing = _idem_lookup(uid, idem_key)
+                if existing and existing.get("status") == "done":
+                    result = dict(existing.get("result") or {})
+                    if result.get("error"):
+                        return self._send_json(int(result.get("http") or 503), {"error": result["error"]})
+                    result["duplicate"] = True
+                    return self._send_json(200, result)
+                if existing and existing.get("status") == "processing":
+                    return self._send_json(409, {"error": "این خرید در حال پردازش است؛ چند لحظه صبر کنید و دوباره تلاش نکنید."})
+                if not _idem_claim(uid, idem_key):
+                    return self._send_json(409, {"error": "این خرید در حال پردازش است؛ چند لحظه صبر کنید و دوباره تلاش نکنید."})
             coupon_ref = secrets.token_hex(12)
             if not bot.reserve_coupon(coupon, uid, coupon_ref, cpct):
+                if idem_key:
+                    _idem_release(uid, idem_key)
                 return self._send_json(409, {"error": "کد تخفیف دیگر قابل استفاده نیست"})
             order_ids = [secrets.token_hex(4).upper() for _ in range(qty)]
             ok_ded, new_bal = bot.adjust_wallet_balance(uid, -total_cost, f"خرید/تمدید {qty}×({gb}GB/{months}M) از مینی‌اپ",
                                                        order_shares=dict.fromkeys(order_ids, unit_cost))
             if not ok_ded:
                 bot.finish_coupon(coupon, uid, coupon_ref, used=False)
+                if idem_key:
+                    _idem_release(uid, idem_key)
                 return self._send_json(400, {"error": "موجودی کیف پول کافی نیست"})
             upstream_rates = []
             ok_up, err_up = bot.charge_upstream_chain(bot.DATA_DIR, gb * qty, note=f"خرید مینی‌اپ {uid} ({qty}×{gb}GB)", rates=upstream_rates)
             if not ok_up:
                 bot.finish_coupon(coupon, uid, coupon_ref, used=False)
                 bot.adjust_wallet_balance(uid, total_cost, "برگشت وجه خطای موجودی بالادست")
+                if idem_key:
+                    _idem_release(uid, idem_key)
                 return self._send_json(400, {"error": err_up})
             created_items = []
             renewal_started = False
@@ -1764,10 +1858,14 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     orders = bot.load_json(bot.ORDERS_PATH)
                     orders[oid].update(status="refunded", review_reason="")
                     bot.save_json(bot.ORDERS_PATH, orders)
+                if idem_key:
+                    _idem_release(uid, idem_key)
                 return self._send_json(409, {"error": f"{e} مبلغ به کیف پول برگشت."})
             except Exception as e:
                 if renewal_started:
                     log.exception("Wallet renewal %s needs panel reconciliation", oid)
+                    if idem_key:
+                        _idem_complete(uid, idem_key, {"error": f"نتیجهٔ تمدید سفارش #{oid} در حال بررسی است. دوباره پرداخت نکنید.", "http": 503})
                     return self._send_json(503, {"error": f"نتیجهٔ تمدید سفارش #{oid} در حال بررسی است. دوباره پرداخت نکنید."})
                 rem_cnt = qty - len(created_items)
                 if rem_cnt > 0:
@@ -1775,6 +1873,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     _, new_bal = bot.adjust_wallet_balance(uid, unit_cost * rem_cnt, "برگشت وجه خطای ساخت از مینی‌اپ")
                 if not created_items:
                     bot.finish_coupon(coupon, uid, coupon_ref, used=False)
+                    if idem_key:
+                        _idem_release(uid, idem_key)
                     return self._send_json(500, {"error": f"خطا در پنل: {e}"})
             ok_cnt = len(created_items)
             bot.finish_coupon(coupon, uid, coupon_ref, used=ok_cnt > 0)
@@ -1787,6 +1887,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     token, uid, env, uid, oid, uname, sub_url, gb, months,
                     p, is_renewal=bool(target_un), alias=alias,
                 )
+            if idem_key:
+                _idem_complete(uid, idem_key, {"message": f"{ok_cnt} سرویس با موفقیت ساخته شد", "balance": new_bal,
+                                               "items": [{"order_id": o, "username": u, "sub_url": s} for o, u, s, _a in created_items]})
             return self._send_json(200, {"message": f"{ok_cnt} سرویس با موفقیت ساخته شد", "balance": new_bal})
 
         if path == "/vpnapp/api/payment_quote":
