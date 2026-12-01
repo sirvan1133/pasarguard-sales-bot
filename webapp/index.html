@@ -299,11 +299,11 @@
     .admin-card-content[hidden] { display: none; }
     #page-admin .admin-queue { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
     .admin-queue .stat-box {
-      display: flex; align-items: center; justify-content: space-between; gap: 6px;
-      padding: 9px 10px; min-height: 44px; border-radius: 12px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+      padding: 8px 6px; min-height: 52px; border-radius: 12px;
       background: rgba(18,25,43,.72);
     }
-    .admin-queue .lbl { margin: 0; font-size: 11px; font-weight: 700; }
+    .admin-queue .lbl { margin: 0; font-size: 10.5px; font-weight: 700; white-space: nowrap; text-align: center; }
     .admin-queue .val { margin: 0; font-size: 16px; }
     .admin-queue #admPend { color: #fcd34d; }
     .admin-queue #admUnanswered { color: #93c5fd; }
@@ -881,7 +881,7 @@
         <div class="muted" style="margin-top:4px">ارقام به‌صورت تصادفی نمایش داده می‌شوند و تغییر تنظیمات در حالت تست غیرفعال است.</div>
       </div>
       <div class="stats-grid admin-queue">
-        <div class="stat-box"><div class="lbl">⏳ سفارش‌های در انتظار</div><div class="val" id="admPend">۰</div></div>
+        <div class="stat-box"><div class="lbl">⏳ سفارش‌های باز</div><div class="val" id="admPend">۰</div></div>
         <div class="stat-box"><div class="lbl">🎫 تیکت‌های بی‌پاسخ</div><div class="val" id="admUnanswered">۰</div></div>
         <div class="stat-box"><div class="lbl">💳 فاکتورهای باز</div><div class="val" id="admOpenQuotes">۰</div></div>
       </div>

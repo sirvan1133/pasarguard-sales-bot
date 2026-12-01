@@ -506,5 +506,14 @@ check("bootstrap pending_quotes_count matches the open quotes",
 check("bootstrap pending_quotes list matches the count",
       len(adm.get("pending_quotes") or []) == adm.get("pending_quotes_count"))
 
+# --- admin stat row: stacked boxes, labels never wrap ---
+print("-- admin stat row labels stay on one line")
+check("admin stat boxes stack label above number",
+      "flex-direction: column" in html_src)
+check("admin stat labels never wrap mid-phrase",
+      ".admin-queue .lbl" in html_src and "white-space: nowrap" in html_src)
+check("first stat label shortened to fit one line",
+      '<div class="lbl">⏳ سفارش‌های باز</div>' in html_src)
+
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL SERVER-FIX TESTS PASSED")
 sys.exit(1 if FAILED else 0)
