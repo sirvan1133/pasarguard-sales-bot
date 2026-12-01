@@ -1,0 +1,95 @@
+// test_subs.js — checks for the home "active services" count and the
+// compact expired-service cards in webapp/index.html (renderSubs).
+// Runs the REAL renderSubs function from the file against a fake DOM.
+// Usage: node test_subs.js [path/to/index.html]
+const fs = require('fs');
+const path = require('path');
+
+const htmlPath = process.argv[2] || path.join(__dirname, 'webapp', 'index.html');
+const html = fs.readFileSync(htmlPath, 'utf8');
+
+let pass = 0, fail = 0;
+function check(name, cond, extra) {
+  if (cond) { pass++; console.log(`PASS ${name}`); }
+  else { fail++; console.log(`FAIL ${name}${extra ? ' — ' + extra : ''}`); }
+}
+function count(str, sub) { return str.split(sub).length - 1; }
+
+// --- 1. Home-page count: only active subs -------------------------------
+check('home count filters to active only',
+  html.includes("state.subs.filter(s => s.status === 'active').length"),
+  'filter expression missing');
+check('home count no longer uses all subs',
+  !html.includes('state.subs.length} عدد'),
+  'old count expression still present');
+
+// --- 2. Extract the real renderSubs + ticketText and run them -----------
+function extract(src, startMark, endMark, includeEnd) {
+  const a = src.indexOf(startMark);
+  if (a < 0) throw new Error('start not found: ' + startMark);
+  const b = src.indexOf(endMark, a);
+  if (b < 0) throw new Error('end not found: ' + endMark);
+  return src.slice(a, includeEnd ? b + endMark.length : b);
+}
+const ticketTextSrc = extract(html, 'function ticketText', '\n    }', true);
+const renderSubsSrc = extract(html, 'function renderSubs() {', '\n    async function revokeSub', false);
+
+const box = { innerHTML: '' };
+const search = { hidden: true };
+const pages = { replaceChildren() {} };
+const query = { value: '' };
+const document = {
+  getElementById(id) {
+    if (id === 'subsList') return box;
+    if (id === 'resellerSubSearch') return search;
+    if (id === 'resellerSubPages') return pages;
+    if (id === 'resellerSubQuery') return query;
+    throw new Error('unexpected getElementById: ' + id);
+  },
+};
+
+const subs = [
+  { username: 'u_exp1', alias: '', status: 'expired', used_gb: 50, limit_gb: 50, rem_gb: 0, expire_text: '1405-09-08 17:24', rem_days: null, sub_url: '' },
+  { username: 'u_active1', alias: 'سرویس اصلی', status: 'active', used_gb: 10, limit_gb: 50, rem_gb: 40, expire_text: '1405-10-01 12:00', rem_days: 30, sub_url: 'https://x/sub/1' },
+  { username: 'u_dis1', alias: '', status: 'disabled', used_gb: 5, limit_gb: 30, rem_gb: 25, expire_text: '1405-10-20 00:00', rem_days: 20, sub_url: '' },
+  { username: 'u_active2', alias: '', status: 'active', used_gb: 1, limit_gb: 30, rem_gb: 29, expire_text: '1405-11-15 00:00', rem_days: 45, sub_url: 'https://x/sub/2' },
+];
+const state = { subs, isReseller: false };
+let resellerSubsPage = 1;
+function showResellerSubsPage() {}
+
+eval(ticketTextSrc);
+eval(renderSubsSrc);
+renderSubs();
+const out = box.innerHTML;
+
+// --- 3. Behaviour assertions --------------------------------------------
+check('active subs sort before expired/disabled',
+  out.indexOf('u_active1') < out.indexOf('u_exp1') &&
+  out.indexOf('u_active2') < out.indexOf('u_dis1') &&
+  out.indexOf('u_active1') < out.indexOf('u_dis1'),
+  'order wrong');
+check('non-active subs render compact (2 sub-expired cards)',
+  count(out, 'sub-expired') === 2, `got ${count(out, 'sub-expired')}`);
+check('full cards only for active subs (2 prog-wrap)',
+  count(out, 'prog-wrap') === 2, `got ${count(out, 'prog-wrap')}`);
+check('QR button only on active subs (2 openQr)',
+  count(out, 'openQr(') === 2, `got ${count(out, 'openQr(')}`);
+check('compact card keeps the renew button',
+  out.includes("startRenew('u_exp1')") && out.includes("startRenew('u_dis1')"));
+check('compact card shows the expiry date',
+  out.includes('1405-09-08 17:24'));
+check('compact card has no import buttons',
+  count(out, 'Hiddify') === 2 && count(out, 'v2rayNG') === 4,
+  `Hiddify=${count(out, 'Hiddify')} v2rayNG=${count(out, 'v2rayNG')} (expect 2/4: only the two active cards)`);
+check('active card keeps usage text',
+  out.includes('📦 مصرف:') && out.includes('سرویس اصلی'));
+check('status badges are Persian',
+  out.includes('منقضی‌شده') && out.includes('غیرفعال'));
+
+// --- 4. Home count logic (same filter as the page uses) -----------------
+const activeCount = subs.filter(s => s.status === 'active').length;
+check('mock data: 2 of 4 subs are active', activeCount === 2, `got ${activeCount}`);
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
