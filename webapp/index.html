@@ -26,6 +26,10 @@
       --radius: 12px;
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    /* Keep the layout width fixed across tabs: reserve the scrollbar gutter
+       so a tab with a scrollbar does not shift the centred container (and
+       the topbar avatar) sideways, and never allow horizontal scrolling. */
+    html { scrollbar-gutter: stable; overflow-x: hidden; }
     body {
       margin: 0;
       padding: 0 0 88px 0;

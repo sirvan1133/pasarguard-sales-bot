@@ -165,6 +165,8 @@ check('profile avatar flight: small topbar photo animates onto the big profile p
   && html.includes('flyAvatar(flyFrom, flyTo, flyFromRect)'));
 check('avatar and profile photo fade during the flight',
   html.includes('transition: opacity .25s ease;'));
+check('topbar avatar does not shift sideways between tabs',
+  html.includes('html { scrollbar-gutter: stable; overflow-x: hidden; }'));
 check('home topbar identity box stretches to fill the left side',
   html.includes('.brand { display: flex; align-items: stretch; gap: 8px; flex: 1;')
   && html.includes('.user-meta { flex: 1; min-width: 0; }')
