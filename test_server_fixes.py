@@ -394,5 +394,84 @@ check("admin pending list has a cancel button",
 check("cancelled status has a Persian label in the MiniApp",
       "cancelled: ['لغوشده', 'b-closed']" in webapp.read_text(encoding="utf-8"))
 
+# --- open payment quotes visible to the admin (and cancellable) ---
+# A quote only becomes an order after its receipt is submitted, so the
+# admin's pending-orders list never showed the open payment requests
+# the user sees on their receipt screen. The admin now gets the same
+# list (pending_quotes) with a cancel action per quote.
+print("-- open payment quotes (_open_quotes + admin/quote_cancel)")
+now = int(time.time())
+(TMP / "invoices.json").write_text(json.dumps({
+    "Q1": {"user_id": 111, "kind": "topup", "method": "card", "card_toman": 250500,
+           "total_toman": 250500, "ts": now - 3600},
+    "Q2": {"user_id": 222, "kind": "buy", "method": "usdt", "usdt_amount": 1.67,
+           "gb": 30, "months": 1, "ts": now - 60},
+    "Q3": {"user_id": 111, "kind": "topup", "method": "card", "card_toman": 100000,
+           "paid": True, "ts": now - 60},
+    "Q4": {"user_id": 111, "kind": "buy", "method": "card", "card_toman": 100000,
+           "cancelled": True, "ts": now - 60},
+    "Q5": {"user_id": 111, "kind": "buy", "method": "card", "card_toman": 100000,
+           "ts": now - 25 * 3600},
+    "Q6": {"user_id": 111, "kind": None, "method": "card",
+           "receipt_state": {"is_topup": True, "topup_toman": 50000, "usdt_amount": None,
+                             "gb": 0, "months": 0, "target_username": "", "coupon_code": "",
+                             "coupon_pct": 0.0, "start_fresh": False, "subscription_alias": "",
+                             "renew_link_proof": ""},
+           "ts": now - 120},
+    "Q7": {"user_id": 333, "kind": "buy", "method": "card", "card_toman": 150000,
+           "gb": 30, "months": 1, "ts": now - 30},
+    "Q8": {"user_id": 111, "kind": "reseller", "method": "card", "card_toman": 100000,
+           "ts": now - 60},
+}), encoding="utf-8")
+check("open quotes list the unpaid in-window ones, newest first",
+      [q["quote_id"] for q in ms._open_quotes()] == ["Q7", "Q6", "Q2", "Q1"],
+      str([q["quote_id"] for q in ms._open_quotes()]))
+check("legacy receipt_state quote is normalised to a topup",
+      [q for q in ms._open_quotes() if q["quote_id"] == "Q6"][0].get("kind") == "topup")
+check("open quotes filter by user",
+      [q["quote_id"] for q in ms._open_quotes(111)] == ["Q6", "Q1"])
+check("open quotes are empty for a user with none",
+      ms._open_quotes(999) == [])
+sent = []
+bot.send_message = lambda token, chat_id, text, **kw: sent.append((chat_id, text))
+try:
+    st, r = post_as("/vpnapp/api/admin/quote_cancel",
+                    {"quote_id": "Q1"}, "real-token-123", 111)
+    check("admin endpoint cancels an open quote",
+          st == 200 and "لغو شد" in str(r.get("message") or ""), f"{st} {r}")
+    check("cancelled quote is marked in invoices.json",
+          json.loads((TMP / "invoices.json").read_text())["Q1"].get("cancelled") is True)
+    check("quote cancel notifies the owner (admin + support)",
+          len(sent) == 1 and sent[0][0] == 111
+          and "مدیریت" in sent[0][1] and "پشتیبانی" in sent[0][1], str(sent))
+    check("cancelled quote leaves the open list",
+          "Q1" not in [q["quote_id"] for q in ms._open_quotes()])
+    st, r = post_as("/vpnapp/api/receipt_requests", {}, "real-token-123", 111)
+    check("cancelled quote leaves the user's receipt list",
+          st == 200 and "Q1" not in [q["quote_id"] for q in r.get("requests", [])]
+          and "Q6" in [q["quote_id"] for q in r.get("requests", [])], f"{st} {r}")
+    st, r = post_as("/vpnapp/api/admin/quote_cancel",
+                    {"quote_id": "Q1"}, "real-token-123", 111)
+    check("endpoint quote-cancel twice is 404", st == 404, f"{st} {r}")
+    st, r = post_as("/vpnapp/api/admin/quote_cancel",
+                    {"quote_id": "Q3"}, "real-token-123", 111)
+    check("endpoint quote-cancel of a paid quote is 404", st == 404, f"{st} {r}")
+    st, r = post_as("/vpnapp/api/admin/quote_cancel",
+                    {"quote_id": "Q5"}, "real-token-123", 111)
+    check("endpoint quote-cancel of an expired quote is 404", st == 404, f"{st} {r}")
+    st, r = post_as("/vpnapp/api/admin/quote_cancel",
+                    {"quote_id": "Q2"}, "real-token-123", 999)
+    check("non-admin cannot cancel a quote", st == 403, f"{st} {r}")
+    check("failed cancel leaves the quote open",
+          "Q2" in [q["quote_id"] for q in ms._open_quotes()])
+finally:
+    bot.send_message = orig_send
+ms_src = (HERE / "miniapp_server.py").read_text(encoding="utf-8")
+check("admin bootstrap serves pending_quotes",
+      '"pending_quotes": quote_list' in ms_src)
+check("admin page has an open-quotes card",
+      "admQuotesList" in webapp.read_text(encoding="utf-8")
+      and "admCancelQuote" in webapp.read_text(encoding="utf-8"))
+
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL SERVER-FIX TESTS PASSED")
 sys.exit(1 if FAILED else 0)

@@ -272,6 +272,35 @@ def _receipt_quote(quote: dict | None) -> dict | None:
     }
 
 
+def _open_quotes(uid: int | None = None) -> list[dict]:
+    """Unpaid payment quotes still inside the 24h window, newest first.
+
+    Same filter as the user's receipt list, optionally for every user
+    (the admin view). A quote only becomes an order after its receipt is
+    submitted, so without this list the admin never sees these open
+    payment requests at all.
+    """
+    cutoff = time.time() - bot.PAYMENT_QUOTE_TTL
+    with bot.orders_lock:
+        invoices = bot.load_json(bot.INVOICES_PATH)
+    out = []
+    for quote_id, quote in reversed(list(invoices.items())):
+        quote = _receipt_quote(quote)
+        kind, method = quote.get("kind"), quote.get("method")
+        if (kind not in ("buy", "topup") or method not in ("card", "usdt")
+                or quote.get("paid") or quote.get("cancelled")
+                or bot._safe_int(quote.get("ts"), 0) <= cutoff):
+            continue
+        if uid is not None and quote.get("user_id") != uid:
+            continue
+        out.append({
+            "quote_id": quote_id, "user_id": quote.get("user_id"), "kind": kind, "method": method,
+            **{key: quote.get(key) for key in ("total_toman", "card_toman", "usdt_amount",
+                                               "gb", "months", "target_username", "coupon", "ts")},
+        })
+    return out
+
+
 def _safe_usdt_rate() -> int | None:
     """USDT rate in Toman, or None when no provider answers. Callers must
     not invent a price: a missing rate is a 503, not a fake 100000 Toman."""
@@ -881,6 +910,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             {"id": "DEMO1A", "user_id": 91001122, "gb": 50, "months": 1, "total_toman": 750000, "pay_method": "card_miniapp"},
                             {"id": "DEMO2B", "user_id": 82003344, "gb": 100, "months": 3, "total_toman": 1530000, "pay_method": "usdt"},
                         ],
+                        "pending_quotes": [
+                            {"quote_id": "DEMOQ001", "user_id": 91001122, "kind": "topup", "method": "card", "card_toman": 250500, "total_toman": 250500, "gb": 0, "months": 0, "target_username": "", "coupon": "", "ts": 1796057106},
+                        ],
                         "open_tickets": [
                             {"id": "TDEMO1", "user_id": 91001122, "subject": "تغییر سرور به آلمان", "category": "پشتیبانی فنی", "status": "waiting_admin", "messages": [{"sender": "user", "text": "سلام لطفاً کانفیگ آلمان بفرستید", "time_text": "12:10"}]},
                         ],
@@ -916,6 +948,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 all_orders = bot.load_json(bot.ORDERS_PATH)
                 pend_list = [o for o in all_orders.values() if o.get("status") == "pending"]
                 pend_list.sort(key=lambda x: int(x.get("created_at") or 0), reverse=True)
+                quote_list = _open_quotes()[:50]
                 appr_list = [o for o in all_orders.values() if o.get("status") == "approved"]
                 all_tks = list(load_tickets().values())
                 all_tks.sort(key=lambda x: (1 if x.get("status") == "closed" else 0, -int(x.get("updated_at") or 0)))
@@ -1027,6 +1060,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "trial_sub_domain": str(cfg.get("trial_sub_domain", "")),
                     },
                     "pending_orders": pend_list[:15],
+                    "pending_quotes": quote_list,
                     "open_tickets": all_tks[:25],
                     "coupons": _admin_coupons(),
                     "resellers": _build_resellers_summary(env, active_only=True),
@@ -1459,6 +1493,19 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             bot.save_json(bot.ORDERS_PATH, orders)
                     return self._send_json(500, {"error": f"خطا در تایید سفارش: {e}"})
                 return self._send_json(200, {"message": f"✅ سفارش #{oid} تایید شد ({res_lbl})"})
+            if path == "/vpnapp/api/admin/quote_cancel":
+                qid = str(body.get("quote_id") or "").strip()
+                if not qid:
+                    return self._send_json(400, {"error": "شناسه فاکتور نامعتبر است"})
+                open_q = [q for q in _open_quotes() if q["quote_id"] == qid]
+                if not open_q:
+                    return self._send_json(404, {"error": "فاکتور باز یافت نشد"})
+                bot.update_invoice(qid, {"cancelled": True})
+                owner = int(open_q[0].get("user_id") or 0)
+                if owner:
+                    _notify_order_customer(token, owner, qid,
+                                           f"🚫 فاکتور پرداخت <code>#{html.escape(qid[-8:])}</code> توسط مدیریت لغو شد.\nدر صورت سوال به پشتیبانی پیام بدهید.")
+                return self._send_json(200, {"message": f"🚫 فاکتور #{qid[-8:]} لغو شد"})
             if path == "/vpnapp/api/admin/revert_order":
                 oid = str(body.get("order_id") or "").strip()
                 if not oid:
@@ -2006,23 +2053,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             return self._send_json(200, {"alias": alias})
 
         if path == "/vpnapp/api/receipt_requests":
-            cutoff = time.time() - bot.PAYMENT_QUOTE_TTL
-            with bot.orders_lock:
-                invoices = bot.load_json(bot.INVOICES_PATH)
-            requests = []
-            for quote_id, quote in reversed(list(invoices.items())):
-                quote = _receipt_quote(quote)
-                kind, method = quote.get("kind"), quote.get("method")
-                if (quote.get("user_id") != uid or kind not in ("buy", "topup")
-                        or method not in ("card", "usdt") or quote.get("paid")
-                        or quote.get("cancelled") or bot._safe_int(quote.get("ts"), 0) <= cutoff):
-                    continue
-                requests.append({
-                    "quote_id": quote_id, "kind": kind, "method": method,
-                    **{key: quote.get(key) for key in ("total_toman", "card_toman", "usdt_amount",
-                                                       "gb", "months", "target_username", "coupon")},
-                })
-            return self._send_json(200, {"requests": requests})
+            return self._send_json(200, {"requests": _open_quotes(uid)})
 
         if path == "/vpnapp/api/create_order":
             gb = max(1, min(5000, int(body.get("gb") or 30)))

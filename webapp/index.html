@@ -1134,6 +1134,10 @@
         <div id="admOrdersList" class="muted">موردی نیست.</div>
       </div>
       <div class="card">
+        <div class="card-title"><span>💳 فاکتورهای باز (پرداخت نشده)</span></div>
+        <div id="admQuotesList" class="muted">موردی نیست.</div>
+      </div>
+      <div class="card">
         <div class="card-title"><span>🎫 تیکت‌های باز کاربران</span></div>
         <div id="admTicketsList" class="muted">موردی نیست.</div>
       </div>
@@ -2518,6 +2522,22 @@
             <button class="btn btn-sm" onclick="admOrderAct('${o.id}','cancel')">🚫 لغو</button>
           </div>
         </div>`;}).join('') : '<div class="muted">سفارش معلقی نیست.</div>';
+      const qBox = document.getElementById('admQuotesList');
+      const quotes = adm.pending_quotes || [];
+      qBox.innerHTML = quotes.length ? quotes.map(q => {
+        const ageMin = Math.max(0, Math.floor((Date.now() / 1000 - (q.ts || 0)) / 60));
+        const ageTxt = ageMin >= 1440 ? `${Math.floor(ageMin / 1440)} روز پیش` : ageMin >= 60 ? `${Math.floor(ageMin / 60)} ساعت پیش` : `${ageMin} دقیقه پیش`;
+        const amount = q.method === 'card' ? Number(q.card_toman || q.total_toman || 0).toLocaleString() + ' تومان' : Number(q.usdt_amount || 0).toFixed(2) + ' USDT';
+        const kind = q.kind === 'topup' ? 'شارژ کیف پول' : q.target_username ? 'تمدید سرویس' : 'خرید سرویس';
+        return `
+        <div class="stat-box" style="margin-bottom:8px">
+          <strong>#${String(q.quote_id).slice(-8)}</strong> • ${kind} • ${amount}
+          <div class="muted">کاربر: ${q.user_id} | 🕐 ${ageTxt}</div>
+          <div class="btn-row" style="margin-top:6px">
+            <button class="btn btn-sm" onclick="admCancelQuote('${q.quote_id}')">🚫 لغو فاکتور</button>
+          </div>
+        </div>`;}).join('') : '<div class="muted">فاکتور بازی نیست.</div>';
+
       const tBox = document.getElementById('admTicketsList');
       const tks = [...(adm.open_tickets || [])].sort((a, b) => (isTicketUnans(a) ? 0 : 1) - (isTicketUnans(b) ? 0 : 1));
       tBox.innerHTML = tks.length ? tks.map(t => {
@@ -3174,6 +3194,16 @@
         await loadBootstrap();
       } catch (e) { showToast('❌ ' + e.message); }
     }
+
+    async function admCancelQuote(quote_id) {
+      try {
+        const res = await api('admin/quote_cancel', 'POST', { quote_id });
+        showToast(res.message);
+        await loadBootstrap();
+      } catch (e) { showToast('❌ ' + e.message); }
+    }
+
+
 
     async function admReplyTicket(tid, inputId = null) {
       const inp = document.getElementById(inputId || ('admTkIn_' + tid));
