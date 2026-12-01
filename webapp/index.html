@@ -51,9 +51,20 @@
       background: var(--accent);
       display: grid; place-items: center; font-weight: 800; font-size: 30px;
       overflow: hidden; position: relative; flex: none;
+      transition: opacity .25s ease;
     }
     .avatar img, .prof-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; }
     .avatar img { position: absolute; inset: 0; }
+    /* Flying avatar: the small topbar photo animating onto the big profile photo (and back). */
+    .avatar-fly {
+      position: fixed; z-index: 100; pointer-events: none;
+      overflow: hidden; display: grid; place-items: center;
+      background: var(--accent); color: #eef2ff; font-weight: 800; font-size: 30px;
+      transition: top .45s cubic-bezier(.22,1,.36,1), left .45s cubic-bezier(.22,1,.36,1),
+        width .45s cubic-bezier(.22,1,.36,1), height .45s cubic-bezier(.22,1,.36,1),
+        border-radius .45s cubic-bezier(.22,1,.36,1);
+    }
+    .avatar-fly img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .prof-avatar {
       width: 64px; height: 64px; border-radius: 16px; margin: 0 auto 8px;
       background: var(--accent); position: relative;
@@ -500,6 +511,7 @@
       color: #eef2ff;
       font-size: clamp(44px, 15vw, 92px);
       font-weight: 800;
+      transition: opacity .25s ease;
     }
     .profile-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .profile-photo-fade {
@@ -1266,12 +1278,76 @@
     const tabOrder = ['home', 'shop', 'subs', 'wallet', 'tickets', 'profile', 'admin'];
     let curTab = 'home';
     let lastBootTs = 0;
+    // Shared-element flight for the profile photo: the small topbar avatar
+    // flies onto the big profile photo (and back when leaving the profile tab).
+    function radiusOf(el) {
+      if (!el) return '12px';
+      const r = getComputedStyle(el).borderRadius;
+      if (r && r !== '0px') return r;
+      const p = el.parentElement;
+      if (p) {
+        const pr = getComputedStyle(p).borderRadius;
+        if (pr && pr !== '0px') return pr;
+      }
+      return '12px';
+    }
+    function flyAvatar(fromEl, toEl, fromRect) {
+      if (!fromEl || !toEl || !fromRect) return false;
+      const toR = toEl.getBoundingClientRect();
+      if (!fromRect.width || !fromRect.height || !toR.width || !toR.height) return false;
+      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+      const fly = document.createElement('div');
+      fly.className = 'avatar-fly';
+      fly.setAttribute('aria-hidden', 'true');
+      fly.innerHTML = fromEl.innerHTML;
+      fly.style.top = fromRect.top + 'px';
+      fly.style.left = fromRect.left + 'px';
+      fly.style.width = fromRect.width + 'px';
+      fly.style.height = fromRect.height + 'px';
+      fly.style.borderRadius = radiusOf(fromEl);
+      document.body.appendChild(fly);
+      fromEl.style.opacity = '0';
+      toEl.style.opacity = '0';
+      void fly.offsetWidth;
+      fly.style.top = toR.top + 'px';
+      fly.style.left = toR.left + 'px';
+      fly.style.width = toR.width + 'px';
+      fly.style.height = toR.height + 'px';
+      fly.style.borderRadius = radiusOf(toEl);
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        fly.remove();
+        toEl.style.opacity = '';
+      };
+      fly.addEventListener('transitionend', finish, { once: true });
+      setTimeout(finish, 750);
+      return true;
+    }
+
     function goTab(tab) {
       if (tab === 'home') void refreshReceiptAvailability();
       if (tab === curTab && document.getElementById('page-' + tab)?.classList.contains('active')) return;
+      const fromTab = curTab;
       const oldIdx = tabOrder.indexOf(curTab);
       const newIdx = tabOrder.indexOf(tab);
       const dir = newIdx >= oldIdx ? 'l' : 'r';
+      // Avatar flight between the small topbar photo and the big profile photo.
+      let flyFrom = null, flyTo = null, flyFromRect = null;
+      if (tab === 'profile' && fromTab !== 'profile') {
+        flyFrom = document.getElementById('uAvatar');
+        flyTo = document.getElementById('profAvatar');
+        window.scrollTo(0, 0);
+      } else if (fromTab === 'profile' && tab !== 'profile') {
+        flyFrom = document.getElementById('profAvatar');
+        flyTo = document.getElementById('uAvatar');
+      }
+      if (flyFrom) flyFromRect = flyFrom.getBoundingClientRect();
+      // Reverse flight only when the big photo is fully on screen; otherwise just restore the small avatar.
+      if (flyFrom && fromTab === 'profile' && !(flyFromRect.top >= 0 && flyFromRect.bottom <= window.innerHeight)) {
+        flyFrom = null; flyTo = null;
+      }
       curTab = tab;
       document.querySelectorAll('.page').forEach(p => { p.classList.remove('active', 'in-r', 'in-l'); });
       document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
@@ -1282,6 +1358,14 @@
       if (['home', 'subs', 'wallet', 'tickets', 'admin'].includes(tab) && Date.now() - lastBootTs > 2500) {
         lastBootTs = Date.now();
         loadBootstrap();
+      }
+      if (flyFrom && flyTo) {
+        const ran = flyAvatar(flyFrom, flyTo, flyFromRect);
+        if (!ran) { flyFrom.style.opacity = ''; flyTo.style.opacity = ''; }
+      } else if (fromTab === 'profile') {
+        // Leaving the profile tab without a flight: show the small avatar again.
+        const av = document.getElementById('uAvatar');
+        if (av) av.style.opacity = '';
       }
     }
     setInterval(() => {

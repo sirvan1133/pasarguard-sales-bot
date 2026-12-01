@@ -156,6 +156,15 @@ check('home topbar photo height equals the identity box height',
   && html.includes('.avatar img { position: absolute; inset: 0; }'));
 check('home topbar stays put across tabs (sticky header)',
   html.includes('.topbar {\n      position: sticky; top: 0; z-index: 20; background: var(--bg);'));
+check('profile avatar flight: small topbar photo animates onto the big profile photo',
+  html.includes('.avatar-fly {')
+  && html.includes('position: fixed; z-index: 100; pointer-events: none;')
+  && html.includes('function flyAvatar(fromEl, toEl, fromRect)')
+  && html.includes("if (tab === 'profile' && fromTab !== 'profile')")
+  && html.includes("else if (fromTab === 'profile' && tab !== 'profile')")
+  && html.includes('flyAvatar(flyFrom, flyTo, flyFromRect)'));
+check('avatar and profile photo fade during the flight',
+  html.includes('transition: opacity .25s ease;'));
 check('home topbar identity box stretches to fill the left side',
   html.includes('.brand { display: flex; align-items: stretch; gap: 8px; flex: 1;')
   && html.includes('.user-meta { flex: 1; min-width: 0; }')
@@ -165,6 +174,66 @@ check('home topbar stacks name, username and ID top to bottom in the box',
   && html.includes('<div class="id-box" dir="ltr">\n            <h1 id="uName">')
   && html.includes('class="id-line" onclick="copyUsername()"')
   && html.includes('class="id-line" onclick="copyUid()"'));
+
+// --- 8. Avatar flight (profile tab): run the real flyAvatar ----------
+const radiusSrc = extract(html, 'function radiusOf(el) {', '\n    }', true);
+const flySrc = extract(html, 'function flyAvatar(fromEl, toEl, fromRect) {', '\n    }', true);
+const appendedFly = [];
+document.body = { appendChild(el) { appendedFly.push(el); } };
+document.createElement = (tag) => {
+  const log = [];
+  const style = new Proxy({}, {
+    set(obj, prop, value) { log.push([prop, value]); obj[prop] = value; return true; },
+    get(obj, prop) { return obj[prop]; },
+  });
+  return {
+    tagName: tag.toUpperCase(),
+    className: '',
+    innerHTML: '',
+    style,
+    _styleLog: log,
+    offsetWidth: 100,
+    _listeners: {},
+    setAttribute() {},
+    addEventListener(type, fn) { this._listeners[type] = fn; },
+    remove() { this._removed = true; },
+  };
+};
+global.getComputedStyle = (el) => ({ borderRadius: (el && el._radius) || '0px' });
+global.window = { matchMedia: () => ({ matches: false }) };
+eval(radiusSrc);
+eval(flySrc);
+const mkFlyEl = (rect, inner, radius, parentRadius) => ({
+  innerHTML: inner,
+  style: {},
+  _radius: radius,
+  parentElement: parentRadius ? { _radius: parentRadius } : null,
+  getBoundingClientRect: () => ({ ...rect }),
+});
+const flyFromEl = mkFlyEl({ top: 10, left: 400, width: 80, height: 90 }, '<img src="x">', '18px');
+const flyToEl = mkFlyEl({ top: 120, left: 20, width: 350, height: 350 }, '<img src="x">', '0px', '12px');
+const flyFromRect = flyFromEl.getBoundingClientRect();
+const flyRan = flyAvatar(flyFromEl, flyToEl, flyFromRect);
+const flyEl = appendedFly[0];
+const flyLog = flyEl ? flyEl._styleLog : [];
+const firstTop = flyLog.find(([p]) => p === 'top');
+const lastTop = [...flyLog].reverse().find(([p]) => p === 'top');
+check('avatar flight runs and creates one flying clone', flyRan === true && appendedFly.length === 1, `ran=${flyRan} appended=${appendedFly.length}`);
+check('flying clone starts at the small avatar rect', firstTop && firstTop[1] === '10px' && flyLog.find(([p]) => p === 'left')[1] === '400px' && flyLog.find(([p]) => p === 'width')[1] === '80px', `first top=${firstTop && firstTop[1]}`);
+check('flying clone animates to the big photo rect', lastTop && lastTop[1] === '120px' && flyEl.style.width === '350px' && flyEl.style.height === '350px', `last top=${lastTop && lastTop[1]} w=${flyEl && flyEl.style.width}`);
+check('flying clone morphs the corner radius (18px -> 12px)', flyEl && flyEl.style.borderRadius === '12px', `radius=${flyEl && flyEl.style.borderRadius}`);
+check('source and target hide during the flight', flyFromEl.style.opacity === '0' && flyToEl.style.opacity === '0');
+check('flight finish reveals the target and removes the clone', (() => {
+  if (flyEl && flyEl._listeners.transitionend) flyEl._listeners.transitionend();
+  return flyEl._removed === true && flyToEl.style.opacity === '';
+})());
+check('avatar flight respects reduced motion', (() => {
+  global.window = { matchMedia: () => ({ matches: true }) };
+  const r = flyAvatar(flyFromEl, flyToEl, flyFromRect);
+  global.window = { matchMedia: () => ({ matches: false }) };
+  return r === false && appendedFly.length === 1;
+})());
+check('avatar flight skips a zero-size rect', flyAvatar(flyFromEl, flyToEl, { top: 0, left: 0, width: 0, height: 0 }) === false);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
