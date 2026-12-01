@@ -309,7 +309,16 @@
     .admin-queue #admUnanswered { color: #93c5fd; }
     .admin-queue #admOpenQuotes { color: #6ee7b7; }
     .quote-card { padding: 12px 14px; }
-    .quote-text { font-size: 13.5px; line-height: 2; }
+    .quote-text { font-size: 13.5px; line-height: 2; color: #c4b5fd; }
+    @supports ((background-clip: text) or (-webkit-background-clip: text)) {
+      .quote-text {
+        background: linear-gradient(90deg, #c4b5fd, #67e8f9);
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+        color: transparent;
+      }
+    }
     .quote-author { font-size: 11px; color: var(--muted); text-align: left; margin-top: 6px; }
     #page-admin label,
     #page-admin .lbl,
@@ -552,6 +561,11 @@
 
     <!-- PAGE 1: HOME -->
     <div id="page-home" class="page active">
+      <div class="card quote-card" id="dailyQuote" style="display:none">
+        <div class="quote-text" id="dailyQuoteText"></div>
+        <div class="quote-author" id="dailyQuoteAuthor" dir="ltr"></div>
+      </div>
+
       <div class="card">
         <button type="button" class="btn btn-primary" style="width:100%" id="receiptRequestsButton" disabled onclick="openReceiptRequests()">📎 ارسال رسید پرداخت (پس از واریز)</button>
         <div id="receiptRequests" class="report-stack" style="margin-top:8px" hidden>
@@ -615,11 +629,6 @@
           <div class="lbl">👥 کل کاربران ربات</div>
           <div class="val" id="homeUsersCnt">0</div>
         </div>
-      </div>
-
-      <div class="card quote-card" id="dailyQuote" style="display:none">
-        <div class="quote-text" id="dailyQuoteText"></div>
-        <div class="quote-author" id="dailyQuoteAuthor" dir="ltr"></div>
       </div>
 
       <div class="card">
