@@ -312,11 +312,13 @@ check('ledger rows fade from small to big on tap (one at a time)',
 check('ledger rows are one size: one-line title + detail with ellipsis',
   html.includes('.ledger-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }')
   && html.includes('.ledger-detail { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }')
-  && html.includes('.ledger-compact > div:first-child { min-width: 0; }'));
+  && html.includes('.ledger-compact > div:first-child { flex: 1; min-width: 0; }'));
 check('date and time are separate coloured boxes',
   html.includes('.ledger-when { display: flex; gap: 4px; direction: ltr; }')
   && html.includes('.ledger-date { font-size: 11px; color: #60a5fa;')
   && html.includes('.ledger-time { font-size: 11px; color: #fbbf24;')
+  && html.includes('box-shadow: inset 0 0 0 1px rgba(96,165,250,.45);')
+  && html.includes('box-shadow: inset 0 0 0 1px rgba(251,191,36,.45);')
   && html.includes('.ledger-amount { white-space: nowrap; display: block; }'));
 
 console.log(`\n${pass} passed, ${fail} failed`);
