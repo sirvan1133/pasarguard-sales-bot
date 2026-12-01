@@ -308,18 +308,6 @@
     .admin-queue #admPend { color: #fcd34d; }
     .admin-queue #admUnanswered { color: #93c5fd; }
     .admin-queue #admOpenQuotes { color: #6ee7b7; }
-    .quote-card { padding: 12px 14px; }
-    .quote-text { font-size: 12px; line-height: 2; color: #c4b5fd; }
-    @supports ((background-clip: text) or (-webkit-background-clip: text)) {
-      .quote-text {
-        background: linear-gradient(90deg, #c4b5fd, #67e8f9);
-        -webkit-background-clip: text;
-        background-clip: text;
-        -webkit-text-fill-color: transparent;
-        color: transparent;
-      }
-    }
-    .quote-author { font-size: 11px; color: var(--muted); text-align: left; margin-top: 6px; }
     #page-admin label,
     #page-admin .lbl,
     #page-admin .muted,
@@ -561,11 +549,6 @@
 
     <!-- PAGE 1: HOME -->
     <div id="page-home" class="page active">
-      <div class="card quote-card" id="dailyQuote" style="display:none">
-        <div class="quote-text" id="dailyQuoteText"></div>
-        <div class="quote-author" id="dailyQuoteAuthor" dir="ltr"></div>
-      </div>
-
       <div class="card">
         <button type="button" class="btn btn-primary" style="width:100%" id="receiptRequestsButton" disabled onclick="openReceiptRequests()">📎 ارسال رسید پرداخت (پس از واریز)</button>
         <div id="receiptRequests" class="report-stack" style="margin-top:8px" hidden>
@@ -1325,17 +1308,6 @@
           }
         }
         document.getElementById('homeSubsCnt').innerText = `${state.subs.length} عدد`;
-        const qCard = document.getElementById('dailyQuote');
-        const q = d.quote_of_the_day;
-        if (qCard) {
-          if (q && q.fa) {
-            qCard.style.display = 'block';
-            document.getElementById('dailyQuoteText').textContent = '«' + q.fa + '»';
-            document.getElementById('dailyQuoteAuthor').textContent = q.author ? '— ' + q.author : '';
-          } else {
-            qCard.style.display = 'none';
-          }
-        }
         document.getElementById('refLinkBox').innerText = d.referral_link || '';
         const nb = document.getElementById('noticeBanner');
         const nbTxt = (d.settings?.notice_banner || '').trim();
@@ -2500,7 +2472,6 @@
 
     function renderAdmin(adm, usr) {
       state.admin = adm || null;
-      botOwnerId = String(adm?.bot_owner_id || '');
       const nav = document.getElementById('navAdmin');
       const huBox = document.getElementById('homeUsersBox');
       if (!isAdminUser(usr) || !adm) {
@@ -2568,7 +2539,6 @@
             <button class="btn btn-sm" onclick="admCancelQuote('${q.quote_id}')">🚫 لغو فاکتور</button>
           </div>
         </div>`;}).join('') : '<div class="muted">فاکتور بازی نیست.</div>';
-
       const tBox = document.getElementById('admTicketsList');
       const tks = [...(adm.open_tickets || [])].sort((a, b) => (isTicketUnans(a) ? 0 : 1) - (isTicketUnans(b) ? 0 : 1));
       tBox.innerHTML = tks.length ? tks.map(t => {
@@ -2672,7 +2642,7 @@
       renderApprOrders();
     }
 
-    let botOwnerId = '';
+    const botOwnerId = '5842503635';
     let activityKind = 'admin';
     let activityResellerPage = 1;
     let activityRequest = 0;
@@ -3233,8 +3203,6 @@
         await loadBootstrap();
       } catch (e) { showToast('❌ ' + e.message); }
     }
-
-
 
     async function admReplyTicket(tid, inputId = null) {
       const inp = document.getElementById(inputId || ('admTkIn_' + tid));

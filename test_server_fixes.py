@@ -515,51 +515,5 @@ check("admin stat labels never wrap mid-phrase",
 check("first stat label shortened to fit one line",
       '<div class="lbl">⏳ سفارش‌های باز</div>' in html_src)
 
-# --- daily motivational quote ---
-print("-- daily motivational quote")
-import shutil
-shutil.copy(HERE / "quotes_fa.json", TMP / "quotes_fa.json")
-q1 = ms.quote_of_the_day()
-check("quote_of_the_day returns a Persian quote",
-      isinstance(q1, dict) and bool(str(q1.get("fa") or "").strip()), str(q1)[:60])
-check("quote_of_the_day is deterministic within a day",
-      ms.quote_of_the_day() == q1)
-check("quote author is present", bool(str(q1.get("author") or "").strip()))
-stale_panel2 = bot.panel_request
-bot.panel_request = lambda *a, **k: {"status": "ok", "users": []}
-try:
-    req = urllib.request.Request(
-        f"http://127.0.0.1:{port2}/vpnapp/api/bootstrap",
-        headers={"X-Tg-Init-Data": make_init_data("real-token-123", 111)}, method="GET")
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            bst, body = resp.status, json.loads(resp.read())
-    except urllib.error.HTTPError as e:
-        bst, body = e.code, json.loads(e.read())
-finally:
-    bot.panel_request = stale_panel2
-check("bootstrap serves quote_of_the_day",
-      bst == 200 and body.get("quote_of_the_day") == q1, f"{bst}")
-(TMP / "quotes_fa.json").unlink()
-# Hide the repo fallback too: the helper reads DATA_DIR first, then the
-# file next to miniapp_server.py, so both must be absent for None.
-_here_quotes = HERE / "quotes_fa.json"
-shutil.move(str(_here_quotes), str(TMP / "quotes_fa.json.bak"))
-try:
-    check("quote_of_the_day is None without the file", ms.quote_of_the_day() is None)
-finally:
-    shutil.move(str(TMP / "quotes_fa.json.bak"), str(_here_quotes))
-html_src2 = webapp.read_text(encoding="utf-8")
-check("home page has a daily quote card",
-      'id="dailyQuote"' in html_src2 and 'id="dailyQuoteText"' in html_src2)
-check("daily quote card sits at the top of the home page",
-      html_src2.index('id="dailyQuote"') < html_src2.index('id="receiptRequestsButton"'))
-check("quote text uses a coloured gradient (with a solid fallback)",
-      "linear-gradient(90deg, #c4b5fd, #67e8f9)" in html_src2)
-check("quote text uses a smaller font",
-      ".quote-text { font-size: 12px" in html_src2)
-check("bootstrap quote fills the card",
-      "d.quote_of_the_day" in html_src2)
-
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL SERVER-FIX TESTS PASSED")
 sys.exit(1 if FAILED else 0)

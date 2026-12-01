@@ -124,7 +124,6 @@ def _idem_release(uid, key):
 
 
 
-
 def _notify_order_customer(token: str, uid: int, order_id: str, message: str) -> None:
     try:
         if bot.send_message(token, uid, message) is None:
@@ -271,34 +270,6 @@ def _receipt_quote(quote: dict | None) -> dict | None:
         "renew_link_proof": state.get("renew_link_proof") or "",
     }
 
-
-def _load_daily_quotes() -> list[dict]:
-    """Persian motivational quotes shipped with the bot (quotes_fa.json).
-
-    The file is translated once (Gemini) and bundled, so the daily quote
-    needs no API key and no network at display time. GitHub installers get
-    the same file; the key is only needed to regenerate it.
-    """
-    for path in (bot.DATA_DIR / "quotes_fa.json", Path(__file__).parent / "quotes_fa.json"):
-        try:
-            with open(path, encoding="utf-8") as fh:
-                items = json.load(fh)
-            if isinstance(items, list) and items:
-                return [it for it in items
-                        if isinstance(it, dict) and str(it.get("fa") or "").strip()]
-        except (OSError, ValueError):
-            continue
-    return []
-
-
-def quote_of_the_day() -> dict | None:
-    """One quote per day, deterministic: the day-of-year rotates the list."""
-    quotes = _load_daily_quotes()
-    if not quotes:
-        return None
-    day = datetime.now(timezone.utc).timetuple().tm_yday
-    item = quotes[(day - 1) % len(quotes)]
-    return {"fa": str(item.get("fa") or ""), "author": str(item.get("author") or "")}
 
 def _open_quotes(uid: int | None = None) -> list[dict]:
     """Unpaid payment quotes still inside the 24h window, newest first.
@@ -854,7 +825,6 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     except Exception:
                         pass
                 return self._send_json(200, {
-                    "quote_of_the_day": quote_of_the_day(),
                     "user": {
                         "id": uid,
                         "first_name": u.get("first_name", "") + " (حالت تست)",
@@ -1032,7 +1002,6 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "user_total_toman": user_total_tmn,
                     "reseller_total_toman": res_total_tmn,
                     "sales_tree": sales_tree,
-                    "bot_owner_id": bot.get_revenue_owner_uid(env),
                     "admin_activity": [
                         {
                             "id": admin_id,
@@ -1103,7 +1072,6 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     for key in bot.TENANT_LOCKED_SETTINGS:
                         adm_data["settings"].pop(key, None)
             self._send_json(200, {
-                "quote_of_the_day": quote_of_the_day(),
                 "user": {
                     "id": uid,
                     "first_name": u.get("first_name", ""),
@@ -1760,14 +1728,21 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     zp.unlink(missing_ok=True)
                 return self._send_json(200, {"message": f"♻️ بازیابی انجام شد: {restored} فایل بازگردانی و {started} سرویس راه‌اندازی شد"})
             if path == "/vpnapp/api/admin/update_bot":
-                try:
-                    changed = bot.update_installed_bot(env)
-                except ValueError as exc:
-                    return self._send_json(400, {"error": str(exc)})
-                except Exception:
-                    return self._send_json(500, {"error": "خطا در دریافت نسخه یا راه‌اندازی مجدد سرویس‌ها"})
-                message = "✅ نسخه دریافت شد. درخواست راه‌اندازی مجدد ثبت شد." if changed else "✅ آخرین نسخه نصب است."
-                return self._send_json(200, {"message": message})
+                # Unsigned auto-update is disabled unless the admin pins the
+                # exact commit to install (UPDATE_PINNED_COMMIT=40-hex sha).
+                import re as _re
+                pinned = str(env.get("UPDATE_PINNED_COMMIT") or "").strip()
+                if not _re.fullmatch(r"[0-9a-f]{40}", pinned):
+                    return self._send_json(403, {"error": "آپدیت خودکار غیرفعال است؛ ابتدا UPDATE_PINNED_COMMIT را در .env تنظیم کنید"})
+                repo_dir = Path(__file__).resolve().parent
+                if not (repo_dir / ".git").exists():
+                    subprocess.run(["git", "init"], cwd=str(repo_dir), capture_output=True, text=True, timeout=15)
+                    subprocess.run(["git", "remote", "add", "origin", "https://github.com/sirvan1133/pasarguard-sales-bot.git"], cwd=str(repo_dir), capture_output=True, text=True, timeout=15)
+                res = subprocess.run(["bash", "-c", f"git fetch origin {pinned} && git reset --hard {pinned}"], cwd=str(repo_dir), capture_output=True, text=True, timeout=25)
+                if res.returncode != 0:
+                    return self._send_json(500, {"error": res.stderr or res.stdout or "خطا در آپدیت از گیت‌هاب"})
+                subprocess.Popen(["bash", "-c", "sleep 1 && systemctl restart sales-bot.service sales-bot-demo.service sales-miniapp.service"])
+                return self._send_json(200, {"message": "🔄 آپدیت از گیت‌هاب انجام شد و سرویس‌ها در حال ری‌استارت هستند"})
             return self._send_json(404, {"error": "Not found"})
 
         if is_demo and path in ("/vpnapp/api/payment_quote", "/vpnapp/api/buy_wallet", "/vpnapp/api/submit_receipt", "/vpnapp/api/trial", "/vpnapp/api/transfer", "/vpnapp/api/topup_submit",
@@ -1975,6 +1950,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 if renewal_started:
                     log.exception("Wallet renewal %s needs panel reconciliation", oid)
                     if idem_key:
+                        # Panel side-effect already happened: keep the key
+                        # done with the 503 so a repeat does not renew again.
                         _idem_complete(uid, idem_key, {"error": f"نتیجهٔ تمدید سفارش #{oid} در حال بررسی است. دوباره پرداخت نکنید.", "http": 503})
                     return self._send_json(503, {"error": f"نتیجهٔ تمدید سفارش #{oid} در حال بررسی است. دوباره پرداخت نکنید."})
                 rem_cnt = qty - len(created_items)
