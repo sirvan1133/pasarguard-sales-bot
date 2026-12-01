@@ -1329,7 +1329,7 @@
           const led = d.ledger || [];
           wlBox.innerHTML = led.length ? led.map(e => {
             const pos = Number(e.delta || 0) >= 0;
-            return `<div class="info-row"><div><div>${e.note || 'تراکنش'}</div><div class="muted" style="font-size:10.5px">${e.time_text || ''}</div></div><strong dir="ltr" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong></div>`;
+            return `<div class="info-row"><div><div><bdi>${isolateLatin(e.note || 'تراکنش')}</bdi></div><div class="muted" style="font-size:10.5px"><time dir="ltr">${e.time_text || ''}</time></div></div><strong dir="ltr" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong></div>`;
           }).join('') : '<div class="muted">تراکنشی ثبت نشده است.</div>';
         }
         const bBan = document.getElementById('blockedBanner');
@@ -1814,7 +1814,7 @@
           </div>
           <div class="muted" style="font-size:11.5px;margin-top:4px;line-height:1.6">
             📦 ${planTxt}${accTxt}<br/>
-            💰 <strong>${Number(o.total_toman || 0).toLocaleString()} ت</strong> (${pmLbl}) • 🕒 ${o.time_text || ''}
+            💰 <strong>${Number(o.total_toman || 0).toLocaleString()} ت</strong> (${pmLbl}) • 🕒 <time dir="ltr">${o.time_text || ''}</time>
           </div>
         </div>`;
       }).join('') : `<div class="muted">${q ? 'نتیجه‌ای یافت نشد.' : 'هنوز سفارشی ثبت نشده است.'}</div>`;
@@ -1860,11 +1860,19 @@
       const id = (note.match(/#([A-Za-z0-9]+)/) || [])[1];
       const uid = (note.match(/(\d{6,})/) || [])[1];
       const parts = [];
-      if (id) parts.push('#' + id);
-      if (uid) parts.push('کاربر ' + uid);
+      if (id) parts.push('<span dir="ltr">#' + id + '</span>');
+      if (uid) parts.push('کاربر <span dir="ltr">' + uid + '</span>');
+      if (e.balance !== undefined && e.balance !== null) parts.push('موجودی <span dir="ltr">' + Number(e.balance).toLocaleString() + '</span> ت');
       return parts.join(' · ');
     }
     function faDigits(s) { return String(s).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]); }
+    // Wrap Latin tokens (#order-id, (username)) in dir="ltr" spans so they
+    // never flip or swallow the punctuation around them inside RTL text.
+    function isolateLatin(s) {
+      return String(s)
+        .replace(/#([A-Za-z0-9]+)/g, '<span dir="ltr">#$1</span>')
+        .replace(/\(([A-Za-z0-9_]+)\)/g, '<span dir="ltr">($1)</span>');
+    }
     function setAdminSalesFilter(kind) {
       adminSalesFilter = kind;
       document.querySelectorAll('#adminSalesFilters .seg-btn').forEach(el => {
@@ -1888,7 +1896,7 @@
       for (const e of filtered) { const d = Number(e.delta || 0); if (d >= 0) sumIn += d; else sumOut += -d; }
       const sumBox = document.getElementById('adminSalesSummary');
       if (sumBox) {
-        sumBox.innerHTML = `<div class="stat-box"><div class="lbl">ورودی</div><div class="val" style="color:#34e3a1">+${sumIn.toLocaleString()} ت</div></div><div class="stat-box"><div class="lbl">خروجی</div><div class="val" style="color:#ff5f7e">−${sumOut.toLocaleString()} ت</div></div><div class="stat-box"><div class="lbl">تراکنش</div><div class="val">${filtered.length.toLocaleString('fa-IR')}</div></div>`;
+        sumBox.innerHTML = `<div class="stat-box"><div class="lbl">ورودی</div><div class="val" style="color:#34e3a1"><span dir="ltr">+${sumIn.toLocaleString()}</span> ت</div></div><div class="stat-box"><div class="lbl">خروجی</div><div class="val" style="color:#ff5f7e"><span dir="ltr">−${sumOut.toLocaleString()}</span> ت</div></div><div class="stat-box"><div class="lbl">تراکنش</div><div class="val">${filtered.length.toLocaleString('fa-IR')}</div></div>`;
       }
       const pageSize = 10;
       const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -1902,14 +1910,13 @@
         const meta = ADMIN_SALES_KINDS[kind];
         const day = String(e.time_text || '').split(' ')[0] || '—';
         if (day !== lastDay) {
-          html += `<div class="ledger-day">${faDigits(day)}</div>`;
+          html += `<div class="ledger-day"><bdi>${faDigits(day)}</bdi></div>`;
           lastDay = day;
         }
         const pos = Number(e.delta || 0) >= 0;
         const time = String(e.time_text || '').split(' ')[1] || '';
         const detail = salesEntryDetail(e);
-        const bal = (e.balance !== undefined && e.balance !== null) ? ` · موجودی ${Number(e.balance).toLocaleString()} ت` : '';
-        html += `<div class="info-row ledger-row"><div><div class="ledger-note"><span class="ledger-badge ${meta.badge}">${meta.label}</span>${salesEntryTitle(e)}</div><div class="muted" style="font-size:10.5px">${time ? faDigits(time) + ' · ' : ''}${detail}${bal}</div></div><strong dir="ltr" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong></div>`;
+        html += `<div class="info-row ledger-row"><div><div class="ledger-note"><span class="ledger-badge ${meta.badge}">${meta.label}</span>${salesEntryTitle(e)}</div><div class="muted" style="font-size:10.5px">${time ? `<bdi>${faDigits(time)}</bdi> · ` : ''}${detail}</div></div><strong dir="ltr" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong></div>`;
       }
       if (!shown.length) html = `<div class="muted">${q || adminSalesFilter !== 'all' ? 'نتیجه‌ای یافت نشد.' : 'تراکنش درآمدی ثبت نشده است.'}</div>`;
       asBox.innerHTML = html;
@@ -2362,7 +2369,7 @@
       document.getElementById('tkMessages').innerHTML = (t.messages || []).map(m => `
         <div class="msg-bubble ${m.sender === 'admin' ? 'msg-admin' : 'msg-user'}">
           <div>${ticketText(m.text).replace(/\n/g, '<br>')}</div>
-          <div class="msg-meta">${m.sender === 'admin' ? '👨‍💻 پشتیبانی' : (state.activeTicketIsAdmin ? '👤 کاربر' : '👤 شما')} • ${m.time_text || ''}</div>
+          <div class="msg-meta">${m.sender === 'admin' ? '👨‍💻 پشتیبانی' : (state.activeTicketIsAdmin ? '👤 کاربر' : '👤 شما')} • <time dir="ltr">${m.time_text || ''}</time></div>
         </div>`).join('');
       document.getElementById('tkReplyArea').style.display = t.status === 'closed' ? 'none' : 'block';
       document.getElementById('tkReopenArea').style.display = t.status === 'closed' ? 'block' : 'none';

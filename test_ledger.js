@@ -107,5 +107,19 @@ state.adminSalesLedger = [{ ts: 1796100000, delta: 12345, balance: 999, note: '�
 renderAdminSalesLedger(1);
 check('unknown note renders as سایر with raw title', box.innerHTML.includes('سایر') && box.innerHTML.includes('چیزی عجیب'), box.innerHTML.slice(0, 200));
 
+// ---- bidi isolation checks ----
+// 10. order id, user id, balance and time are direction-isolated
+state.adminSalesLedger = entries;
+renderAdminSalesLedger(1);
+check('order id is dir=ltr isolated', box.innerHTML.includes('<span dir="ltr">#'), box.innerHTML.slice(0, 400));
+check('user id is dir=ltr isolated', box.innerHTML.includes('کاربر <span dir="ltr">'), box.innerHTML.slice(0, 400));
+check('balance amount is dir=ltr isolated', box.innerHTML.includes('موجودی <span dir="ltr">'), box.innerHTML.slice(0, 400));
+check('time is bdi-isolated', box.innerHTML.includes('<bdi>'), box.innerHTML.slice(0, 400));
+check('summary amounts are dir=ltr isolated', summary.innerHTML.includes('<span dir="ltr">+') && summary.innerHTML.includes('<span dir="ltr">−'), summary.innerHTML);
+// 11. isolateLatin: #id and (username) stay LTR with parens intact
+const iso = isolateLatin('فروش مستقیم #33CA65A2 (u_33ca65a2)');
+check('isolateLatin wraps #id and (user)', iso.includes('<span dir="ltr">#33CA65A2</span>') && iso.includes('<span dir="ltr">(u_33ca65a2)</span>'), iso);
+check('isolateLatin leaves Persian untouched', isolateLatin('شارژ دستی') === 'شارژ دستی', '');
+
 console.log(failed ? `\n${failed} FAILED` : '\nALL LEDGER TESTS PASSED');
 process.exit(failed ? 1 : 0);
