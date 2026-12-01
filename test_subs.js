@@ -112,5 +112,21 @@ check('startRenew toggles the note for link renews',
 check('admin renew-discount label names the rule',
   html.includes('تخفیف تمدید (٪، فقط سرویس‌های خود ربات)'));
 
+// --- 6. Profile identity card -------------------------------------------
+check('profile identity card shows first/last name rows',
+  html.includes('id="profFirstName"') && html.includes('id="profLastName"'));
+check('profile username row has a copy button',
+  html.includes('id="profUsernameRow"') && html.includes('onclick="copyUsername()"'));
+check('profile ID row has a copy button',
+  html.includes('id="profUid"') && html.includes('onclick="copyUid()"'));
+check('copyUsername copies the @handle',
+  html.includes('function copyUsername()') && html.includes("copyText(`@${state.user.username}`)"));
+check('bootstrap fills the identity fields',
+  html.includes("getElementById('profFirstName')") && html.includes("getElementById('profLastName')")
+  && html.includes("getElementById('profUsernameVal')"));
+check('copy buttons have the gold style', html.includes('.copy-btn'));
+check('copyText falls back when the clipboard API is missing',
+  html.includes('function fallbackCopy'));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -62,6 +62,10 @@
       display: flex; justify-content: space-between; align-items: center;
       padding: 8px 0; border-bottom: 1px solid var(--card-border); font-size: 12.5px;
     }
+    .id-card { border-top: 2px solid rgba(251,191,36,.45); }
+    .id-value { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .id-value strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .copy-btn { border: 1px solid rgba(251,191,36,.45); background: rgba(251,191,36,.08); color: #fbbf24; padding: 4px 10px; font-size: 11.5px; white-space: nowrap; }
     .info-row:last-child { border-bottom: none; padding-bottom: 0; }
     .user-meta h1 { margin: 0; font-size: 14px; font-weight: 800; }
     .user-meta span { font-size: 11.5px; color: var(--muted); cursor: pointer; display: block; margin-top: 1px; }
@@ -1168,6 +1172,14 @@
         </div>
       </div>
 
+      <div class="sec-hdr">👤 مشخصات کاربری</div>
+      <div class="card id-card">
+        <div class="info-row"><span class="muted">👤 نام</span><strong id="profFirstName" dir="auto">—</strong></div>
+        <div class="info-row"><span class="muted">👤 نام خانوادگی</span><strong id="profLastName" dir="auto">—</strong></div>
+        <div class="info-row" id="profUsernameRow"><span class="muted">@ یوزرنیم</span><span class="id-value"><strong dir="ltr" id="profUsernameVal">—</strong><button class="btn btn-sm copy-btn" type="button" onclick="copyUsername()">📋 کپی</button></span></div>
+        <div class="info-row"><span class="muted">🆔 شناسه کاربری</span><span class="id-value"><strong dir="ltr" id="profUid">-</strong><button class="btn btn-sm copy-btn" type="button" onclick="copyUid()">📋 کپی</button></span></div>
+      </div>
+
       <div class="sec-hdr">🎧 پشتیبانی و تیکت‌ها</div>
       <div class="card">
         <div class="muted" style="line-height:1.7;margin-bottom:12px">برای ارتباط مستقیم با مدیریت، طرح مشکلات یا سوالات، می‌توانید تیکت ثبت کنید.</div>
@@ -1182,7 +1194,6 @@
 
       <div class="sec-hdr">ℹ️ خلاصه حساب</div>
       <div class="card">
-        <div class="info-row"><span class="muted">شناسه کاربری (User ID)</span><strong dir="ltr" id="profUid" onclick="copyUid()" style="cursor:pointer">-</strong></div>
         <div class="info-row"><span class="muted">نوع حساب</span><strong id="profRole">کاربر عادی</strong></div>
         <div class="info-row"><span class="muted">وضعیت حساب</span><span class="badge b-open">فعال</span></div>
       </div>
@@ -1257,10 +1268,21 @@
     }, 15000);
 
     function copyText(txt) {
-      navigator.clipboard?.writeText(txt);
-      showToast('✅ کپی شد');
+      const done = () => showToast('✅ کپی شد');
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(txt).then(done, () => fallbackCopy(txt, done));
+      } else fallbackCopy(txt, done);
+    }
+    function fallbackCopy(txt, done) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
+        document.execCommand('copy'); ta.remove(); done();
+      } catch (e) { showToast('❌ کپی نشد'); }
     }
     function copyUid() { if (state.user.id) copyText(String(state.user.id)); }
+    function copyUsername() { if (state.user.username) copyText(`@${state.user.username}`); }
 
     function walletBalanceColor(value) {
       const ratio = Math.min(1, Math.max(0, (Number(value) || 0) / 300000));
@@ -1298,6 +1320,11 @@
         profileUsername.hidden = !d.user.username;
         profileUsername.textContent = d.user.username ? `@${d.user.username}` : '';
         document.getElementById('profUid').innerText = String(d.user.id);
+        document.getElementById('profFirstName').textContent = d.user.first_name || '—';
+        document.getElementById('profLastName').textContent = d.user.last_name || '—';
+        const profUsernameRow = document.getElementById('profUsernameRow');
+        profUsernameRow.hidden = !d.user.username;
+        document.getElementById('profUsernameVal').textContent = d.user.username ? `@${d.user.username}` : '—';
         document.getElementById('profRole').innerText = d.user.is_admin ? 'مدیر (ادمین)' : (d.user.is_demo_admin_preview ? 'مدیر (نمایشی)' : (d.reseller?.is_reseller ? 'نماینده فروش' : 'کاربر عادی'));
         document.getElementById('uIdCopy').innerText = `🆔 آیدی: ${d.user.id} (کپی)`;
         const balStr = `${(d.user.balance || 0).toLocaleString()} تومان`;
