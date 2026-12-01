@@ -537,7 +537,7 @@
     .profile-photo-caption {
       position: absolute;
       inset: auto 12px 4%;
-      text-align: center;
+      text-align: left;
       color: #fff;
       text-shadow: 0 1px 4px #080c17;
       min-width: 0;
@@ -1304,12 +1304,25 @@
       fly.className = 'avatar-fly';
       fly.setAttribute('aria-hidden', 'true');
       fly.innerHTML = fromEl.innerHTML;
+      // Show the photo at once (from the already-cached image) so the clone
+      // never flashes its solid accent background while the copied <img> loads.
+      const srcImg = fromEl.querySelector ? fromEl.querySelector('img') : null;
+      const srcUrl = srcImg && (srcImg.currentSrc || srcImg.src);
+      if (srcUrl) {
+        fly.style.backgroundImage = 'url("' + srcUrl + '")';
+        fly.style.backgroundSize = 'cover';
+        fly.style.backgroundPosition = 'center';
+      }
       fly.style.top = fromRect.top + 'px';
       fly.style.left = fromRect.left + 'px';
       fly.style.width = fromRect.width + 'px';
       fly.style.height = fromRect.height + 'px';
       fly.style.borderRadius = radiusOf(fromEl);
       document.body.appendChild(fly);
+      // Hide source + target instantly (no opacity fade) so the photo never
+      // goes dark-then-light during the flight; the clone covers the swap.
+      fromEl.style.transition = 'none';
+      toEl.style.transition = 'none';
       fromEl.style.opacity = '0';
       toEl.style.opacity = '0';
       void fly.offsetWidth;
@@ -1324,6 +1337,8 @@
         finished = true;
         fly.remove();
         toEl.style.opacity = '';
+        toEl.style.transition = '';
+        fromEl.style.transition = '';
       };
       fly.addEventListener('transitionend', finish, { once: true });
       setTimeout(finish, 750);
