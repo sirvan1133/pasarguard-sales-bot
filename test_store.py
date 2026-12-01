@@ -204,6 +204,34 @@ check("all 80 concurrent writes landed",
       len(bot.load_json(D7 / "users.json")) == 80,
       str(len(bot.load_json(D7 / "users.json"))))
 
+# --- 7b. concurrent first connection on a fresh database ---
+# Startup race (found by the update worker pool): 8 threads connecting
+# to a fresh store at once raced on PRAGMA journal_mode=WAL and one of
+# them got "database is locked" (8/50 before the fix). Connection setup
+# is now serialised per store.
+print("-- concurrent first connection")
+_race_fails = 0
+for _trial in range(20):
+    _rd = Path(tempfile.mkdtemp(prefix="store-race-"))
+    _rs = store.get_store(_rd)
+    _rerrs = []
+
+    def _race_worker(_s=_rs, _errs=_rerrs):
+        try:
+            _s.connection()
+        except Exception as e:  # noqa: BLE001 - record any failure
+            _errs.append(e)
+
+    _rts = [threading.Thread(target=_race_worker) for _ in range(8)]
+    for _t in _rts:
+        _t.start()
+    for _t in _rts:
+        _t.join()
+    if _rerrs:
+        _race_fails += 1
+check("8 threads connecting to a fresh store never fail",
+      _race_fails == 0, f"{_race_fails}/20 trials failed")
+
 # --- 8. wallet journal replay in the migration ---
 print("-- journal replay")
 D8 = Path(tempfile.mkdtemp(prefix="store-journal-"))

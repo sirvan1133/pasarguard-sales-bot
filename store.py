@@ -124,20 +124,27 @@ class Store:
         self.db_path = self.data_dir / STORE_FILENAME
         self._local = threading.local()
         self._tx_depth: dict[int, int] = {}
+        # First-time connection setup (PRAGMA journal_mode=WAL + schema)
+        # must be serialised: several threads connecting to a fresh
+        # database at once raced on the journal-mode change and one of
+        # them got "database is locked" (8/50 repro with 8 threads).
+        # Setup happens once per thread, so the lock costs nothing later.
+        self._connect_lock = threading.Lock()
 
     # -- connections -----------------------------------------------------
     def connection(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)
         if conn is None:
-            self.data_dir.mkdir(parents=True, exist_ok=True)
-            conn = sqlite3.connect(str(self.db_path), timeout=BUSY_TIMEOUT_MS / 1000.0)
-            conn.isolation_level = None  # autocommit; we BEGIN/COMMIT explicitly
-            conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
-            conn.execute("PRAGMA journal_mode = WAL")
-            conn.execute("PRAGMA synchronous = FULL")
-            conn.execute("PRAGMA foreign_keys = OFF")
-            conn.executescript(_SCHEMA)
-            self._local.conn = conn
+            with self._connect_lock:
+                self.data_dir.mkdir(parents=True, exist_ok=True)
+                conn = sqlite3.connect(str(self.db_path), timeout=BUSY_TIMEOUT_MS / 1000.0)
+                conn.isolation_level = None  # autocommit; we BEGIN/COMMIT explicitly
+                conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+                conn.execute("PRAGMA journal_mode = WAL")
+                conn.execute("PRAGMA synchronous = FULL")
+                conn.execute("PRAGMA foreign_keys = OFF")
+                conn.executescript(_SCHEMA)
+                self._local.conn = conn
         return conn
 
     def exists(self) -> bool:

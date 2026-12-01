@@ -185,6 +185,10 @@ def _fake_panel_expired(env, path, method="GET", body=None):
 
 bot.panel_request = _fake_panel_expired
 try:
+    # The panel-sub cache (fetch_user_subs) would serve the 404 result
+    # from the call above; this section swaps the panel stub, so drop
+    # the cached entry first. The cache itself is tested separately.
+    ms.invalidate_user_subs(111)
     subs = ms.fetch_user_subs({}, 111)
 finally:
     bot.panel_request = orig_panel_request

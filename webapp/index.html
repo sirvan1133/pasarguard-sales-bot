@@ -1081,7 +1081,7 @@
           <button type="button" class="btn btn-sm" id="admOrderPurchase" aria-pressed="true" onclick="selectOrderKind('purchase')">🛒 لغو خرید و تمدید</button>
           <button type="button" class="btn btn-sm" id="admOrderTopup" aria-pressed="false" onclick="selectOrderKind('topup')">👛 لغو شارژ کیف پول</button>
         </div>
-        <input id="admApprSearch" type="text" placeholder="🔍 جستجو با کد سفارش یا آیدی کاربر..." oninput="setApprovedOrderPage(1)" style="margin-bottom:8px" />
+        <input id="admApprSearch" type="text" placeholder="🔍 جستجو با کد سفارش یا آیدی کاربر..." oninput="admApprSearchChanged()" style="margin-bottom:8px" />
         <div id="admApprOrdersList" class="muted">موردی نیست.</div>
         <nav id="admOrderPages" class="order-pages" aria-label="صفحه‌های سفارش‌ها"></nav>
         </section>
@@ -1302,6 +1302,8 @@
             asCard.style.display = 'block';
             document.getElementById('adminSalesBalBig').innerText = `${(d.user.sales_balance || 0).toLocaleString()} تومان`;
             state.adminSalesLedger = d.sales_ledger || [];
+            state.adminSalesLedgerTotal = d.sales_ledger_total ?? state.adminSalesLedger.length;
+            state.adminSalesLedgerSummary = d.sales_ledger_summary || null;
             renderAdminSalesLedger();
           } else {
             asCard.style.display = 'none';
@@ -1904,11 +1906,22 @@
         const hay = (ADMIN_SALES_KINDS[salesEntryKind(e)].label + ' ' + String(e.note || '') + ' ' + String(e.delta || '') + ' ' + String(e.time_text || '')).toLowerCase();
         return hay.includes(q);
       });
-      let sumIn = 0, sumOut = 0;
-      for (const e of filtered) { const d = Number(e.delta || 0); if (d >= 0) sumIn += d; else sumOut += -d; }
+      // The summary covers the whole ledger while nothing is filtered:
+      // the server sends full-set totals because only the first page is
+      // loaded. With a kind filter or a search query it covers the
+      // loaded matching entries, as before.
+      let sumIn = 0, sumOut = 0, sumCount = filtered.length;
+      const serverSummary = (!q && adminSalesFilter === 'all') ? state.adminSalesLedgerSummary : null;
+      if (serverSummary) {
+        sumIn = Number(serverSummary.in || 0);
+        sumOut = Number(serverSummary.out || 0);
+        sumCount = Number(serverSummary.count ?? filtered.length);
+      } else {
+        for (const e of filtered) { const d = Number(e.delta || 0); if (d >= 0) sumIn += d; else sumOut += -d; }
+      }
       const sumBox = document.getElementById('adminSalesSummary');
       if (sumBox) {
-        sumBox.innerHTML = `<div class="stat-box"><div class="lbl">ورودی</div><div class="val" style="color:#34e3a1"><span dir="ltr">+${sumIn.toLocaleString()}</span> ت</div></div><div class="stat-box"><div class="lbl">خروجی</div><div class="val" style="color:#ff5f7e"><span dir="ltr">−${sumOut.toLocaleString()}</span> ت</div></div><div class="stat-box"><div class="lbl">تراکنش</div><div class="val">${filtered.length.toLocaleString('fa-IR')}</div></div>`;
+        sumBox.innerHTML = `<div class="stat-box"><div class="lbl">ورودی</div><div class="val" style="color:#34e3a1"><span dir="ltr">+${sumIn.toLocaleString()}</span> ت</div></div><div class="stat-box"><div class="lbl">خروجی</div><div class="val" style="color:#ff5f7e"><span dir="ltr">−${sumOut.toLocaleString()}</span> ت</div></div><div class="stat-box"><div class="lbl">تراکنش</div><div class="val">${sumCount.toLocaleString('fa-IR')}</div></div>`;
       }
       const pageSize = 10;
       const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -1934,20 +1947,45 @@
       asBox.innerHTML = html;
       const pager = document.getElementById('adminSalesLedgerPages');
       pager.replaceChildren();
-      if (pageCount === 1) return;
-      const current = adminSalesLedgerPage;
-      const numbers = [...new Set([1, current - 1, current, current + 1, pageCount])]
-        .filter(number => number >= 1 && number <= pageCount);
-      for (const [index, number] of numbers.entries()) {
-        if (index && number - numbers[index - 1] > 1) appendReportText(pager, 'span', '…');
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'btn btn-sm';
-        button.textContent = number.toLocaleString('fa-IR');
-        if (number === current) button.setAttribute('aria-current', 'page');
-        button.onclick = () => renderAdminSalesLedger(number);
-        pager.append(button);
+      if (pageCount > 1) {
+        const current = adminSalesLedgerPage;
+        const numbers = [...new Set([1, current - 1, current, current + 1, pageCount])]
+          .filter(number => number >= 1 && number <= pageCount);
+        for (const [index, number] of numbers.entries()) {
+          if (index && number - numbers[index - 1] > 1) appendReportText(pager, 'span', '…');
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'btn btn-sm';
+          button.textContent = number.toLocaleString('fa-IR');
+          if (number === current) button.setAttribute('aria-current', 'page');
+          button.onclick = () => renderAdminSalesLedger(number);
+          pager.append(button);
+        }
       }
+      // Server-side pages: bootstrap loads the newest 50; older entries
+      // load on demand instead of all at once.
+      const loadedCount = (state.adminSalesLedger || []).length;
+      const totalCount = state.adminSalesLedgerTotal ?? loadedCount;
+      if (totalCount > loadedCount) {
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'btn btn-sm';
+        more.textContent = `نمایش بیشتر (${(totalCount - loadedCount).toLocaleString('fa-IR')} مورد دیگر)`;
+        more.onclick = () => void admLoadMoreSalesLedger(more);
+        pager.append(more);
+      }
+    }
+
+    async function admLoadMoreSalesLedger(btn) {
+      if (btn) btn.disabled = true;
+      try {
+        const d = await api('admin/sales_ledger?limit=50&offset=' + (state.adminSalesLedger || []).length);
+        state.adminSalesLedger = (state.adminSalesLedger || []).concat(d.items || []);
+        state.adminSalesLedgerTotal = d.total ?? state.adminSalesLedger.length;
+        if (d.summary) state.adminSalesLedgerSummary = d.summary;
+        renderAdminSalesLedger();
+      } catch (e) { showToast('❌ ' + e.message); }
+      finally { if (btn) btn.disabled = false; }
     }
 
     let resellerSubsPage = 1;
@@ -2470,6 +2508,25 @@
       if (tg?.HapticFeedback) tg.HapticFeedback.selectionChanged();
     }
 
+    // Admin list "load more": bootstrap sends the first page of each
+    // queue; older rows load on demand from the paginated endpoints.
+    function admMoreBtn(kind, total, loaded) {
+      if (!(total > loaded)) return '';
+      return `<div style="margin-top:8px"><button class="btn btn-sm" onclick="admLoadMoreList('${kind}')">نمایش بیشتر (${(total - loaded).toLocaleString('fa-IR')} مورد دیگر)</button></div>`;
+    }
+    async function admLoadMoreList(kind) {
+      const adm = state.admin;
+      if (!adm) return;
+      const ep = { pending_orders: 'admin/pending_orders', pending_quotes: 'admin/open_quotes', open_tickets: 'admin/open_tickets' }[kind];
+      const lim = { pending_orders: 15, pending_quotes: 50, open_tickets: 25 }[kind];
+      if (!ep) return;
+      try {
+        const d = await api(ep + '?limit=' + lim + '&offset=' + (adm[kind] || []).length);
+        adm[kind] = (adm[kind] || []).concat(d.items || []);
+        adm[kind + '_total'] = d.total ?? adm[kind + '_total'];
+        renderAdmin(adm, state.user);
+      } catch (e) { showToast('❌ ' + e.message); }
+    }
     function renderAdmin(adm, usr) {
       state.admin = adm || null;
       const nav = document.getElementById('navAdmin');
@@ -2524,6 +2581,7 @@
             <button class="btn btn-sm" onclick="admOrderAct('${o.id}','cancel')">🚫 لغو</button>
           </div>
         </div>`;}).join('') : '<div class="muted">سفارش معلقی نیست.</div>';
+      oBox.innerHTML += admMoreBtn('pending_orders', adm.pending_orders_total ?? orders.length, orders.length);
       const qBox = document.getElementById('admQuotesList');
       const quotes = adm.pending_quotes || [];
       qBox.innerHTML = quotes.length ? quotes.map(q => {
@@ -2539,12 +2597,14 @@
             <button class="btn btn-sm" onclick="admCancelQuote('${q.quote_id}')">🚫 لغو فاکتور</button>
           </div>
         </div>`;}).join('') : '<div class="muted">فاکتور بازی نیست.</div>';
+      qBox.innerHTML += admMoreBtn('pending_quotes', adm.pending_quotes_total ?? quotes.length, quotes.length);
       const tBox = document.getElementById('admTicketsList');
       const tks = [...(adm.open_tickets || [])].sort((a, b) => (isTicketUnans(a) ? 0 : 1) - (isTicketUnans(b) ? 0 : 1));
       tBox.innerHTML = tks.length ? tks.map(t => {
         const unans = isTicketUnans(t);
         return `<div class="stat-box" style="margin-bottom:6px;cursor:pointer;${unans ? 'border-color:rgba(239,68,68,0.6);background:rgba(239,68,68,0.08)' : ''}" onclick="goTab('tickets'); openTicket('${t.id}')"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${unans ? '🔴 ' : ''}#${t.id} • ${ticketText(t.subject)}</strong>${badgeForTicket(t.status, t)}</div><div class="muted" style="margin-top:4px">کاربر: ${t.user_id}${t.username ? ' (@' + ticketText(t.username) + ')' : ''}</div></div>`;
       }).join('') : '<div class="muted">تیکت بازی نیست.</div>';
+      tBox.innerHTML += admMoreBtn('open_tickets', adm.open_tickets_total ?? tks.length, tks.length);
       const cBox = document.getElementById('admCouponsList');
       const cps = adm.coupons || {};
       const cKeys = Object.keys(cps);
@@ -2637,6 +2697,7 @@
         }
       }
       state.admApprovedOrders = adm.approved_orders || [];
+      state.admApprovedOrdersTotal = adm.approved_orders_total ?? state.admApprovedOrders.length;
       if (!state.admResTab) state.admResTab = 'active';
       renderResellersTabs();
       renderApprOrders();
@@ -2824,7 +2885,65 @@
       approvedOrderKind = kind;
       document.getElementById('admOrderPurchase').setAttribute('aria-pressed', String(kind === 'purchase'));
       document.getElementById('admOrderTopup').setAttribute('aria-pressed', String(kind === 'topup'));
+      if (admApprServerQ !== null) void admApprSearchRun(true);
+      else setApprovedOrderPage(1);
+    }
+    // Approved-order search: instant local filter over the loaded page,
+    // as before. Only when the local filter misses AND more rows exist
+    // server-side does the search go to the paginated endpoint (a new
+    // query while a server search is active always re-fetches).
+    let admApprServerQ = null; // the search the endpoint applied, or null (local mode)
+    let admApprSearchTimer = null;
+    function admApprSearchChanged() {
       setApprovedOrderPage(1);
+      clearTimeout(admApprSearchTimer);
+      admApprSearchTimer = setTimeout(() => void admApprSearchRun(false), 350);
+    }
+    async function admApprSearchRun(force) {
+      const q = (document.getElementById('admApprSearch')?.value || '').trim();
+      if (!q) {
+        if (admApprServerQ !== null) {
+          admApprServerQ = null;
+          try {
+            const d = await api('admin/approved_orders?limit=50&offset=0&kind=' + approvedOrderKind);
+            state.admApprovedOrders = d.items || [];
+            state.admApprovedOrdersTotal = d.total ?? state.admApprovedOrders.length;
+          } catch (e) { showToast('❌ ' + e.message); }
+          setApprovedOrderPage(1);
+        }
+        return;
+      }
+      const inServerMode = admApprServerQ !== null;
+      if (inServerMode && !force && admApprServerQ === q) return;
+      if (!inServerMode && !force) {
+        const ql = q.toLowerCase();
+        const localHits = (state.admApprovedOrders || []).filter(o => {
+          if ((o.type === 'topup') !== (approvedOrderKind === 'topup')) return false;
+          return String(o.id || '').toLowerCase().includes(ql)
+            || String(o.user_id || '').toLowerCase().includes(ql)
+            || String(o.tg_username || '').toLowerCase().includes(ql)
+            || String(o.panel_username || '').toLowerCase().includes(ql);
+        });
+        const hasMore = (state.admApprovedOrdersTotal ?? 0) > (state.admApprovedOrders || []).length;
+        if (localHits.length || !hasMore) return;
+      }
+      try {
+        const d = await api('admin/approved_orders?limit=50&offset=0&kind=' + approvedOrderKind + '&q=' + encodeURIComponent(q));
+        state.admApprovedOrders = d.items || [];
+        state.admApprovedOrdersTotal = d.total ?? state.admApprovedOrders.length;
+        admApprServerQ = q;
+        setApprovedOrderPage(1);
+      } catch (e) { showToast('❌ ' + e.message); }
+    }
+    async function admLoadMoreApproved() {
+      const q = admApprServerQ;
+      const params = 'limit=50&offset=' + (state.admApprovedOrders || []).length + '&kind=' + approvedOrderKind + (q ? '&q=' + encodeURIComponent(q) : '');
+      try {
+        const d = await api('admin/approved_orders?' + params);
+        state.admApprovedOrders = (state.admApprovedOrders || []).concat(d.items || []);
+        state.admApprovedOrdersTotal = d.total ?? state.admApprovedOrdersTotal;
+        renderApprOrders();
+      } catch (e) { showToast('❌ ' + e.message); }
     }
     function setApprovedOrderPage(page) {
       approvedOrderPage = page;
@@ -2835,7 +2954,11 @@
       if (!box) return;
       const q = (document.getElementById('admApprSearch')?.value || '').trim().toLowerCase();
       const all = state.admApprovedOrders || [];
+      // In server-search mode the endpoint already applied q + kind, so
+      // the client filter must not run again over the partial page.
+      const serverMode = admApprServerQ !== null;
       const filtered = all.filter(o => {
+        if (serverMode) return true;
         if ((o.type === 'topup') !== (approvedOrderKind === 'topup')) return false;
         if (!q) return true;
         return String(o.id || '').toLowerCase().includes(q)
@@ -2880,6 +3003,11 @@
       pages.innerHTML = pageCount <= 1 ? '' : numbers.map((n, index) =>
         `${index && n - numbers[index - 1] > 1 ? '<span>…</span>' : ''}<button type="button" class="btn btn-sm" ${n === page ? 'aria-current="page"' : ''} onclick="setApprovedOrderPage(${n})">${n.toLocaleString('fa-IR')}</button>`
       ).join('');
+      const apprLoaded = (state.admApprovedOrders || []).length;
+      const apprTotal = state.admApprovedOrdersTotal ?? apprLoaded;
+      if (apprTotal > apprLoaded) {
+        pages.innerHTML += `<button type="button" class="btn btn-sm" onclick="admLoadMoreApproved()">نمایش بیشتر (${(apprTotal - apprLoaded).toLocaleString('fa-IR')} مورد دیگر)</button>`;
+      }
     }
 
     async function admRevertOrder(oid, amt) {

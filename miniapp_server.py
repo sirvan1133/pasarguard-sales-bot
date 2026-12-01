@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import copy
 import hashlib
 import hmac
 import html
@@ -9,6 +10,7 @@ import re
 import secrets
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -300,6 +302,88 @@ def _open_quotes(uid: int | None = None) -> list[dict]:
     return out
 
 
+# --- Admin list pagination (Phase 2 scaling) ---
+# The admin bootstrap used to send EVERY pending order, ticket, quote,
+# approved order and sales-ledger row in one JSON. At 10k users that is
+# megabytes per refresh (bootstrap re-runs every 15 s on the admin tab).
+# Each list now has a paginated GET endpoint (limit/offset, safe
+# defaults = the old first-page caps) and the bootstrap sends only the
+# first page plus a *_total so the MiniApp can offer "load more".
+# The list builders below are shared by bootstrap and the endpoints,
+# so both views always agree on order and shape.
+def _admin_pending_orders() -> list[dict]:
+    all_orders = bot.load_json(bot.ORDERS_PATH)
+    pend = [o for o in all_orders.values() if o.get("status") == "pending"]
+    pend.sort(key=lambda x: int(x.get("created_at") or 0), reverse=True)
+    return pend
+
+
+def _admin_open_tickets() -> list[dict]:
+    all_tks = list(load_tickets().values())
+    all_tks.sort(key=lambda x: (1 if x.get("status") == "closed" else 0, -int(x.get("updated_at") or 0)))
+    for t in all_tks:
+        for m in t.get("messages", []):
+            m["time_text"] = fmt_ts(int(m.get("ts", 0)))
+    return all_tks
+
+
+def _admin_approved_orders() -> list[dict]:
+    """Approved non-trial orders, newest first, in the shape the MiniApp
+    renders (same projection the bootstrap used to send whole)."""
+    all_orders = bot.load_json(bot.ORDERS_PATH)
+    appr = [o for o in all_orders.values() if o.get("status") == "approved"]
+    return [
+        {
+            "id": o.get("id"),
+            "user_id": o.get("user_id"),
+            "tg_username": o.get("tg_username") or o.get("username") or "",
+            "type": o.get("type") or "buy",
+            "pay_method": o.get("pay_method") or "",
+            "total_toman": int(o.get("total_toman") or 0),
+            "gb": int(o.get("gb") or 0),
+            "months": int(o.get("months") or 0),
+            "panel_username": o.get("panel_username") or "",
+            "time_text": fmt_ts(int(o.get("created_at") or 0)),
+        }
+        for o in sorted(appr, key=lambda x: int(x.get("created_at") or 0), reverse=True)
+        if o.get("type") != "trial"
+    ]
+
+
+def _admin_sales_ledger(uid: int) -> list[dict]:
+    """The admin's sales-wallet ledger, newest first, with display times."""
+    return [
+        {**e, "time_text": fmt_ts(int(e.get("ts") or 0))}
+        for e in reversed(bot.load_json(bot.LEDGER_PATH).get(f"sales_{uid}", []))
+    ]
+
+
+def _admin_sales_ledger_summary(uid: int) -> dict:
+    """Full-set totals for the sales ledger (in/out/count). The MiniApp
+    summary row must stay correct when only the first page is loaded,
+    so the totals are computed server-side over the whole ledger."""
+    total_in = total_out = 0
+    entries = bot.load_json(bot.LEDGER_PATH).get(f"sales_{uid}", [])
+    for e in entries:
+        d = int(e.get("delta") or 0)
+        if d >= 0:
+            total_in += d
+        else:
+            total_out += -d
+    return {"in": total_in, "out": total_out, "count": len(entries)}
+
+
+def _page_slice(items: list, limit: int, offset: int) -> dict:
+    """One page of a list, in the envelope the admin endpoints return."""
+    return {
+        "items": items[offset:offset + limit],
+        "total": len(items),
+        "limit": limit,
+        "offset": offset,
+        "has_more": offset + limit < len(items),
+    }
+
+
 def _safe_usdt_rate() -> int | None:
     """USDT rate in Toman, or None when no provider answers. Callers must
     not invent a price: a missing rate is a 503, not a fake 100000 Toman."""
@@ -457,8 +541,54 @@ def notify_admins_ticket(env: dict[str, str], ticket: dict, message_text: str, i
 
 
 def fetch_user_subs(env: dict[str, str], user_id: int) -> list[dict]:
+    """Panel subscriptions of one user, cached per user for a few minutes.
+
+    Before the cache, every bootstrap made one panel API call per
+    subscription (and re-read settings/panel config inside the loop).
+    The result is now cached: 5 minutes while every sub is active, 1
+    minute when any sub is expired — a renewal approved while an
+    "expired" entry is still fresh would otherwise hide the new link
+    until the TTL runs out. Approvals made through THIS MiniApp process
+    (admin/order_action) invalidate the entry immediately; the Telegram
+    bot runs in a separate process and cannot invalidate it, so the
+    short expired-TTL is the backstop there. Changing panel settings
+    likewise takes up to one TTL to show. The dead-sub behaviour is
+    unchanged: a panel 404 marks the sub expired and hides its link.
+    """
+    now = time.time()
+    with _SUBS_CACHE_LOCK:
+        hit = _SUBS_CACHE.get(user_id)
+        if hit is not None and hit[0] > now:
+            return copy.deepcopy(hit[1])
+    subs = _fetch_user_subs_uncached(env, user_id)
+    ttl = _SUBS_CACHE_TTL_EXPIRED if any(s.get("status") == "expired" for s in subs) else _SUBS_CACHE_TTL
+    with _SUBS_CACHE_LOCK:
+        _SUBS_CACHE[user_id] = (now + ttl, copy.deepcopy(subs))
+    return subs
+
+
+def invalidate_user_subs(user_id: int) -> None:
+    """Drop one user's cached panel subs (call after an order for them
+    is approved/rejected/cancelled through this process)."""
+    with _SUBS_CACHE_LOCK:
+        _SUBS_CACHE.pop(user_id, None)
+
+
+# --- Panel-subscription cache (see fetch_user_subs) ---
+_SUBS_CACHE_TTL = 300            # seconds, while every sub is active
+_SUBS_CACHE_TTL_EXPIRED = 60     # seconds, when any sub is expired
+_SUBS_CACHE: dict[int, tuple[float, list[dict]]] = {}
+_SUBS_CACHE_LOCK = threading.Lock()
+
+
+def _fetch_user_subs_uncached(env: dict[str, str], user_id: int) -> list[dict]:
     orders = bot.load_json(bot.ORDERS_PATH)
     aliases = bot.subscription_display_names(user_id, orders)
+    settings = bot.get_settings(env)
+    panel_cfg = bot.get_panel_config(env)
+    trial_dom = str(settings.get("trial_sub_domain") or "").strip().rstrip("/")
+    panel_dom = str(panel_cfg.get("panel_url") or "").strip().rstrip("/")
+    trial_hours = int(settings.get("trial_hours") or 0)
     mine = [o for o in orders.values() if o.get("user_id") == user_id and o.get("status") == "approved" and o.get("panel_username")]
     seen = set()
     res = []
@@ -469,8 +599,6 @@ def fetch_user_subs(env: dict[str, str], user_id: int) -> list[dict]:
         seen.add(un)
         import re
         sub_u = str(o.get("sub_url") or "").strip()
-        trial_dom = str(bot.get_settings(env).get("trial_sub_domain") or "").strip().rstrip("/")
-        panel_dom = str(bot.get_panel_config(env).get("panel_url") or "").strip().rstrip("/")
         if sub_u.startswith("/"):
             base_u = trial_dom if (o.get("type") == "trial" and trial_dom) else panel_dom
             if base_u:
@@ -519,7 +647,7 @@ def fetch_user_subs(env: dict[str, str], user_id: int) -> list[dict]:
                 item["sub_url"] = ""
                 item["rem_days"] = 0
                 if o.get("type") == "trial":
-                    hours = int(bot.get_settings(env).get("trial_hours") or 0)
+                    hours = trial_hours
                     created = int(o.get("created_at") or 0)
                     if hours > 0 and created:
                         item["expire_text"] = fmt_ts(created + hours * 3600)
@@ -532,6 +660,41 @@ def fetch_user_subs(env: dict[str, str], user_id: int) -> list[dict]:
         if len(res) >= 12:
             break
     return res
+
+
+# --- MiniApp POST rate limiting (Phase 0 scaling) ---
+# Token bucket per Telegram user id, POST endpoints only (bootstrap is a
+# GET and is exempt). 30 requests per minute with a burst of 30: a human
+# tapping through the MiniApp never comes close — each tap is a round
+# trip through Telegram — while a scripted flood is cut off with 429.
+# Buckets live in memory (one MiniApp process, so one bucket per user
+# is enough); a restart clears them. reset_rate_limits() is the test
+# hook. Normal use is a handful of POSTs per minute per user; the test
+# suites make ~15 POSTs per run from one uid, well inside the bucket.
+RATE_LIMIT_PER_MIN = 30
+_RATE_BUCKET_CAPACITY = float(RATE_LIMIT_PER_MIN)
+_RATE_REFILL_PER_SEC = RATE_LIMIT_PER_MIN / 60.0
+_POST_RATE_BUCKETS: dict[int, tuple[float, float]] = {}  # uid -> (tokens, last_ts)
+_POST_RATE_BUCKETS_LOCK = threading.Lock()
+
+
+def _rate_limit_check(uid: int) -> bool:
+    """True if the request may proceed, False if the user is over the limit."""
+    now = time.monotonic()
+    with _POST_RATE_BUCKETS_LOCK:
+        tokens, last = _POST_RATE_BUCKETS.get(uid, (_RATE_BUCKET_CAPACITY, now))
+        tokens = min(_RATE_BUCKET_CAPACITY, tokens + (now - last) * _RATE_REFILL_PER_SEC)
+        if tokens < 1.0:
+            _POST_RATE_BUCKETS[uid] = (tokens, now)
+            return False
+        _POST_RATE_BUCKETS[uid] = (tokens - 1.0, now)
+        return True
+
+
+def reset_rate_limits() -> None:
+    """Test hook: clear all per-user rate-limit buckets."""
+    with _POST_RATE_BUCKETS_LOCK:
+        _POST_RATE_BUCKETS.clear()
 
 
 class MiniAppHandler(BaseHTTPRequestHandler):
@@ -946,16 +1109,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             adm_data = None
             if is_adm:
                 all_orders = bot.load_json(bot.ORDERS_PATH)
-                pend_list = [o for o in all_orders.values() if o.get("status") == "pending"]
-                pend_list.sort(key=lambda x: int(x.get("created_at") or 0), reverse=True)
+                pend_list = _admin_pending_orders()
                 all_quotes = _open_quotes()
                 quote_list = all_quotes[:50]
-                appr_list = [o for o in all_orders.values() if o.get("status") == "approved"]
-                all_tks = list(load_tickets().values())
-                all_tks.sort(key=lambda x: (1 if x.get("status") == "closed" else 0, -int(x.get("updated_at") or 0)))
-                for t in all_tks:
-                    for m in t.get("messages", []):
-                        m["time_text"] = fmt_ts(int(m.get("ts", 0)))
+                all_tks = _admin_open_tickets()
                 reset_at = bot._safe_int(cfg.get("sales_reset_at"), 0)
                 appr_reset_at = bot._safe_int(cfg.get("approved_reset_at"), 0)
                 totals, sales_tree = bot.admin_sales_report(bot.DATA_DIR, cfg)
@@ -963,22 +1120,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 res_total_tmn = totals["reseller_total_toman"]
                 user_appr_cnt = totals["user_approved_count"]
                 res_appr_cnt = totals["reseller_approved_count"]
-                approved_orders = [
-                    {
-                        "id": o.get("id"),
-                        "user_id": o.get("user_id"),
-                        "tg_username": o.get("tg_username") or o.get("username") or "",
-                        "type": o.get("type") or "buy",
-                        "pay_method": o.get("pay_method") or "",
-                        "total_toman": int(o.get("total_toman") or 0),
-                        "gb": int(o.get("gb") or 0),
-                        "months": int(o.get("months") or 0),
-                        "panel_username": o.get("panel_username") or "",
-                        "time_text": fmt_ts(int(o.get("created_at") or 0)),
-                    }
-                    for o in sorted(appr_list, key=lambda x: int(x.get("created_at") or 0), reverse=True)
-                    if o.get("type") != "trial"
-                ]
+                approved_orders = _admin_approved_orders()
                 recent_activity = sorted(
                     (order for order in all_orders.values()
                      if order.get("admin_id") and order.get("pay_method") in ("admin_manual", "admin_miniapp")),
@@ -993,7 +1135,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         if t.get("status") not in ("closed", "answered")
                         and (not t.get("messages") or t["messages"][-1].get("sender") != "admin")
                     ),
-                    "approved_orders": approved_orders,
+                    "approved_orders": approved_orders[:50],
+                    "approved_orders_total": len(approved_orders),
                     "finance_review_orders": bot.finance_review_orders(all_orders),
                     "approved_count": user_appr_cnt + res_appr_cnt,
                     "user_approved_count": user_appr_cnt,
@@ -1061,8 +1204,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "trial_sub_domain": str(cfg.get("trial_sub_domain", "")),
                     },
                     "pending_orders": pend_list[:15],
+                    "pending_orders_total": len(pend_list),
                     "pending_quotes": quote_list,
+                    "pending_quotes_total": len(all_quotes),
                     "open_tickets": all_tks[:25],
+                    "open_tickets_total": len(all_tks),
                     "coupons": _admin_coupons(),
                     "resellers": _build_resellers_summary(env, active_only=True),
                     "inactive_resellers": _build_resellers_summary(env, active_only=False),
@@ -1071,6 +1217,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     adm_data["is_tenant"] = True
                     for key in bot.TENANT_LOCKED_SETTINGS:
                         adm_data["settings"].pop(key, None)
+            # First page of the sales ledger only (see _admin_sales_ledger);
+            # the full-set summary keeps the summary row correct.
+            sales_ledger_full = _admin_sales_ledger(uid) if is_adm else []
+            sales_ledger_summary = _admin_sales_ledger_summary(uid) if is_adm else {"in": 0, "out": 0, "count": 0}
             self._send_json(200, {
                 "user": {
                     "id": uid,
@@ -1098,10 +1248,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     for e in reversed(bot.load_json(bot.LEDGER_PATH).get(str(uid), [])[-20:])
                 ],
                 "default_purchase_alias": bot.get_default_purchase_alias(uid),
-                "sales_ledger": [
-                    {**e, "time_text": fmt_ts(int(e.get("ts") or 0))}
-                    for e in reversed(bot.load_json(bot.LEDGER_PATH).get(f"sales_{uid}", []))
-                ] if is_adm else [],
+                "sales_ledger": sales_ledger_full[:50],
+                "sales_ledger_total": len(sales_ledger_full),
+                "sales_ledger_summary": sales_ledger_summary,
                 "orders_history": [
                     {
                         "id": o.get("id"),
@@ -1137,6 +1286,55 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 "referral_link": f"https://t.me/{bot_u}?start=ref_{uid}" if bot_u else "",
             })
             return
+
+        if path.startswith("/vpnapp/api/admin/"):
+            # Paginated admin lists (Phase 2 scaling). Same auth as the
+            # POST admin endpoints: real admin only, demo gets the 400
+            # every other admin API returns.
+            kind = path.rsplit("/", 1)[-1]
+            if kind not in ("pending_orders", "open_quotes", "open_tickets",
+                            "approved_orders", "sales_ledger"):
+                return self._send_json(404, {"error": "Not found"})
+            if is_demo:
+                return self._send_json(400, {"error": "🧪 این ربات در حالت تست و نمایشی است و تغییر تنظیمات ادمین غیرفعال است."})
+            if uid not in bot.get_admin_ids(env):
+                return self._send_json(403, {"error": "دسترسی ادمین ندارید"})
+            qs = urllib.parse.parse_qs(parsed.query)
+            if kind == "pending_orders":
+                limit = _qs_int(qs, "limit", 15, 1, 200)
+                offset = _qs_int(qs, "offset", 0, 0, 1000000)
+                return self._send_json(200, _page_slice(_admin_pending_orders(), limit, offset))
+            if kind == "open_quotes":
+                limit = _qs_int(qs, "limit", 50, 1, 200)
+                offset = _qs_int(qs, "offset", 0, 0, 1000000)
+                return self._send_json(200, _page_slice(_open_quotes(), limit, offset))
+            if kind == "open_tickets":
+                limit = _qs_int(qs, "limit", 25, 1, 200)
+                offset = _qs_int(qs, "offset", 0, 0, 1000000)
+                return self._send_json(200, _page_slice(_admin_open_tickets(), limit, offset))
+            if kind == "approved_orders":
+                limit = _qs_int(qs, "limit", 50, 1, 200)
+                offset = _qs_int(qs, "offset", 0, 0, 1000000)
+                items = _admin_approved_orders()
+                kind_f = (qs.get("kind") or [""])[0].strip()
+                if kind_f == "topup":
+                    items = [o for o in items if o.get("type") == "topup"]
+                elif kind_f == "purchase":
+                    items = [o for o in items if o.get("type") != "topup"]
+                q = (qs.get("q") or [""])[0].strip().lower()
+                if q:
+                    # Same fields the MiniApp search box matches on.
+                    items = [o for o in items
+                             if q in str(o.get("id") or "").lower()
+                             or q in str(o.get("user_id") or "").lower()
+                             or q in str(o.get("tg_username") or "").lower()
+                             or q in str(o.get("panel_username") or "").lower()]
+                return self._send_json(200, _page_slice(items, limit, offset))
+            limit = _qs_int(qs, "limit", 50, 1, 200)
+            offset = _qs_int(qs, "offset", 0, 0, 1000000)
+            page = _page_slice(_admin_sales_ledger(uid), limit, offset)
+            page["summary"] = _admin_sales_ledger_summary(uid)
+            return self._send_json(200, page)
 
         if path == "/vpnapp/api/tickets":
             self._send_json(200, {"tickets": get_user_tickets(uid)})
@@ -1174,6 +1372,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         if not u:
             return
         uid = int(u["id"])
+        if not _rate_limit_check(uid):
+            return self._send_json(429, {"error": "درخواست‌های شما بیش از حد مجاز است. لطفاً چند لحظه دیگر دوباره تلاش کنید."})
         token = load_demo_token(env) if is_demo else env["BOT_TOKEN"]
         path = urllib.parse.urlparse(self.path).path
         body = self._read_json()
@@ -1460,9 +1660,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 if act not in ("ok", "no", "cancel") or not oid:
                     return self._send_json(400, {"error": "درخواست نامعتبر"})
                 if act == "cancel":
+                    cancel_uid = bot.load_json(bot.ORDERS_PATH).get(oid, {}).get("user_id")
                     ok_c, msg_c = bot.cancel_pending_order(env, oid, token, by_admin=True)
                     if not ok_c:
                         return self._send_json(404, {"error": msg_c})
+                    if cancel_uid:
+                        invalidate_user_subs(int(cancel_uid))
                     return self._send_json(200, {"message": msg_c})
                 with bot.orders_lock:
                     orders = bot.load_json(bot.ORDERS_PATH)
@@ -1479,6 +1682,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         bot.save_json(bot.ORDERS_PATH, orders)
                         o = dict(o)
                 if act == "no":
+                    invalidate_user_subs(int(o["user_id"]))
                     _notify_order_customer(token, int(o["user_id"]), oid,
                                            f"❌ سفارش <code>#{html.escape(oid)}</code> توسط مدیریت رد شد.")
                     return self._send_json(200, {"message": f"❌ سفارش #{oid} رد شد"})
@@ -1493,6 +1697,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             current["status"] = "pending"
                             bot.save_json(bot.ORDERS_PATH, orders)
                     return self._send_json(500, {"error": f"خطا در تایید سفارش: {e}"})
+                invalidate_user_subs(int(o["user_id"]))
                 return self._send_json(200, {"message": f"✅ سفارش #{oid} تایید شد ({res_lbl})"})
             if path == "/vpnapp/api/admin/quote_cancel":
                 qid = str(body.get("quote_id") or "").strip()

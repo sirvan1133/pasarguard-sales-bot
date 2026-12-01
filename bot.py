@@ -6,9 +6,11 @@ import json
 import logging
 import mimetypes
 import os
+import queue
 import random
 import re
 import secrets
+import signal
 import subprocess
 import sys
 import tempfile
@@ -27,7 +29,15 @@ from decimal import Decimal
 from collections.abc import Iterator
 from pathlib import Path
 
-import store
+try:
+    import store
+except ImportError:
+    # A very old updater installed only bot.py/miniapp_server.py/index.html
+    # and not store.py: keep running on the legacy plain JSON files
+    # instead of crashing on import. The store is an optimisation, not a
+    # hard boot dependency. (log is not set up yet at this point, hence print.)
+    store = None
+    print("WARNING: store.py is missing (old install?): falling back to plain JSON files", file=sys.stderr)
 from sales_common import safe_float as _safe_float
 from sales_common import safe_int as _safe_int
 from sales_common import fmt_jalali_date as _fmt_jalali_date
@@ -78,7 +88,7 @@ class OrdersLock:
     def __enter__(self):
         self.thread_lock.acquire()
         try:
-            self._tx = store.transaction(ORDERS_PATH.parent)
+            self._tx = _store_transaction(ORDERS_PATH.parent)
             self._tx.__enter__()
         except BaseException:
             self.thread_lock.release()
@@ -90,6 +100,16 @@ class OrdersLock:
         finally:
             self._tx = None
             self.thread_lock.release()
+
+
+@contextmanager
+def _store_transaction(directory):
+    """SQLite transaction when the store is available, else a no-op."""
+    if store is not None:
+        with store.transaction(directory):
+            yield
+    else:
+        yield
 
 
 orders_lock = OrdersLock()
@@ -325,8 +345,9 @@ def load_json(path: Path) -> dict:
     """Load a data file. Known data files come from the SQLite store
     (store.py), which imports the JSON file on first use and keeps the
     JSON files as a frozen backup; anything else keeps the plain-file
-    behaviour of _load_json_file."""
-    if path.name in store.KNOWN_FILES:
+    behaviour of _load_json_file. When store.py is missing (old install),
+    every file falls back to _load_json_file, quarantine guard included."""
+    if store is not None and path.name in store.KNOWN_FILES:
         return store.load_json(path)
     return _load_json_file(path)
 
@@ -347,7 +368,7 @@ def save_json(path: Path, data: dict, *, allow_quarantined: bool = False) -> Non
             raise ValueError(
                 f"Refusing to write {path}: it was quarantined as corrupt "
                 f"({markers[0].name}); restore it or delete the marker first")
-    if path.name in store.KNOWN_FILES:
+    if store is not None and path.name in store.KNOWN_FILES:
         store.save_json(path, data, allow_quarantined=allow_quarantined)
         return
     _save_json_file(path, data)
@@ -408,7 +429,7 @@ def settings_file_lock(exclusive: bool = False):
     an exclusive lock opens a write transaction."""
     with settings_lock:
         if exclusive:
-            with store.transaction(SETTINGS_PATH.parent):
+            with _store_transaction(SETTINGS_PATH.parent):
                 yield
         else:
             yield
@@ -420,7 +441,7 @@ def users_file_lock(users_path: Path = USERS_PATH):
     SQLite write transaction (store.py) instead of an flock: every
     read-modify-write inside the lock commits or rolls back together."""
     with users_lock:
-        with store.transaction(users_path.parent):
+        with _store_transaction(users_path.parent):
             recover_wallet_write(users_path)
             yield
 
@@ -433,9 +454,15 @@ def track_user(user: dict, referred_by: int | None = None, *, env: dict | None =
     with users_file_lock(USERS_PATH):
         # One row, not the whole file: at 10k users a full load/save of
         # users.json costs ~100 ms per message; a single-row upsert is
-        # well under a millisecond.
-        rec = store.get_entry(USERS_PATH, uid)
-        is_new = rec is None
+        # well under a millisecond. Without the store (old install), the
+        # same record is written back to the JSON file instead.
+        users = None
+        if store is not None:
+            existing = store.get_entry(USERS_PATH, uid)
+        else:
+            users = load_json(USERS_PATH)
+            existing = users.get(uid)
+        is_new = existing is None
         if is_new:
             rec = {
                 "first_seen": now,
@@ -447,10 +474,15 @@ def track_user(user: dict, referred_by: int | None = None, *, env: dict | None =
                 "referrals_count": 0,
             }
         else:
+            rec = existing
             rec["last_seen"] = now
             if user.get("username"):
                 rec["username"] = user["username"]
-        store.upsert_entry(USERS_PATH, uid, rec)
+        if store is not None:
+            store.upsert_entry(USERS_PATH, uid, rec)
+        else:
+            users[uid] = rec
+            save_json(USERS_PATH, users)
 
     if is_new and env and not is_demo_mode(env):
         username = str(user.get("username") or "").strip().lstrip("@")
@@ -725,13 +757,13 @@ def create_personal_coupon(owner_uid: int, pct: float, code: str = "") -> dict:
 
 @contextmanager
 def coupons_file_lock():
-    with _coupons_lock, store.transaction(COUPONS_PATH.parent):
+    with _coupons_lock, _store_transaction(COUPONS_PATH.parent):
         yield
 
 
 @contextmanager
 def tickets_file_lock():
-    with tickets_lock, store.transaction(TICKETS_PATH.parent):
+    with tickets_lock, _store_transaction(TICKETS_PATH.parent):
         yield
 
 
@@ -746,7 +778,7 @@ def resellers_file_lock():
     write of RESELLERS_PATH must go through this lock, like tickets.json.
     """
     RESELLERS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with resellers_lock, store.transaction(RESELLERS_PATH.parent):
+    with resellers_lock, _store_transaction(RESELLERS_PATH.parent):
         yield
 
 
@@ -3018,6 +3050,8 @@ def send_backup_zip(token: str, env: dict[str, str], targets: set[int] | None = 
                 store (one consistent snapshot). Falls back to the JSON
                 files for a directory that has no store yet. Returns True
                 when the store was used."""
+                if store is None:
+                    return False
                 s = store.get_store(directory)
                 if not s.exists():
                     return False
@@ -7663,6 +7697,175 @@ def backup_and_report_loop(token: str, env: dict[str, str]) -> None:
         time.sleep(600)
 
 
+class _UpdateWorkerPool:
+    """Small worker pool for Telegram updates, with per-user ordering.
+
+    The polling thread owns getUpdates and advances the offset; each
+    update is routed to one worker by its sender id, so one user's
+    updates always run in order on the same worker (user_states and
+    the per-user conversation steps depend on that order). Updates
+    without a sender (channel posts) run inline in the polling
+    thread. A worker that throws logs the error and keeps going; a
+    full queue falls back to inline processing instead of growing
+    memory without bound.
+    """
+
+    def __init__(self, handler, workers: int = 4, max_queue: int = 200):
+        self._handler = handler
+        self._workers = workers
+        self._queues = [queue.Queue(maxsize=max_queue) for _ in range(workers)]
+        self._threads: list[threading.Thread] = []
+
+    def start(self) -> None:
+        for i, q in enumerate(self._queues):
+            t = threading.Thread(target=self._run, args=(i, q), daemon=True,
+                               name=f"upd-worker-{i}")
+            t.start()
+            self._threads.append(t)
+
+    def _run(self, index: int, q: "queue.Queue") -> None:
+        while True:
+            item = q.get()
+            if item is None:
+                return
+            upd, offset = item
+            try:
+                self._handler(upd, offset)
+            except Exception:
+                log.exception("Update worker %d failed on update %s", index, upd.get("update_id"))
+            finally:
+                q.task_done()
+
+    def submit(self, upd: dict, offset: int) -> bool:
+        """Queue the update on its sender's worker. Returns False when
+        the update must be processed inline instead (no sender, or
+        its worker queue is full)."""
+        sender = None
+        if "message" in upd:
+            sender = (upd["message"].get("from") or {}).get("id")
+        elif "callback_query" in upd:
+            sender = (upd["callback_query"].get("from") or {}).get("id")
+        if not sender:
+            return False
+        worker = int(sender) % len(self._queues)
+        try:
+            self._queues[worker].put_nowait((upd, offset))
+        except queue.Full:
+            log.warning("Update worker queue full for user %s; processing inline", sender)
+            return False
+        return True
+
+    def stop(self, timeout: float = 30.0) -> None:
+        """Drain the queues (bounded wait), then stop the workers."""
+        deadline = time.monotonic() + max(0.0, timeout)
+        for q in self._queues:
+            while q.unfinished_tasks and time.monotonic() < deadline:
+                time.sleep(0.05)
+        left = sum(q.unfinished_tasks for q in self._queues)
+        if left:
+            # Same as a crash today: the offset was already advanced,
+            # so these updates are acknowledged but unprocessed.
+            log.warning("Update queues did not drain in %.0fs; %d update(s) left unprocessed", timeout, left)
+        for q in self._queues:
+            try:
+                q.put_nowait(None)
+            except queue.Full:
+                pass
+        for t in self._threads:
+            t.join(timeout=5)
+
+
+def handle_update(token: str, env: dict[str, str], upd: dict, offset: int) -> None:
+    """Process one Telegram update (message or callback query).
+
+    Extracted unchanged from main()'s polling loop so the update
+    worker pool can run it: `offset` is the already-advanced offset
+    of this update (the polling thread advances it before dispatch,
+    exactly as the sequential loop did). `return` below is where the
+    loop used to `continue` to the next update.
+    """
+    if "message" in upd:
+        m = upd["message"]
+        ref_by = None
+        txt_m = (m.get("text") or "").strip()
+        if txt_m.startswith("/start ref_"):
+            ref_part = txt_m.split("ref_", 1)[1].strip()
+            if ref_part.isdigit():
+                ref_by = int(ref_part)
+        track_user(m.get("from", {}), referred_by=ref_by, env=env)
+        user_id = (m.get("from") or {}).get("id")
+        if not user_id:
+            # Channel/anonymous post: nothing addressable to do.
+            return
+        st = user_states.get(user_id)
+        if "text" in m:
+            handle_text(token, env, m)
+        elif "document" in m and st and st.get("step") == "await_restore_zip" and user_id in get_admin_ids(env) and not is_tenant_bot(env):
+            doc = m["document"]
+            fname = doc.get("file_name") or ""
+            if not fname.lower().endswith(".zip"):
+                send_message(token, m["chat"]["id"], "❌ لطفاً فایل زیپ (<code>.zip</code>) بکاپ را ارسال کنید:", env=env, user_id=user_id)
+                return
+            user_states.pop(user_id, None)
+            send_message(token, m["chat"]["id"], "⏳ در حال دانلود و بازیابی بکاپ تمام پنل‌ها...", env=env, user_id=user_id)
+            with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp_z:
+                tmp_z_path = Path(tmp_z.name)
+            try:
+                f_info = tg_api(token, "getFile", {"file_id": doc["file_id"]}, timeout=15).get("result", {})
+                f_path = f_info["file_path"]
+                dl_url = f"https://api.telegram.org/file/bot{token}/{f_path}"
+                tmp_z_path.write_bytes(urllib.request.urlopen(dl_url, timeout=30).read())
+                r_files, r_svcs = restore_from_backup_zip(tmp_z_path, DATA_DIR, Path(__file__).resolve())
+                meta = load_json(META_PATH)
+                meta["pending_restore_notify"] = {"chat_id": m["chat"]["id"], "user_id": user_id, "files": r_files, "services": r_svcs}
+                save_json(META_PATH, meta)
+                try:
+                    tg_api(token, "getUpdates", {"offset": offset, "timeout": 0}, timeout=5)
+                except Exception:
+                    pass
+                os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve())])
+            except Exception as e:
+                send_message(token, m["chat"]["id"], f"❌ خطا در بازیابی بکاپ: {html.escape(str(e))}", env=env, user_id=user_id)
+            finally:
+                tmp_z_path.unlink(missing_ok=True)
+        elif ("photo" in m or "document" in m) and st and st.get("step") == "await_receipt":
+            if st.get("pay_method") == "usdt":
+                send_message(
+                    token,
+                    m["chat"]["id"],
+                    "⚠️ برای پرداخت تتر، ارسال عکس غیرفعال است.\nلطفاً <b>فقط هش تراکنش (0x...) یا لینک تراکنش</b> را ارسال کنید:",
+                    env=env,
+                    user_id=user_id,
+                )
+            else:
+                user_states.pop(user_id, None)
+                handle_receipt_submission(token, env, m, st)
+        elif "photo" in m and m["photo"] and st and st.get("step") == "await_support":
+            user_states.pop(user_id, None)
+            uname_tg = m["from"].get("username") or "-"
+            cap = html.escape(m.get("caption") or "")
+            kb = {"inline_keyboard": [[{"text": "↩️ پاسخ به کاربر", "callback_data": f"adm_reply:{user_id}"}]]}
+            for adm_id in get_admin_ids(env):
+                try:
+                    tg_api(
+                        token,
+                        "sendPhoto",
+                        {
+                            "chat_id": adm_id,
+                            "photo": m["photo"][-1]["file_id"],
+                            "caption": f"📩 <b>پیام پشتیبانی جدید</b>\n👤 کاربر: <code>{user_id}</code> (@{html.escape(uname_tg)})\n\n{cap}",
+                            "parse_mode": "HTML",
+                            "reply_markup": kb,
+                        },
+                    )
+                except Exception:
+                    pass
+            send_message(token, m["chat"]["id"], "✅ پیام شما برای پشتیبانی ارسال شد. به‌زودی پاسخ داده می‌شود.", env=env, user_id=user_id)
+    elif "callback_query" in upd:
+        track_user(upd["callback_query"].get("from", {}), env=env)
+        handle_callback(token, env, upd["callback_query"])
+
+
 def main() -> None:
     env = load_env()
     try:
@@ -7751,94 +7954,42 @@ def main() -> None:
 
     offset = 0
     log.info("Sales bot starting...")
-    while True:
-        try:
-            resp = tg_api(token, "getUpdates", {"offset": offset, "timeout": 30}, timeout=35)
-            for upd in resp.get("result", []):
-                offset = upd["update_id"] + 1
-                if "message" in upd:
-                    m = upd["message"]
-                    ref_by = None
-                    txt_m = (m.get("text") or "").strip()
-                    if txt_m.startswith("/start ref_"):
-                        ref_part = txt_m.split("ref_", 1)[1].strip()
-                        if ref_part.isdigit():
-                            ref_by = int(ref_part)
-                    track_user(m.get("from", {}), referred_by=ref_by, env=env)
-                    user_id = (m.get("from") or {}).get("id")
-                    if not user_id:
-                        # Channel/anonymous post: nothing addressable to do.
+    # Worker pool for updates (Phase 2 scaling): 4 workers, per-user
+    # ordering preserved by the pool. BOT_UPDATE_WORKERS=0 or 1 runs the
+    # old sequential loop instead.
+    workers_n = _safe_int(env.get("BOT_UPDATE_WORKERS"), 4)
+    pool = None
+    if workers_n > 1:
+        pool = _UpdateWorkerPool(
+            lambda upd, off: handle_update(token, env, upd, off), workers=workers_n)
+        pool.start()
+        log.info("Update worker pool started with %d workers", workers_n)
+    stop_event = threading.Event()
+
+    def _request_stop(signum, frame):
+        stop_event.set()
+
+    try:
+        signal.signal(signal.SIGTERM, _request_stop)
+        signal.signal(signal.SIGINT, _request_stop)
+    except (ValueError, OSError) as exc:
+        # Not the main thread (e.g. imported in tests): run without it.
+        log.warning("Could not install signal handlers: %s", exc)
+    try:
+        while not stop_event.is_set():
+            try:
+                resp = tg_api(token, "getUpdates", {"offset": offset, "timeout": 30}, timeout=35)
+                for upd in resp.get("result", []):
+                    offset = upd["update_id"] + 1
+                    if pool is not None and pool.submit(upd, offset):
                         continue
-                    st = user_states.get(user_id)
-                    if "text" in m:
-                        handle_text(token, env, m)
-                    elif "document" in m and st and st.get("step") == "await_restore_zip" and user_id in get_admin_ids(env) and not is_tenant_bot(env):
-                        doc = m["document"]
-                        fname = doc.get("file_name") or ""
-                        if not fname.lower().endswith(".zip"):
-                            send_message(token, m["chat"]["id"], "❌ لطفاً فایل زیپ (<code>.zip</code>) بکاپ را ارسال کنید:", env=env, user_id=user_id)
-                            continue
-                        user_states.pop(user_id, None)
-                        send_message(token, m["chat"]["id"], "⏳ در حال دانلود و بازیابی بکاپ تمام پنل‌ها...", env=env, user_id=user_id)
-                        with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp_z:
-                            tmp_z_path = Path(tmp_z.name)
-                        try:
-                            f_info = tg_api(token, "getFile", {"file_id": doc["file_id"]}, timeout=15).get("result", {})
-                            f_path = f_info["file_path"]
-                            dl_url = f"https://api.telegram.org/file/bot{token}/{f_path}"
-                            tmp_z_path.write_bytes(urllib.request.urlopen(dl_url, timeout=30).read())
-                            r_files, r_svcs = restore_from_backup_zip(tmp_z_path, DATA_DIR, Path(__file__).resolve())
-                            meta = load_json(META_PATH)
-                            meta["pending_restore_notify"] = {"chat_id": m["chat"]["id"], "user_id": user_id, "files": r_files, "services": r_svcs}
-                            save_json(META_PATH, meta)
-                            try:
-                                tg_api(token, "getUpdates", {"offset": offset, "timeout": 0}, timeout=5)
-                            except Exception:
-                                pass
-                            os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve())])
-                        except Exception as e:
-                            send_message(token, m["chat"]["id"], f"❌ خطا در بازیابی بکاپ: {html.escape(str(e))}", env=env, user_id=user_id)
-                        finally:
-                            tmp_z_path.unlink(missing_ok=True)
-                    elif ("photo" in m or "document" in m) and st and st.get("step") == "await_receipt":
-                        if st.get("pay_method") == "usdt":
-                            send_message(
-                                token,
-                                m["chat"]["id"],
-                                "⚠️ برای پرداخت تتر، ارسال عکس غیرفعال است.\nلطفاً <b>فقط هش تراکنش (0x...) یا لینک تراکنش</b> را ارسال کنید:",
-                                env=env,
-                                user_id=user_id,
-                            )
-                        else:
-                            user_states.pop(user_id, None)
-                            handle_receipt_submission(token, env, m, st)
-                    elif "photo" in m and m["photo"] and st and st.get("step") == "await_support":
-                        user_states.pop(user_id, None)
-                        uname_tg = m["from"].get("username") or "-"
-                        cap = html.escape(m.get("caption") or "")
-                        kb = {"inline_keyboard": [[{"text": "↩️ پاسخ به کاربر", "callback_data": f"adm_reply:{user_id}"}]]}
-                        for adm_id in get_admin_ids(env):
-                            try:
-                                tg_api(
-                                    token,
-                                    "sendPhoto",
-                                    {
-                                        "chat_id": adm_id,
-                                        "photo": m["photo"][-1]["file_id"],
-                                        "caption": f"📩 <b>پیام پشتیبانی جدید</b>\n👤 کاربر: <code>{user_id}</code> (@{html.escape(uname_tg)})\n\n{cap}",
-                                        "parse_mode": "HTML",
-                                        "reply_markup": kb,
-                                    },
-                                )
-                            except Exception:
-                                pass
-                        send_message(token, m["chat"]["id"], "✅ پیام شما برای پشتیبانی ارسال شد. به‌زودی پاسخ داده می‌شود.", env=env, user_id=user_id)
-                elif "callback_query" in upd:
-                    track_user(upd["callback_query"].get("from", {}), env=env)
-                    handle_callback(token, env, upd["callback_query"])
-        except Exception as e:
-            log.warning("Polling error: %s", e)
-            time.sleep(3)
+                    handle_update(token, env, upd, offset)
+            except Exception as e:
+                log.warning("Polling error: %s", e)
+                time.sleep(3)
+    finally:
+        if pool is not None:
+            pool.stop()
 
 
 if __name__ == "__main__":
