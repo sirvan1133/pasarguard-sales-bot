@@ -132,7 +132,7 @@ check('copyText falls back when the clipboard API is missing',
 check('home topbar shows the full name (first + last)',
   html.includes("document.getElementById('uName').innerText = fullName"));
 check('home topbar name is left-aligned',
-  html.includes('.user-meta h1 { margin: 0; font-size: 14px; font-weight: 800; text-align: left; }'));
+  html.includes('.user-meta h1 { margin: 0; font-size: 16px; font-weight: 800; text-align: left; }'));
 check('home topbar has a small framed box for ID + username',
   html.includes('class="id-box"') && html.includes('id="uIdCopy"')
   && html.includes('id="uUsernameCopy"') && html.includes('class="id-sep"'));
@@ -148,6 +148,9 @@ check('long usernames truncate with dots inside the box',
   html.includes('#uUsernameHandle { overflow: hidden; text-overflow: ellipsis;'));
 check('copy items have a tap motion',
   html.includes('.id-box span:active') && html.includes('transform: scale(.92)'));
+check('home topbar avatar and name are a bit bigger',
+  html.includes('width: 44px; height: 44px;') && html.includes('font-size: 18px;')
+  && html.includes('.user-meta h1 { margin: 0; font-size: 16px;'));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
