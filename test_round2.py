@@ -14,6 +14,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import store
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -80,7 +81,7 @@ def test_r1_resellers_two_process_race_no_lost_updates():
     for proc in procs:
         rc = proc.wait(timeout=120)
         check("worker process exits cleanly", rc == 0, f"rc={rc}")
-    rec = read_json(data / "resellers.json")[str(UID)]
+    rec = store.load_json(data / "resellers.json")[str(UID)]
     check("no lost updates: total_gb_sold == 50", rec["total_gb_sold"] == 50,
           f"got {rec['total_gb_sold']}")
     check("accounts_created untouched", rec["accounts_created"] == 0)

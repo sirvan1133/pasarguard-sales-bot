@@ -21,6 +21,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import store
 
 GB = 1024 ** 3
 NOW = int(time.time())
@@ -69,7 +70,10 @@ def write_json(path, data):
 
 
 def read_json(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    path = Path(path)
+    if path.name in store.KNOWN_FILES:
+        return store.load_json(path)
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def ledger_entry(delta, balance, note, **extra):

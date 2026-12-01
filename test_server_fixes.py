@@ -130,7 +130,7 @@ check("demo sub_revoke is simulated, not executed",
 st, r = post("/vpnapp/api/tickets", {"subject": "test", "category": "x", "message": "hi"})
 check("demo ticket creation is simulated, not executed",
       st == 200 and "نمایشی" in str(r.get("message") or ""), f"{st} {r}")
-tickets = json.loads((TMP / "tickets.json").read_text())
+tickets = bot.load_json(TMP / "tickets.json")
 check("no real ticket was created", tickets == {}, str(tickets))
 server.shutdown()
 
@@ -213,11 +213,11 @@ print("-- transfer to non-members is refused, amounts are exact")
 
 
 def _users():
-    return json.loads((TMP / "users.json").read_text())
+    return bot.load_json(TMP / "users.json")
 
 
 def _ledger():
-    return json.loads((TMP / "ledger.json").read_text())
+    return bot.load_json(TMP / "ledger.json")
 
 
 try:
@@ -309,7 +309,7 @@ bot.send_message = lambda token, chat_id, text, **kw: sent.append((chat_id, text
 try:
     ok, msg = bot.cancel_pending_order({}, "P1", "tok", by_admin=True)
     check("manual cancel succeeds", ok is True, str(msg))
-    o1 = json.loads((TMP / "orders.json").read_text())["P1"]
+    o1 = bot.load_json(TMP / "orders.json")["P1"]
     check("manual cancel marks the order cancelled",
           o1.get("status") == "cancelled" and o1.get("cancelled_by") == "admin", str(o1))
     check("manual cancel notifies the owner (admin + support)",
@@ -325,14 +325,14 @@ try:
     cancelled = bot.cancel_expired_pending_orders({}, "tok", now=now)
     check("auto-cancel sweep voids only the 25h-old pending order",
           cancelled == ["P2"], str(cancelled))
-    o2 = json.loads((TMP / "orders.json").read_text())["P2"]
+    o2 = bot.load_json(TMP / "orders.json")["P2"]
     check("auto-cancel marks cancelled_by=auto",
           o2.get("status") == "cancelled" and o2.get("cancelled_by") == "auto", str(o2))
     check("auto-cancel notifies the owner (automatic + support)",
           len(sent) == 2 and sent[1][0] == 222
           and "خودکار" in sent[1][1] and "پشتیبانی" in sent[1][1], str(sent))
     check("fresh pending order survives the sweep",
-          json.loads((TMP / "orders.json").read_text())["P4"]["status"] == "pending")
+          bot.load_json(TMP / "orders.json")["P4"]["status"] == "pending")
 finally:
     bot.send_message = orig_send
 # endpoint: admin/order_action with action=cancel (real admin token).
@@ -372,7 +372,7 @@ try:
     check("admin endpoint cancels a pending order",
           st == 200 and "لغو شد" in str(r.get("message") or ""), f"{st} {r}")
     check("endpoint cancel updates the order",
-          json.loads((TMP / "orders.json").read_text())["P9"]["status"] == "cancelled")
+          bot.load_json(TMP / "orders.json")["P9"]["status"] == "cancelled")
     check("endpoint cancel notifies the owner",
           len(sent) == 1 and sent[0][0] == 222, str(sent))
     st, r = post_as("/vpnapp/api/admin/order_action",
@@ -440,7 +440,7 @@ try:
     check("admin endpoint cancels an open quote",
           st == 200 and "لغو شد" in str(r.get("message") or ""), f"{st} {r}")
     check("cancelled quote is marked in invoices.json",
-          json.loads((TMP / "invoices.json").read_text())["Q1"].get("cancelled") is True)
+          bot.load_json(TMP / "invoices.json")["Q1"].get("cancelled") is True)
     check("quote cancel notifies the owner (admin + support)",
           len(sent) == 1 and sent[0][0] == 111
           and "مدیریت" in sent[0][1] and "پشتیبانی" in sent[0][1], str(sent))
@@ -524,7 +524,7 @@ import unittest.mock as mock
 S1_SHA = "a" * 40
 S1_APP = Path(tempfile.mkdtemp(prefix="s1-app-"))
 S1_DATA = Path(tempfile.mkdtemp(prefix="s1-data-"))
-for _name in ("bot.py", "sales_common.py", "topup_recovery.py"):
+for _name in ("bot.py", "sales_common.py", "topup_recovery.py", "store.py"):
     shutil.copy(HERE / _name, S1_APP / _name)
 # Sentinel data files an update must never touch.
 (S1_APP / "users.json").write_text('{"sentinel": true}', encoding="utf-8")
@@ -537,7 +537,7 @@ for _name in ("v2rayng.png", "v2box.png", "streisand.svg"):
     (S1_APP / "webapp" / _name).write_bytes(b"old-bytes")
 
 # Fresh import of the sandboxed bot copy, so its app root is S1_APP.
-for _m in ("bot", "sales_common", "topup_recovery"):
+for _m in ("bot", "sales_common", "topup_recovery", "store"):
     sys.modules.pop(_m, None)
 os.environ["BOT_DATA_DIR"] = str(S1_DATA)
 sys.path.insert(0, str(S1_APP))
@@ -547,6 +547,7 @@ _s1_spec.loader.exec_module(bot_s1)
 sys.path.remove(str(S1_APP))
 
 S1_FILES = ("bot.py", "miniapp_server.py", "sales_common.py", "topup_recovery.py",
+            "store.py",
             "webapp/index.html", "webapp/site.html", "webapp/v2rayng.png",
             "webapp/v2box.png", "webapp/streisand.svg")
 S1_NEW = {rel: (b"x = 1\n" if rel.endswith(".py") else f"new-{rel}".encode())
@@ -603,7 +604,7 @@ with mock.patch("urllib.request.urlopen", side_effect=_s1_urlopen), \
 check("update installs the new revision", _s1_changed is True)
 check("marker records the new revision",
       (S1_APP / ".installed-commit").read_text().strip() == S1_SHA)
-check("all nine files replaced with the fetched content",
+check("all ten files replaced with the fetched content",
       all((S1_APP / rel).read_bytes() == S1_NEW[rel] for rel in S1_FILES))
 check("data files untouched by the update",
       (S1_APP / "users.json").read_text() == '{"sentinel": true}'

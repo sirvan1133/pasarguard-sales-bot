@@ -1,0 +1,279 @@
+"""SQLite store (store.py) — the JSON -> SQLite migration.
+Run: python3 test_store.py
+"""
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+TMP = Path(tempfile.mkdtemp(prefix="store-test-"))
+os.environ["BOT_DATA_DIR"] = str(TMP)
+os.environ["BOT_TOKEN"] = "real-token-123"
+os.environ["DEMO_BOT_TOKEN"] = "demo-token-456"
+os.environ["ADMIN_IDS"] = "111"
+
+import bot  # noqa: E402
+import store  # noqa: E402
+
+bot.DATA_DIR = TMP
+
+FAILED = []
+
+
+def check(name, cond, detail=""):
+    print(("  PASS  " if cond else "  FAIL  ") + name + (f"  [{detail}]" if detail and not cond else ""))
+    if not cond:
+        FAILED.append(name)
+
+
+def write_json(name, data):
+    (TMP / name).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+# --- 1. fresh dir: load {} / save / load, store file created ---
+print("-- fresh store")
+check("load of a missing file is {}", bot.load_json(TMP / "users.json") == {})
+bot.save_json(TMP / "users.json", {"1": {"username": "a", "last_seen": 10}})
+check("store.db created on first save", (TMP / "store.db").exists())
+check("round trip through the store",
+      bot.load_json(TMP / "users.json") == {"1": {"username": "a", "last_seen": 10}})
+check("JSON file not created by a store save", not (TMP / "users.json").exists())
+
+# --- 2. lazy import of existing JSON files ---
+print("-- lazy import")
+D2 = Path(tempfile.mkdtemp(prefix="store-import-"))
+(D2 / "users.json").write_text('{"10": {"username": "u10"}, "20": {"username": "u20"}}', encoding="utf-8")
+(D2 / "orders.json").write_text('{"AB12CD34": {"status": "approved", "total_toman": 5}}', encoding="utf-8")
+(D2 / "settings.json").write_text('{"trial_hours": 1}', encoding="utf-8")
+users_before = (D2 / "users.json").read_bytes()
+check("imported users from the JSON file",
+      bot.load_json(D2 / "users.json") == {"10": {"username": "u10"}, "20": {"username": "u20"}})
+check("imported orders from the JSON file",
+      bot.load_json(D2 / "orders.json") == {"AB12CD34": {"status": "approved", "total_toman": 5}})
+check("imported settings from the JSON file",
+      bot.load_json(D2 / "settings.json") == {"trial_hours": 1})
+check("JSON files untouched by the import",
+      (D2 / "users.json").read_bytes() == users_before)
+check("store counts match the files",
+      store.get_store(D2).count_all()["users.json"] == 2
+      and store.get_store(D2).count_all()["orders.json"] == 1)
+
+# --- 3. mid-test rewrite of a fixture is picked up ---
+print("-- mtime re-import")
+(D2 / "users.json").write_text('{"10": {"username": "u10-new"}, "30": {"username": "u30"}}', encoding="utf-8")
+check("rewritten fixture is re-imported on next load",
+      bot.load_json(D2 / "users.json") == {"10": {"username": "u10-new"}, "30": {"username": "u30"}})
+
+# --- 4. full-rewrite save + per-record API ---
+print("-- save and per-record API")
+D4 = Path(tempfile.mkdtemp(prefix="store-diff-"))
+users = {str(i): {"username": f"u{i}", "last_seen": 100} for i in range(50)}
+bot.save_json(D4 / "users.json", users)
+users["7"]["last_seen"] = 999
+bot.save_json(D4 / "users.json", users)
+check("full-rewrite save keeps every row",
+      bot.load_json(D4 / "users.json")["7"]["last_seen"] == 999
+      and bot.load_json(D4 / "users.json")["8"]["last_seen"] == 100)
+del users["9"]
+bot.save_json(D4 / "users.json", users)
+check("deleted key is gone from the store",
+      "9" not in bot.load_json(D4 / "users.json"))
+# Per-record: only the touched row changes.
+conn = sqlite3.connect(str(D4 / "store.db"))
+before = dict(conn.execute("SELECT key, body FROM entries WHERE doc='users.json'").fetchall())
+store.upsert_entry(D4 / "users.json", "7", {"username": "u7", "last_seen": 555})
+after = dict(conn.execute("SELECT key, body FROM entries WHERE doc='users.json'").fetchall())
+changed = [k for k in before if before[k] != after.get(k)]
+check("per-record upsert touches only that row", changed == ["7"], str(changed))
+check("get_entry reads one row",
+      store.get_entry(D4 / "users.json", "7") == {"username": "u7", "last_seen": 555})
+check("get_entry returns None for a missing key",
+      store.get_entry(D4 / "users.json", "nope") is None)
+store.delete_entry(D4 / "users.json", "7")
+check("delete_entry removes the row",
+      store.get_entry(D4 / "users.json", "7") is None
+      and "7" not in bot.load_json(D4 / "users.json"))
+conn.close()
+# track_user uses the per-record path: one row, no full rewrite.
+D4b = Path(tempfile.mkdtemp(prefix="store-track-"))
+_orig_users_path = bot.USERS_PATH
+bot.USERS_PATH = D4b / "users.json"
+bot.track_user({"id": 42, "username": "alice"})
+bot.track_user({"id": 42, "username": "alice2"})
+bot.track_user({"id": 43, "username": "bob"})
+check("track_user creates one row per user",
+      set(bot.load_json(D4b / "users.json")) == {"42", "43"})
+check("track_user updates last_seen/username in place",
+      bot.load_json(D4b / "users.json")["42"]["username"] == "alice2")
+bot.USERS_PATH = _orig_users_path
+
+# --- 5. corrupt file: quarantine + refuse to write ---
+print("-- corruption quarantine")
+D5 = Path(tempfile.mkdtemp(prefix="store-corrupt-"))
+(D5 / "users.json").write_text("{not valid json", encoding="utf-8")
+try:
+    bot.load_json(D5 / "users.json")
+    _raised = False
+except ValueError:
+    _raised = True
+markers = list(D5.glob("users.json.corrupt-*"))
+check("corrupt file raises and is quarantined", _raised and len(markers) == 1)
+try:
+    bot.save_json(D5 / "users.json", {"1": {}})
+    _refused = False
+except ValueError:
+    _refused = True
+check("save refuses while the quarantine marker exists", _refused)
+# track_user (per-record path) must also refuse, not create fresh data.
+_orig_up = bot.USERS_PATH
+bot.USERS_PATH = D5 / "users.json"
+try:
+    bot.track_user({"id": 333, "username": "newcomer"})
+    _track_refused = False
+except ValueError:
+    _track_refused = True
+bot.USERS_PATH = _orig_up
+check("track_user refuses while the quarantine marker exists", _track_refused)
+check("quarantined content still intact after the refused writes",
+      len(list(D5.glob("users.json.corrupt-*"))) == 1
+      and list(D5.glob("users.json.corrupt-*"))[0].read_text() == "{not valid json")
+
+# --- 6. nested locks commit together; an error rolls back ---
+print("-- nested transactions")
+D6 = Path(tempfile.mkdtemp(prefix="store-tx-"))
+bot.save_json(D6 / "users.json", {"1": {"balance_toman": 0}})
+bot.save_json(D6 / "orders.json", {})
+with bot.orders_lock:
+    with bot.users_file_lock(D6 / "users.json"):
+        u = bot.load_json(D6 / "users.json")
+        u["1"]["balance_toman"] = 5000
+        bot.save_json(D6 / "users.json", u)
+        o = bot.load_json(D6 / "orders.json")
+        o["AAAA0001"] = {"status": "pending"}
+        bot.save_json(D6 / "orders.json", o)
+check("nested locks commit both files",
+      bot.load_json(D6 / "users.json")["1"]["balance_toman"] == 5000
+      and "AAAA0001" in bot.load_json(D6 / "orders.json"))
+try:
+    with bot.orders_lock:
+        with bot.users_file_lock(D6 / "users.json"):
+            u = bot.load_json(D6 / "users.json")
+            u["1"]["balance_toman"] = 9999
+            bot.save_json(D6 / "users.json", u)
+            raise RuntimeError("boom")
+except RuntimeError:
+    pass
+check("an error inside nested locks rolls both files back",
+      bot.load_json(D6 / "users.json")["1"]["balance_toman"] == 5000)
+
+# --- 7. cross-process writers: no lost updates, no lock errors ---
+print("-- cross-process concurrency")
+D7 = Path(tempfile.mkdtemp(prefix="store-conc-"))
+(D7 / "users.json").write_text("{}", encoding="utf-8")
+WORKER = (
+    "import os, sys\n"
+    "sys.path.insert(0, %r)\n"
+    "os.environ['BOT_DATA_DIR'] = %r\n"
+    "import bot\n"
+    "n = int(sys.argv[1])\n"
+    "for i in range(20):\n"
+    "    uid = str(n * 1000 + i)\n"
+    "    with bot.users_file_lock():\n"
+    "        users = bot.load_json(bot.USERS_PATH)\n"
+    "        users[uid] = {'username': 'w' + uid, 'last_seen': i}\n"
+    "        bot.save_json(bot.USERS_PATH, users)\n"
+) % (str(HERE), str(D7))
+procs = [subprocess.Popen([sys.executable, "-c", WORKER, str(n)],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+         for n in range(4)]
+errs = []
+for p in procs:
+    _, err = p.communicate()
+    if p.returncode != 0:
+        errs.append(err[-500:])
+check("4 concurrent writers finish without errors", not errs, "; ".join(errs)[:300])
+check("all 80 concurrent writes landed",
+      len(bot.load_json(D7 / "users.json")) == 80,
+      str(len(bot.load_json(D7 / "users.json"))))
+
+# --- 8. wallet journal replay in the migration ---
+print("-- journal replay")
+D8 = Path(tempfile.mkdtemp(prefix="store-journal-"))
+(D8 / "users.json").write_text('{"1": {"balance_toman": 100}}', encoding="utf-8")
+(D8 / "ledger.json").write_text('{"1": [{"delta": 100, "balance": 100}]}', encoding="utf-8")
+(D8 / "users.wallet-pending").write_text(json.dumps({
+    "users": {"1": {"balance_toman": 250}},
+    "ledger": {"1": [{"delta": 100, "balance": 100}, {"delta": 150, "balance": 250}]},
+}), encoding="utf-8")
+rep = store.migrate_all(D8)
+check("migration report is ok for every file", all(v["ok"] for v in rep.values()), str(rep))
+check("journal state wins over the stale JSON files",
+      bot.load_json(D8 / "users.json") == {"1": {"balance_toman": 250}})
+check("journal file removed by the migration", not (D8 / "users.wallet-pending").exists())
+
+# --- 9. migration CLI + rollback ---
+print("-- migration CLI and rollback")
+D9 = Path(tempfile.mkdtemp(prefix="store-cli-"))
+(D9 / "users.json").write_text('{"1": {"username": "a"}, "2": {"username": "b"}}', encoding="utf-8")
+(D9 / "orders.json").write_text('{"O1": {"status": "approved"}}', encoding="utf-8")
+(D9 / "settings.json").write_text('{"trial_hours": 2}', encoding="utf-8")
+before_bytes = {n: (D9 / n).read_bytes() for n in ("users.json", "orders.json", "settings.json")}
+res = subprocess.run([sys.executable, str(HERE / "store.py"), str(D9)],
+                     capture_output=True, text=True)
+check("store.py CLI exits 0", res.returncode == 0, res.stderr[-300:])
+check("CLI report shows the counts", "users.json" in res.stdout and "store=2" in res.stdout, res.stdout)
+check("JSON files byte-identical after the CLI migration",
+      all((D9 / n).read_bytes() == b for n, b in before_bytes.items()))
+check("CLI-migrated data loads from the store",
+      bot.load_json(D9 / "users.json") == {"1": {"username": "a"}, "2": {"username": "b"}})
+for suffix in ("", "-wal", "-shm"):
+    (D9 / ("store.db" + suffix)).unlink(missing_ok=True)
+check("rollback: deleting store.db falls back to the JSON files",
+      bot.load_json(D9 / "users.json") == {"1": {"username": "a"}, "2": {"username": "b"}}
+      and bot.load_json(D9 / "settings.json") == {"trial_hours": 2})
+
+# --- 10. backup zip reads the store, not the stale JSON files ---
+print("-- backup export")
+D10 = Path(tempfile.mkdtemp(prefix="store-backup-"))
+(D10 / "users.json").write_text('{"1": {"balance_toman": 1}}', encoding="utf-8")
+(D10 / "ledger.json").write_text('{"1": []}', encoding="utf-8")
+(D10 / "settings.json").write_text('{"trial_hours": 1}', encoding="utf-8")
+bot.DATA_DIR = D10
+bot.USERS_PATH = D10 / "users.json"
+bot.LEDGER_PATH = D10 / "ledger.json"
+bot.SETTINGS_PATH = D10 / "settings.json"
+bot.ORDERS_PATH = D10 / "orders.json"
+bot.TENANTS_DIR = D10 / "tenants"
+# Migrate, then change the store WITHOUT touching the JSON files.
+store.migrate_all(D10)
+with bot.users_file_lock(D10 / "users.json"):
+    u = bot.load_json(D10 / "users.json")
+    u["1"]["balance_toman"] = 777
+    bot.save_json(D10 / "users.json", u)
+captured = {}
+
+
+def _fake_send(token, chat_id, file_path, caption="", **kw):
+    with zipfile.ZipFile(file_path) as zf:
+        captured["names"] = zf.namelist()
+        captured["users"] = json.loads(zf.read("users.json"))
+    return {"ok": True}
+
+
+bot.tg_send_document = _fake_send
+env = {"BOT_TOKEN": "real-token-123", "ADMIN_IDS": "111"}
+sent = bot.send_backup_zip("real-token-123", env)
+check("backup sent", sent >= 1, str(sent))
+check("backup zip holds the store's users (not the stale JSON)",
+      captured.get("users") == {"1": {"balance_toman": 777}}, str(captured.get("users")))
+
+print(f"\n{len(FAILED)} failed" if FAILED else "\nALL STORE TESTS PASSED")
+sys.exit(1 if FAILED else 0)

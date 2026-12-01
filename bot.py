@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import shutil
+import sqlite3
 import threading
 import time
 import urllib.error
@@ -26,6 +27,7 @@ from decimal import Decimal
 from collections.abc import Iterator
 from pathlib import Path
 
+import store
 from sales_common import safe_float as _safe_float
 from sales_common import safe_int as _safe_int
 from sales_common import fmt_jalali_date as _fmt_jalali_date
@@ -71,25 +73,22 @@ BSC_RPC_URLS = [
 class OrdersLock:
     def __init__(self):
         self.thread_lock = threading.Lock()
+        self._tx = None
 
     def __enter__(self):
         self.thread_lock.acquire()
         try:
-            self.lock_file = ORDERS_PATH.with_suffix(".lock").open("a+")
-            try:
-                if fcntl is not None:
-                    fcntl.flock(self.lock_file.fileno(), fcntl.LOCK_EX)
-            except BaseException:
-                self.lock_file.close()
-                raise
+            self._tx = store.transaction(ORDERS_PATH.parent)
+            self._tx.__enter__()
         except BaseException:
             self.thread_lock.release()
             raise
 
     def __exit__(self, exc_type, exc_value, traceback):
         try:
-            self.lock_file.close()
+            self._tx.__exit__(exc_type, exc_value, traceback)
         finally:
+            self._tx = None
             self.thread_lock.release()
 
 
@@ -296,7 +295,7 @@ def build_home_inline_keyboard(user_id: int, env: dict[str, str]) -> dict:
     return {"inline_keyboard": rows}
 
 
-def load_json(path: Path) -> dict:
+def _load_json_file(path: Path) -> dict:
     if not path.exists():
         return {}
     try:
@@ -322,6 +321,16 @@ def load_json(path: Path) -> dict:
     return data
 
 
+def load_json(path: Path) -> dict:
+    """Load a data file. Known data files come from the SQLite store
+    (store.py), which imports the JSON file on first use and keeps the
+    JSON files as a frozen backup; anything else keeps the plain-file
+    behaviour of _load_json_file."""
+    if path.name in store.KNOWN_FILES:
+        return store.load_json(path)
+    return _load_json_file(path)
+
+
 def save_json(path: Path, data: dict, *, allow_quarantined: bool = False) -> None:
     # After a corrupt file is quarantined (load_json renames it to
     # "<name>.corrupt-<ts>"), no later request may silently create a fresh
@@ -338,6 +347,13 @@ def save_json(path: Path, data: dict, *, allow_quarantined: bool = False) -> Non
             raise ValueError(
                 f"Refusing to write {path}: it was quarantined as corrupt "
                 f"({markers[0].name}); restore it or delete the marker first")
+    if path.name in store.KNOWN_FILES:
+        store.save_json(path, data, allow_quarantined=allow_quarantined)
+        return
+    _save_json_file(path, data)
+
+
+def _save_json_file(path: Path, data: dict) -> None:
     fd, temporary_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as output:
@@ -385,37 +401,28 @@ def settings_file_lock(exclusive: bool = False):
     separate processes, so the old threading-only lock let the last writer
     win and silently lose settings. Shared for reads, exclusive for writes.
     Never call get_settings()/get_panel_config() while holding this lock:
-    they take it themselves."""
-    lock_path = SETTINGS_PATH.with_suffix(".lock")
-    SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    they take it themselves.
+
+    The lock is now a SQLite transaction (store.py): a shared lock is just
+    the threading lock (WAL reads are snapshot-consistent on their own),
+    an exclusive lock opens a write transaction."""
     with settings_lock:
-        lock_fp = open(lock_path, "a+")
-        try:
-            if fcntl is not None:
-                fcntl.flock(lock_fp.fileno(), fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+        if exclusive:
+            with store.transaction(SETTINGS_PATH.parent):
+                yield
+        else:
             yield
-        finally:
-            if fcntl is not None:
-                fcntl.flock(lock_fp.fileno(), fcntl.LOCK_UN)
-            lock_fp.close()
 
 
 @contextmanager
 def users_file_lock(users_path: Path = USERS_PATH):
-    """Cross-process + in-process lock for any users.json file."""
-    lock_path = users_path.with_suffix(".lock")
-    users_path.parent.mkdir(parents=True, exist_ok=True)
+    """Cross-process + in-process lock for any users.json file. Now a
+    SQLite write transaction (store.py) instead of an flock: every
+    read-modify-write inside the lock commits or rolls back together."""
     with users_lock:
-        lock_fp = open(lock_path, "a+")
-        try:
-            if fcntl is not None:
-                fcntl.flock(lock_fp.fileno(), fcntl.LOCK_EX)
+        with store.transaction(users_path.parent):
             recover_wallet_write(users_path)
             yield
-        finally:
-            if fcntl is not None:
-                fcntl.flock(lock_fp.fileno(), fcntl.LOCK_UN)
-            lock_fp.close()
 
 
 def track_user(user: dict, referred_by: int | None = None, *, env: dict | None = None) -> None:
@@ -424,10 +431,13 @@ def track_user(user: dict, referred_by: int | None = None, *, env: dict | None =
     uid = str(user["id"])
     now = int(time.time())
     with users_file_lock(USERS_PATH):
-        users = load_json(USERS_PATH)
-        is_new = uid not in users
+        # One row, not the whole file: at 10k users a full load/save of
+        # users.json costs ~100 ms per message; a single-row upsert is
+        # well under a millisecond.
+        rec = store.get_entry(USERS_PATH, uid)
+        is_new = rec is None
         if is_new:
-            users[uid] = {
+            rec = {
                 "first_seen": now,
                 "last_seen": now,
                 "username": user.get("username") or "",
@@ -437,10 +447,10 @@ def track_user(user: dict, referred_by: int | None = None, *, env: dict | None =
                 "referrals_count": 0,
             }
         else:
-            users[uid]["last_seen"] = now
+            rec["last_seen"] = now
             if user.get("username"):
-                users[uid]["username"] = user["username"]
-        save_json(USERS_PATH, users)
+                rec["username"] = user["username"]
+        store.upsert_entry(USERS_PATH, uid, rec)
 
     if is_new and env and not is_demo_mode(env):
         username = str(user.get("username") or "").strip().lstrip("@")
@@ -715,17 +725,13 @@ def create_personal_coupon(owner_uid: int, pct: float, code: str = "") -> dict:
 
 @contextmanager
 def coupons_file_lock():
-    with _coupons_lock, COUPONS_PATH.with_suffix(".lock").open("a+") as lock:
-        if fcntl is not None:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+    with _coupons_lock, store.transaction(COUPONS_PATH.parent):
         yield
 
 
 @contextmanager
 def tickets_file_lock():
-    with tickets_lock, TICKETS_PATH.with_suffix(".lock").open("a+") as lock:
-        if fcntl is not None:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+    with tickets_lock, store.transaction(TICKETS_PATH.parent):
         yield
 
 
@@ -740,9 +746,7 @@ def resellers_file_lock():
     write of RESELLERS_PATH must go through this lock, like tickets.json.
     """
     RESELLERS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with resellers_lock, RESELLERS_PATH.with_suffix(".lock").open("a+") as lock:
-        if fcntl is not None:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+    with resellers_lock, store.transaction(RESELLERS_PATH.parent):
         yield
 
 
@@ -771,6 +775,7 @@ def update_installed_bot(env: dict[str, str]) -> bool:
         if marker.exists() and marker.read_text(encoding="ascii").strip() == revision:
             return False
         files = ("bot.py", "miniapp_server.py", "sales_common.py", "topup_recovery.py",
+                 "store.py",
                  "webapp/index.html", "webapp/site.html", "webapp/v2rayng.png",
                  "webapp/v2box.png", "webapp/streisand.svg")
         with tempfile.TemporaryDirectory(prefix=".update-", dir=root) as stage_dir:
@@ -2016,10 +2021,10 @@ def has_related_order_in_other_bot(env: dict[str, str], username: str) -> bool:
     for path in order_files:
         if path.resolve() == current_orders:
             continue
-        try:
-            orders = json.loads(path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            continue
+        # load_json routes through the SQLite store when the other bot has
+        # migrated (its orders.json on disk is then a frozen backup); for a
+        # missing file it returns {} like the old FileNotFoundError path.
+        orders = load_json(path)
         if not isinstance(orders, dict):
             raise ValueError("Invalid order history")
         for order in orders.values():
@@ -3008,17 +3013,36 @@ def send_backup_zip(token: str, env: dict[str, str], targets: set[int] | None = 
     sent = 0
     try:
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            def add_store_docs(directory: Path, names, prefix: str = "") -> bool:
+                """Write a directory's docs into the zip from its SQLite
+                store (one consistent snapshot). Falls back to the JSON
+                files for a directory that has no store yet. Returns True
+                when the store was used."""
+                s = store.get_store(directory)
+                if not s.exists():
+                    return False
+                docs = s.load_all()
+                for name in names:
+                    data = docs.get(name, {})
+                    if data or (directory / name).exists():
+                        zf.writestr(prefix + name, json.dumps(data, ensure_ascii=False, indent=2))
+                return True
+
             def add_wallet_pair(directory: Path) -> None:
                 users_path = directory / "users.json"
                 with users_file_lock(users_path):
-                    for name in ("users.json", "ledger.json"):
-                        path = directory / name
-                        if path.exists():
-                            zf.write(path, arcname=str(path.relative_to(DATA_DIR)))
+                    prefix = str(directory.relative_to(DATA_DIR)) + "/" if directory != DATA_DIR else ""
+                    if not add_store_docs(directory, ("users.json", "ledger.json"), prefix):
+                        for name in ("users.json", "ledger.json"):
+                            path = directory / name
+                            if path.exists():
+                                zf.write(path, arcname=str(path.relative_to(DATA_DIR)))
 
-            for p in files:
-                if p not in (USERS_PATH, LEDGER_PATH) and p.exists():
-                    zf.write(p, arcname=p.name)
+            main_names = [p.name for p in files if p not in (USERS_PATH, LEDGER_PATH)]
+            if not add_store_docs(DATA_DIR, main_names):
+                for p in files:
+                    if p not in (USERS_PATH, LEDGER_PATH) and p.exists():
+                        zf.write(p, arcname=p.name)
             add_wallet_pair(DATA_DIR)
             if TENANTS_DIR.exists():
                 tenant_files = list(TENANTS_DIR.rglob("*.json"))
@@ -3026,9 +3050,14 @@ def send_backup_zip(token: str, env: dict[str, str], targets: set[int] | None = 
                 tenant_wallets.update(p.parent for p in TENANTS_DIR.rglob("users.wallet-pending"))
                 for directory in sorted(tenant_wallets):
                     add_wallet_pair(directory)
-                for p in tenant_files:
-                    if p.name not in ("users.json", "ledger.json"):
-                        zf.write(p, arcname=str(p.relative_to(DATA_DIR)))
+                tenant_dirs = {p.parent for p in tenant_files}
+                for directory in sorted(tenant_dirs):
+                    prefix = str(directory.relative_to(DATA_DIR)) + "/"
+                    others = [p.name for p in directory.glob("*.json") if p.name not in ("users.json", "ledger.json")]
+                    if not add_store_docs(directory, others, prefix):
+                        for p in tenant_files:
+                            if p.parent == directory and p.name not in ("users.json", "ledger.json"):
+                                zf.write(p, arcname=str(p.relative_to(DATA_DIR)))
         now_tehran = _fmt_jalali_dt(datetime.now(timezone.utc) + timedelta(hours=3, minutes=30))
         caption = f"🗄 <b>بکاپ خودکار دیتابیس ربات</b>\n🕒 {now_tehran}"
         for adm_id in targets:

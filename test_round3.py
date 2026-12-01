@@ -103,7 +103,7 @@ def test_r3_1a_deactivate_reseller_missing_unit_ok():
         bot.deactivate_reseller(123)
     finally:
         bot.subprocess.run = orig_run
-    check("record marked inactive", read_json(data / "resellers.json")["123"]["active"] is False)
+    check("record marked inactive", bot.load_json(data / "resellers.json")["123"]["active"] is False)
     check("state was queried through _systemctl_cmd (no bare systemctl)",
           any(c[0] == "systemctl" and c[1] == "show" for c in calls), f"calls={calls}")
     check("no bare systemctl literal left in bot.py",
@@ -129,7 +129,7 @@ def test_r3_1b_deactivate_reseller_active_unit_raises():
     finally:
         bot.subprocess.run = orig_run
     check("CalledProcessError propagates", raised is not None)
-    check("record stays active", read_json(data / "resellers.json")["123"]["active"] is True)
+    check("record stays active", bot.load_json(data / "resellers.json")["123"]["active"] is True)
 
 
 def test_r3_1c_deactivate_reseller_show_error_fails_closed():
@@ -152,7 +152,7 @@ def test_r3_1c_deactivate_reseller_show_error_fails_closed():
         bot.subprocess.run = orig_run
     check("original CalledProcessError surfaces, not TimeoutExpired",
           isinstance(raised, subprocess.CalledProcessError), f"got {type(raised).__name__}")
-    check("record stays active", read_json(data / "resellers.json")["123"]["active"] is True)
+    check("record stays active", bot.load_json(data / "resellers.json")["123"]["active"] is True)
 
 
 # ---------------------------------------------------------------- R3-2
