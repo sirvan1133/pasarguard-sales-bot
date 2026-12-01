@@ -149,10 +149,13 @@ check('long usernames truncate with dots inside the box',
 check('copy items have a tap motion',
   html.includes('.id-box .id-line:active') && html.includes('transform: scale(.97)'));
 check('home topbar avatar fills the right side',
-  html.includes('width: 80px; height: 80px;') && html.includes('font-size: 30px;')
+  html.includes('width: 80px; height: auto; align-self: stretch;') && html.includes('font-size: 30px;')
   && html.includes('.user-meta h1 { margin: 0; font-size: 16px;'));
+check('home topbar photo height equals the identity box height',
+  html.includes('.brand { display: flex; align-items: stretch;')
+  && html.includes('.avatar img { position: absolute; inset: 0; }'));
 check('home topbar identity box stretches to fill the left side',
-  html.includes('.brand { display: flex; align-items: center; gap: 8px; flex: 1;')
+  html.includes('.brand { display: flex; align-items: stretch; gap: 8px; flex: 1;')
   && html.includes('.user-meta { flex: 1; min-width: 0; }')
   && html.includes('.id-box {\n      display: flex; flex-direction: column;'));
 check('home topbar stacks name, username and ID top to bottom in the box',
