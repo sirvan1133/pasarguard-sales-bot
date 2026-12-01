@@ -131,15 +131,23 @@ check('copyText falls back when the clipboard API is missing',
 // --- 7. Compact home identity (topbar) ----------------------------------
 check('home topbar shows the full name (first + last)',
   html.includes("document.getElementById('uName').innerText = fullName"));
+check('home topbar name is left-aligned',
+  html.includes('.user-meta h1 { margin: 0; font-size: 14px; font-weight: 800; text-align: left; }'));
 check('home topbar has a small framed box for ID + username',
   html.includes('class="id-box"') && html.includes('id="uIdCopy"')
   && html.includes('id="uUsernameCopy"') && html.includes('class="id-sep"'));
+check('home topbar box spans the meta width so name and box align',
+  html.includes('.id-box {') && html.includes('width: 100%;'));
 check('home topbar box items copy on tap',
   html.includes('onclick="copyUid()"') && html.includes('onclick="copyUsername()"'));
 check('home topbar username is hidden when the user has none',
   html.includes("topUsername.hidden = !d.user.username"));
 check('home topbar box keeps the handle LTR-isolated',
   html.includes('id="uUsernameHandle"') && html.includes('id="uIdNum"'));
+check('long usernames truncate with dots inside the box',
+  html.includes('#uUsernameHandle { overflow: hidden; text-overflow: ellipsis;'));
+check('copy items have a tap motion',
+  html.includes('.id-box span:active') && html.includes('transform: scale(.92)'));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -65,20 +65,23 @@
     .id-card { border-top: 2px solid rgba(251,191,36,.45); }
     .id-value { display: flex; align-items: center; gap: 8px; min-width: 0; }
     .id-value strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .copy-btn { border: 1px solid rgba(251,191,36,.45); background: rgba(251,191,36,.08); color: #fbbf24; padding: 4px 10px; font-size: 11.5px; white-space: nowrap; }
+    .copy-btn { border: 1px solid rgba(251,191,36,.45); background: rgba(251,191,36,.08); color: #fbbf24; padding: 4px 10px; font-size: 11.5px; white-space: nowrap; transition: transform .15s ease; }
     .info-row:last-child { border-bottom: none; padding-bottom: 0; }
-    .user-meta h1 { margin: 0; font-size: 14px; font-weight: 800; }
+    .user-meta h1 { margin: 0; font-size: 14px; font-weight: 800; text-align: left; }
     .user-meta span { font-size: 11.5px; color: var(--muted); cursor: pointer; display: block; margin-top: 1px; }
     .id-box {
       display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-      width: fit-content; max-width: 100%;
+      width: 100%;
       margin-top: 4px; padding: 3px 8px;
       border: 1px solid var(--card-border); border-radius: 8px;
       background: rgba(255,255,255,.03);
     }
-    .id-box span { margin-top: 0; }
+    .id-box span { margin-top: 0; transition: transform .15s ease, background-color .15s ease; border-radius: 6px; }
+    .id-box span:active { transform: scale(.92); background: rgba(251,191,36,.15); }
     .id-box .id-sep { width: 1px; align-self: stretch; background: var(--card-border); }
-    #uUsernameCopy { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    #uUsernameCopy { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
+    #uUsernameHandle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    .copy-btn:active { transform: scale(.93); }
     .pill-bal {
       text-align: left; color: var(--text);
       background: var(--card); border: 1px solid var(--card-border);
@@ -1336,6 +1339,7 @@
         const topUsername = document.getElementById('uUsernameCopy');
         topUsername.hidden = !d.user.username;
         document.getElementById('uUsernameHandle').textContent = d.user.username ? `@${d.user.username}` : '';
+        topUsername.title = d.user.username ? `@${d.user.username}` : '';
         document.getElementById('profUid').innerText = String(d.user.id);
         document.getElementById('profFirstName').textContent = d.user.first_name || '—';
         document.getElementById('profLastName').textContent = d.user.last_name || '—';
