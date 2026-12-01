@@ -3126,6 +3126,7 @@ def restore_from_backup_zip(zip_path: Path, data_dir: Path, bot_script: Path) ->
     # .env is never restored from a backup zip: a stolen or stale backup
     # must not be able to overwrite the bot token / panel credentials.
     restored_files = 0
+    restored_dests: list[Path] = []
     with zipfile.ZipFile(zip_path, "r") as zf:
         for info in zf.infolist():
             if info.is_dir():
@@ -3145,6 +3146,19 @@ def restore_from_backup_zip(zip_path: Path, data_dir: Path, bot_script: Path) ->
                 dst.write(src.read())
             os.chmod(dest, 0o600)
             restored_files += 1
+            restored_dests.append(dest)
+
+    # The store is the source of truth: a restored JSON file is only a
+    # backup on disk until it is explicitly imported (loads no longer
+    # re-import changed JSON files). Import each restored known file
+    # into its own directory's store now, so the restore takes effect
+    # immediately and a corrupt file fails here — with its name in the
+    # error — instead of breaking the next load. Skipped when the store
+    # module is missing (old install running on plain JSON files).
+    if store is not None:
+        for dest in restored_dests:
+            if dest.name in store.KNOWN_FILES:
+                store.get_store(dest.parent).import_file(dest)
 
     tenants_dir = data_dir / "tenants"
     services_started = 0

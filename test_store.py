@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import zipfile
 from pathlib import Path
 
@@ -66,10 +67,16 @@ check("store counts match the files",
       store.get_store(D2).count_all()["users.json"] == 2
       and store.get_store(D2).count_all()["orders.json"] == 1)
 
-# --- 3. mid-test rewrite of a fixture is picked up ---
-print("-- mtime re-import")
+# --- 3. a rewritten fixture is NOT picked up automatically ---
+# The store is the source of truth after the first import: a stale JSON
+# file dropped into the folder (fresh mtime, old content) must never
+# silently overwrite newer store data. Only an explicit import does.
+print("-- stale JSON is ignored; explicit import picks it up")
 (D2 / "users.json").write_text('{"10": {"username": "u10-new"}, "30": {"username": "u30"}}', encoding="utf-8")
-check("rewritten fixture is re-imported on next load",
+check("rewritten fixture is NOT re-imported on next load",
+      bot.load_json(D2 / "users.json") == {"10": {"username": "u10"}, "20": {"username": "u20"}})
+store.get_store(D2).import_file(D2 / "users.json")
+check("explicit import picks the rewritten fixture up",
       bot.load_json(D2 / "users.json") == {"10": {"username": "u10-new"}, "30": {"username": "u30"}})
 
 # --- 4. full-rewrite save + per-record API ---
@@ -302,6 +309,67 @@ sent = bot.send_backup_zip("real-token-123", env)
 check("backup sent", sent >= 1, str(sent))
 check("backup zip holds the store's users (not the stale JSON)",
       captured.get("users") == {"1": {"balance_toman": 777}}, str(captured.get("users")))
+
+# --- 11. stale JSON with a fresh mtime never reverts store data ---
+# (reproduces the reported bug: balance 100 -> 500 in the store, then an
+# old users.json with a new mtime is dropped in the folder)
+print("-- stale JSON re-import guard")
+D11 = Path(tempfile.mkdtemp(prefix="store-stale-"))
+(D11 / "users.json").write_text('{"1": {"balance_toman": 100}}', encoding="utf-8")
+store.migrate_all(D11)
+bot.save_json(D11 / "users.json", {"1": {"balance_toman": 500}})
+time.sleep(0.02)
+(D11 / "users.json").write_text('{"1": {"balance_toman": 100}}', encoding="utf-8")
+os.utime(D11 / "users.json", None)  # fresh mtime, stale content
+check("stale JSON with a fresh mtime does not revert the balance",
+      bot.load_json(D11 / "users.json")["1"]["balance_toman"] == 500)
+check("explicit import still works when the admin really means it",
+      store.get_store(D11).import_file(D11 / "users.json")["1"]["balance_toman"] == 100
+      and bot.load_json(D11 / "users.json")["1"]["balance_toman"] == 100)
+
+# --- 12. nested transactions: inner failure rolls back only the inner part ---
+# (reproduces the reported bug: inner ROLLBACK ended the whole transaction,
+# the next write auto-committed, and the outer COMMIT failed with
+# "cannot commit - no transaction is active")
+print("-- nested transaction savepoints")
+D12 = Path(tempfile.mkdtemp(prefix="store-nested-"))
+(D12 / "users.json").write_text('{"1": {"balance_toman": 0}}', encoding="utf-8")
+s12 = store.get_store(D12)
+s12.load_json(D12 / "users.json")
+outer_ok = True
+outer_err = ""
+try:
+    with s12.transaction():
+        s12.upsert_entry(D12 / "users.json", "1", {"balance_toman": 200})
+        try:
+            with s12.transaction():
+                s12.upsert_entry(D12 / "users.json", "2", {"balance_toman": 300})
+                raise RuntimeError("boom")
+        except RuntimeError:
+            pass
+        s12.upsert_entry(D12 / "users.json", "3", {"balance_toman": 400})
+except Exception as exc:  # noqa: BLE001 - the old bug raised here
+    outer_ok = False
+    outer_err = str(exc)
+check("outer commit succeeds after a caught inner failure",
+      outer_ok, outer_err)
+final12 = s12.load_json(D12 / "users.json")
+check("inner partial writes are rolled back",
+      "2" not in final12, str(final12))
+check("outer writes are committed",
+      final12.get("1", {}).get("balance_toman") == 200
+      and final12.get("3", {}).get("balance_toman") == 400, str(final12))
+try:
+    with s12.transaction():
+        s12.upsert_entry(D12 / "users.json", "4", {"balance_toman": 1})
+        with s12.transaction():
+            s12.upsert_entry(D12 / "users.json", "5", {"balance_toman": 1})
+            raise RuntimeError("boom")
+except RuntimeError:
+    pass
+final12b = s12.load_json(D12 / "users.json")
+check("uncaught inner failure rolls the whole transaction back",
+      "4" not in final12b and "5" not in final12b, str(final12b))
 
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL STORE TESTS PASSED")
 sys.exit(1 if FAILED else 0)

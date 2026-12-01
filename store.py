@@ -25,12 +25,15 @@ Why this design, and what it does and does not do
   inside a lock. The legacy wallet journal (users.wallet-pending) still works
   unchanged as a plain file.
 * Compatibility with the existing tests and with the on-disk JSON files is
-  deliberate: on load, if the JSON file exists and its mtime/size differ
-  from the recorded import stamp, the file is (re-)imported first — so test
-  fixtures written straight to JSON files keep working, mid-test rewrites
-  are picked up, and a corrupt file is quarantined and raises exactly like
-  load_json always did. After the one-time migration the JSON files are
-  never read again (their mtime never changes) and serve as a frozen backup.
+  deliberate: on load, a JSON file is imported only the first time (no
+  import stamp yet) — that is the one-time migration. After that the store
+  is the source of truth and a changed or replaced JSON file is never
+  re-imported automatically, so a stale copy dropped into the folder can
+  no longer silently overwrite newer store data. The only way a JSON file
+  overwrites store data afterwards is the explicit import_file() (used by
+  the backup-restore path and by test fixtures); a corrupt file is still
+  quarantined and raises exactly like load_json always did. The JSON files
+  serve as a frozen backup.
 * Rollback is trivial: delete store.db (and store.db-wal / store.db-shm)
   and the code falls back to the untouched JSON files.
 * Anything that is NOT a known data file (the wallet journal, renewal
@@ -154,28 +157,46 @@ class Store:
     @contextmanager
     def _tx(self, begin_sql: str):
         """Open a transaction (BEGIN IMMEDIATE for writes, BEGIN for
-        reads). Nested acquires just bump the depth; only the outermost
-        exit commits (or rolls back on error). A deferred transaction
-        upgrades to a write transaction on its first write, so a write
-        nested inside a read transaction still works."""
+        reads). Nested acquires use SAVEPOINTs: an inner failure rolls
+        back only the inner part, and only the outermost exit commits
+        (or rolls back on error). This matters because callers catch an
+        inner error and carry on: with a plain depth counter the inner
+        ROLLBACK ended the whole transaction, the next write then
+        auto-committed, and the outer COMMIT failed with "cannot commit
+        - no transaction is active". A deferred transaction upgrades to
+        a write transaction on its first write, so a write nested
+        inside a read transaction still works."""
         tid = threading.get_ident()
         depth = self._tx_depth.get(tid, 0)
         conn = self.connection()
         if depth == 0:
             conn.execute(begin_sql)
+            savepoint = None
+        else:
+            savepoint = f"_sp_{depth}"
+            conn.execute(f"SAVEPOINT {savepoint}")
         self._tx_depth[tid] = depth + 1
         try:
             yield
         except BaseException:
-            self._tx_depth[tid] = 0
-            try:
-                conn.execute("ROLLBACK")
-            except sqlite3.Error:
-                pass
+            if depth == 0:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            else:
+                try:
+                    conn.execute(f"ROLLBACK TO {savepoint}")
+                    conn.execute(f"RELEASE {savepoint}")
+                except sqlite3.Error:
+                    pass
+            self._tx_depth[tid] = depth
             raise
         else:
             if depth == 0:
                 conn.execute("COMMIT")
+            else:
+                conn.execute(f"RELEASE {savepoint}")
             self._tx_depth[tid] = depth
 
     @contextmanager
@@ -239,16 +260,32 @@ class Store:
         return data
 
     def _maybe_import(self, conn: sqlite3.Connection, path: Path) -> dict | None:
-        """If the JSON file exists and changed since its import, import it
-        and return the fresh dict. Otherwise return None (store is current)."""
+        """Import the JSON file only when it was never imported before
+        (the one-time migration). Once a stamp exists the store is the
+        source of truth: a changed or replaced JSON file is a frozen
+        backup and is NOT re-imported on load — otherwise a stale copy
+        dropped into the folder (fresh mtime, old content) would
+        silently overwrite newer store data. Explicit re-imports go
+        through import_file() (restore, test fixtures)."""
         if not path.exists():
             return None
-        stamp = self._stamp(conn, path.name)
-        if stamp is not None:
-            st = path.stat()
-            if stamp == (st.st_mtime_ns, st.st_size):
-                return None
+        if self._stamp(conn, path.name) is not None:
+            return None
         return self._import_file(conn, path)
+
+    def import_file(self, path: Path) -> dict:
+        """Explicitly (re-)import a JSON file into the store — the ONLY
+        way a JSON file overwrites store data after the first import.
+        Used by the backup-restore path and by test fixtures. A corrupt
+        file is quarantined and raises ValueError, like the old
+        auto-import did."""
+        path = Path(path)
+        if not path.exists():
+            raise FileNotFoundError(f"No such JSON file to import: {path}")
+        _check_not_quarantined(path)
+        conn = self.connection()
+        with self._own_write_tx():
+            return self._import_file(conn, path)
 
     # -- low-level doc/entry IO ------------------------------------------
     def _write_doc(self, conn: sqlite3.Connection, name: str, data: dict) -> None:
@@ -289,15 +326,13 @@ class Store:
         return json.loads(row[0]) if row else {}
 
     def _needs_import(self, conn: sqlite3.Connection, path: Path) -> bool:
-        """True when the JSON file exists and changed since its import
-        (or was never imported)."""
+        """True when the JSON file exists and was never imported (the
+        one-time migration). A changed file with a stamp is a frozen
+        backup and is never re-imported automatically (see
+        _maybe_import)."""
         if not path.exists():
             return False
-        stamp = self._stamp(conn, path.name)
-        if stamp is None:
-            return True
-        st = path.stat()
-        return stamp != (st.st_mtime_ns, st.st_size)
+        return self._stamp(conn, path.name) is None
 
     # -- public API (path-based, mirrors bot.load_json/save_json) --------
     def load_json(self, path: Path) -> dict:
@@ -435,6 +470,13 @@ def get_store(data_dir: Path | str) -> Store:
 
 def load_json(path: Path) -> dict:
     return get_store(path.parent).load_json(Path(path))
+
+
+def import_file(path: Path | str) -> dict:
+    """Explicitly (re-)import a JSON file into its store (restore path,
+    test fixtures). The only way a JSON file overwrites store data
+    after the first import."""
+    return get_store(Path(path).parent).import_file(Path(path))
 
 
 def save_json(path: Path, data: dict, *, allow_quarantined: bool = False) -> None:

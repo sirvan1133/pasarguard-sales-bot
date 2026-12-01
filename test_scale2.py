@@ -28,6 +28,7 @@ os.environ["ADMIN_IDS"] = "111"
 
 import bot  # noqa: E402
 import miniapp_server as ms  # noqa: E402
+import store  # noqa: E402
 
 bot.DATA_DIR = TMP
 for name in ("users.json", "orders.json", "ledger.json", "tickets.json",
@@ -35,6 +36,17 @@ for name in ("users.json", "orders.json", "ledger.json", "tickets.json",
              "reminders.json", "meta.json"):
     (TMP / name).write_text("{}", encoding="utf-8")
 ms.TICKETS_PATH = TMP / "tickets.json"
+
+def import_fixtures(*names):
+    """Import rewritten fixture files explicitly: the store only
+    auto-imports a file once, so a mid-test fixture rewrite must be
+    imported explicitly or the bot keeps reading the old store data."""
+    if not (TMP / "store.db").exists():
+        return
+    for name in names:
+        if name in store.KNOWN_FILES:
+            store.get_store(TMP).import_file(TMP / name)
+
 
 FAILED = []
 
@@ -62,6 +74,7 @@ print("-- panel-sub cache")
     "trial_hours": 1, "trial_sub_domain": "https://trial.example",
     "panel_url": "https://panel.example:8443", "panel_user": "u", "panel_pass": "p",
 }), encoding="utf-8")
+import_fixtures("settings.json")
 (TMP / "orders.json").write_text(json.dumps({
     "BUY1": {"id": "BUY1", "user_id": 111, "type": "buy", "gb": 30, "months": 1,
              "status": "approved", "panel_username": "u_buy1",
@@ -70,6 +83,7 @@ print("-- panel-sub cache")
              "status": "approved", "panel_username": "u_buy2",
              "sub_url": "/sub/alive2", "created_at": 1795956870},
 }), encoding="utf-8")
+import_fixtures("orders.json")
 panel_calls = []
 orig_panel_request = bot.panel_request
 
@@ -219,6 +233,7 @@ for i in range(60):
                            "tg_username": "searchme" if i == 7 else f"tg{i}",
                            "created_at": now - i * 120}
 (TMP / "orders.json").write_text(json.dumps(orders), encoding="utf-8")
+import_fixtures("orders.json")
 (TMP / "tickets.json").write_text(json.dumps({
     "T111111": {"id": "T111111", "user_id": 201, "subject": "s1", "category": "x",
                 "status": "waiting_admin", "updated_at": now - 10,
@@ -230,6 +245,7 @@ for i in range(60):
                 "status": "closed", "updated_at": now - 30,
                 "messages": [{"sender": "user", "text": "bye", "ts": now - 30}]},
 }), encoding="utf-8")
+import_fixtures("tickets.json")
 (TMP / "invoices.json").write_text(json.dumps({
     "a" * 24: {"kind": "buy", "method": "card", "user_id": 201, "paid": False,
                "cancelled": False, "ts": now - 100, "total_toman": 450000, "card_toman": 450500},
@@ -242,10 +258,12 @@ for i in range(60):
     "e" * 24: {"kind": "buy", "method": "card", "user_id": 205, "paid": False,
                "cancelled": True, "ts": now - 100, "total_toman": 450000},
 }), encoding="utf-8")
+import_fixtures("invoices.json")
 ledger = {"sales_111": [
     {"ts": now - i * 60, "delta": 100000 if i % 3 else -50000,
      "balance": 1000000 + i, "note": f"شارژ دستی #T{i}"} for i in range(60)]}
 (TMP / "ledger.json").write_text(json.dumps(ledger), encoding="utf-8")
+import_fixtures("ledger.json")
 
 bot.panel_request = _counting_panel
 bot.get_usdt_toman_rate = lambda: 100000

@@ -33,6 +33,11 @@ def check(name, cond, detail=""):
 
 def write_json(path, data):
     Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    # The store only auto-imports a file once; a fixture rewrite in a
+    # directory that already has a store must be imported explicitly.
+    _p = Path(path)
+    if (_p.parent / "store.db").exists() and _p.name in store.KNOWN_FILES:
+        store.get_store(_p.parent).import_file(_p)
 
 
 def read_json(path):

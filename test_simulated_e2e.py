@@ -135,6 +135,11 @@ bot.get_usdt_toman_rate = lambda: 100000
 
 def write_json(path, data):
     Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    # The store only auto-imports a file once; a fixture rewrite in a
+    # directory that already has a store must be imported explicitly.
+    _p = Path(path)
+    if (_p.parent / "store.db").exists() and _p.name in store.KNOWN_FILES:
+        store.get_store(_p.parent).import_file(_p)
 
 
 def read_json(path):
@@ -504,11 +509,14 @@ def test_e9_quarantine_guard_and_restore():
     reset_data(users={str(UID): user_rec(12345)})
     (DATA / "users.json").write_text("{not json", encoding="utf-8")
     try:
-        bot.load_json(bot.USERS_PATH)
+        # A corrupt file is only noticed on an explicit import now: loads
+        # never re-import a stamped file (a stale copy must not overwrite
+        # newer store data). The restore path uses this same import.
+        store.get_store(DATA).import_file(DATA / "users.json")
         raised = False
     except ValueError:
         raised = True
-    check("E9 corrupt users.json raises on load (no silent wipe)", raised)
+    check("E9 corrupt users.json raises on import (no silent wipe)", raised)
     markers = list(DATA.glob("users.json.corrupt-*"))
     check("E9 corrupt file is quarantined aside", len(markers) == 1, f"markers={markers}")
     try:

@@ -24,6 +24,7 @@ os.environ["ADMIN_IDS"] = "111"
 
 import bot  # noqa: E402
 import miniapp_server as ms  # noqa: E402
+import store  # noqa: E402
 from topup_recovery import plan_topup_recovery  # noqa: E402
 
 bot.DATA_DIR = TMP
@@ -31,6 +32,17 @@ for name in ("users.json", "orders.json", "ledger.json", "tickets.json",
              "settings.json", "resellers.json", "invoices.json"):
     (TMP / name).write_text("{}", encoding="utf-8")
 ms.TICKETS_PATH = TMP / "tickets.json"
+
+def import_fixtures(*names):
+    """Import rewritten fixture files explicitly: the store only
+    auto-imports a file once, so a mid-test fixture rewrite must be
+    imported explicitly or the bot keeps reading the old store data."""
+    if not (TMP / "store.db").exists():
+        return
+    for name in names:
+        if name in store.KNOWN_FILES:
+            store.get_store(TMP).import_file(TMP / name)
+
 
 FAILED = []
 
@@ -144,6 +156,7 @@ print("-- dead panel user in fetch_user_subs")
 import urllib.error
 created = 1795956870  # 2026-11-29 12:54:30 UTC
 (TMP / "settings.json").write_text(json.dumps({"trial_hours": 1}), encoding="utf-8")
+import_fixtures("settings.json")
 (TMP / "orders.json").write_text(json.dumps({
     "TRIAL1": {"id": "TRIAL1", "user_id": 111, "type": "trial", "gb": 1,
                "months": 0, "status": "approved", "panel_username": "trial_111_x",
@@ -152,6 +165,7 @@ created = 1795956870  # 2026-11-29 12:54:30 UTC
              "months": 1, "status": "approved", "panel_username": "u_buy1",
              "sub_url": "https://panel.example/sub/alive", "created_at": created},
 }), encoding="utf-8")
+import_fixtures("orders.json")
 orig_panel_request = bot.panel_request
 
 
@@ -213,7 +227,9 @@ print("-- transfer to non-members is refused, amounts are exact")
     # ghost: only the shell fields a transfer used to create
     "333": {"first_seen": 1, "last_seen": 1, "username": ""},
 }), encoding="utf-8")
+import_fixtures("users.json")
 (TMP / "ledger.json").write_text("{}", encoding="utf-8")
+import_fixtures("ledger.json")
 
 
 def _users():
@@ -269,7 +285,9 @@ check("over-balance transfer still fails without moving money",
     "222": {"first_seen": 1, "last_seen": 2, "username": "recv",
             "trial_used": True, "balance_toman": 0},
 }), encoding="utf-8")
+import_fixtures("users.json")
 (TMP / "ledger.json").write_text("{}", encoding="utf-8")
+import_fixtures("ledger.json")
 results = []
 threads = [threading.Thread(target=lambda: results.append(
     bot.transfer_wallet_balance(111, 222, 10000)[0])) for _ in range(10)]
@@ -307,6 +325,7 @@ now = int(time.time())
            "total_toman": 50000, "pay_method": "card", "status": "pending",
            "created_at": now - 60},
 }), encoding="utf-8")
+import_fixtures("orders.json")
 sent = []
 orig_send = bot.send_message
 bot.send_message = lambda token, chat_id, text, **kw: sent.append((chat_id, text))
@@ -352,6 +371,7 @@ threading.Thread(target=server2.serve_forever, daemon=True).start()
            "total_toman": 150000, "pay_method": "card", "status": "approved",
            "created_at": now - 60},
 }), encoding="utf-8")
+import_fixtures("orders.json")
 
 
 def post_as(path, body, token, uid):
@@ -427,6 +447,7 @@ now = int(time.time())
     "Q8": {"user_id": 111, "kind": "reseller", "method": "card", "card_toman": 100000,
            "ts": now - 60},
 }), encoding="utf-8")
+import_fixtures("invoices.json")
 check("open quotes list the unpaid in-window ones, newest first",
       [q["quote_id"] for q in ms._open_quotes()] == ["Q7", "Q6", "Q2", "Q1"],
       str([q["quote_id"] for q in ms._open_quotes()]))
