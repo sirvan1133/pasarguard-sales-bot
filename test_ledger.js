@@ -129,6 +129,8 @@ check('amount never wraps away from its ت', box.innerHTML.includes('ledger-amou
 setAdminSalesFilter('sale');
 check('kind title is coloured by type (green sale)',
   box.innerHTML.includes('<span style="color:#34e3a1">فروش مستقیم</span>'), box.innerHTML.slice(0, 400));
+check('sale rows show the buyer username',
+  box.innerHTML.includes('کاربر <span dir="ltr">@u_test'), box.innerHTML.slice(0, 400));
 setAdminSalesFilter('topup');
 check('kind title is coloured by type (blue topup)',
   box.innerHTML.includes('<span style="color:#60a5fa">شارژ دستی</span>'), box.innerHTML.slice(0, 400));

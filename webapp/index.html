@@ -2052,10 +2052,19 @@
     function salesEntryDetail(e) {
       const note = String(e.note || '');
       const id = (note.match(/#([A-Za-z0-9]+)/) || [])[1];
-      const uid = (note.match(/(\d{6,})/) || [])[1];
+      // The buyer: a numeric id for topups, the @username for direct sales
+      // (the sale note carries "(username)", not a numeric id). Strip the
+      // #id and the (username) first so a long digit run inside them is
+      // never mistaken for a user id.
+      const uname = (note.match(/\(([A-Za-z0-9_]+)\)/) || [])[1];
+      let rest = note;
+      if (id) rest = rest.replace(`#${id}`, '');
+      if (uname) rest = rest.replace(`(${uname})`, '');
+      const uid = (rest.match(/(\d{6,})/) || [])[1];
       const parts = [];
       if (id) parts.push('<span class="ledger-chunk"><span dir="ltr">#' + id + '</span></span>');
       if (uid) parts.push('<span class="ledger-chunk">کاربر <span dir="ltr">' + uid + '</span></span>');
+      else if (uname) parts.push('<span class="ledger-chunk">کاربر <span dir="ltr">@' + uname + '</span></span>');
       if (e.balance !== undefined && e.balance !== null) parts.push('<span class="ledger-chunk">موجودی <span dir="ltr">' + Number(e.balance).toLocaleString() + '</span> ت</span>');
       return parts.join(' · ');
     }
