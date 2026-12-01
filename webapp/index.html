@@ -259,8 +259,6 @@
     .b-ans { background: rgba(79,140,255,0.2); color: #93c5fd; }
     .b-closed { background: rgba(148,163,184,0.18); color: #cbd5e1; }
     .b-red { background: rgba(239,68,68,0.16); color: #fda4af; }
-    .ledger-day { font-size: 11.5px; font-weight: 800; color: var(--muted); margin: 10px 2px 6px; }
-    .ledger-day:first-child { margin-top: 2px; }
     .ledger-badge { padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; white-space: nowrap; }
     .ledger-sum { display: flex; gap: 6px; margin-bottom: 8px; }
     .ledger-sum .stat-box { flex: 1; padding: 8px 10px; }
@@ -268,6 +266,10 @@
     .ledger-sum .stat-box .val { font-size: 14px; margin-top: 2px; }
     .info-row.ledger-row { align-items: flex-start; padding: 6px 0; }
     /* Ledger row sections: right = what (kind + detail), left = money + time. */
+    .ledger-row > div:first-child { min-width: 0; }
+    /* One-line title + detail (ellipsis) so every ledger row is one size. */
+    .ledger-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ledger-detail { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ledger-side { text-align: left; flex: none; }
     .ledger-time { font-size: 11px; color: var(--muted); }
     .ledger-note { font-size: 12.5px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
@@ -1508,20 +1510,17 @@
         const wlBox = document.getElementById('walletLedgerBox');
         if (wlBox) {
           const led = d.ledger || [];
-          // Same one date style as the sales ledger: day header (Persian
-          // digits) + time under the amount (Persian digits).
+          // Same one date style as the sales ledger: the full date+time
+          // (Persian digits) under the amount, on every row, so no row
+          // is dateless and every row is the same size.
           const wlSorted = [...led].sort((a, b) => Number(b.ts || 0) - Number(a.ts || 0));
           let wlHtml = '';
-          let wlLastDay = '';
           for (const e of wlSorted) {
             const { day, time } = ledgerDayTime(e.time_text);
-            if (day !== wlLastDay) {
-              wlHtml += `<div class="ledger-day"><bdi>${faDigits(day)}</bdi></div>`;
-              wlLastDay = day;
-            }
+            const dt = time ? `${day} ${time}` : day;
             const pos = Number(e.delta || 0) >= 0;
             const col = pos ? '#34e3a1' : '#ff5f7e';
-            wlHtml += `<div class="info-row ledger-row"><div><div class="ledger-note"><span class="ledger-dot" style="background:${col}"></span><span style="color:${col}"><bdi>${isolateLatin(e.note || 'تراکنش')}</bdi></span></div></div><div class="ledger-side"><strong dir="ltr" class="ledger-amount" style="color:${col}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong>${time ? `<div class="ledger-time"><bdi>${faDigits(time)}</bdi></div>` : ''}</div></div>`;
+            wlHtml += `<div class="info-row ledger-row"><div><div class="ledger-note"><span class="ledger-dot" style="background:${col}"></span><span class="ledger-title" style="color:${col}"><bdi>${isolateLatin(e.note || 'تراکنش')}</bdi></span></div></div><div class="ledger-side"><strong dir="ltr" class="ledger-amount" style="color:${col}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong><div class="ledger-time"><bdi>${faDigits(dt)}</bdi></div></div></div>`;
           }
           wlBox.innerHTML = led.length ? wlHtml : '<div class="muted">تراکنشی ثبت نشده است.</div>';
         }
@@ -2127,18 +2126,17 @@
       const offset = (adminSalesLedgerPage - 1) * pageSize;
       const shown = filtered.slice(offset, offset + pageSize);
       let html = '';
-      let lastDay = '';
       for (const e of shown) {
         const kind = salesEntryKind(e);
         const meta = ADMIN_SALES_KINDS[kind];
+        // Full date+time (Persian digits) under the amount, on every row:
+        // no day headers any more, so no row is dateless and every row
+        // is the same size (one-line title + one-line detail).
         const { day, time } = ledgerDayTime(e.time_text);
-        if (day !== lastDay) {
-          html += `<div class="ledger-day"><bdi>${faDigits(day)}</bdi></div>`;
-          lastDay = day;
-        }
+        const dt = time ? `${day} ${time}` : day;
         const pos = Number(e.delta || 0) >= 0;
         const detail = salesEntryDetail(e);
-        html += `<div class="info-row ledger-row"><div><div class="ledger-note"><span class="ledger-dot" style="background:${meta.dot}"></span><span style="color:${meta.dot}">${salesEntryTitle(e)}</span></div>${detail ? `<div class="muted" style="font-size:11px">${detail}</div>` : ''}</div><div class="ledger-side"><strong dir="ltr" class="ledger-amount" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong>${time ? `<div class="ledger-time"><bdi>${faDigits(time)}</bdi></div>` : ''}</div></div>`;
+        html += `<div class="info-row ledger-row"><div><div class="ledger-note"><span class="ledger-dot" style="background:${meta.dot}"></span><span class="ledger-title" style="color:${meta.dot}">${salesEntryTitle(e)}</span></div>${detail ? `<div class="ledger-detail">${detail}</div>` : ''}</div><div class="ledger-side"><strong dir="ltr" class="ledger-amount" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong><div class="ledger-time"><bdi>${faDigits(dt)}</bdi></div></div></div>`;
       }
       if (!shown.length) html = `<div class="muted">${q || adminSalesFilter !== 'all' ? 'نتیجه‌ای یافت نشد.' : 'تراکنش درآمدی ثبت نشده است.'}</div>`;
       asBox.innerHTML = html;

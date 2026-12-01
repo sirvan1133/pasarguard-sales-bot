@@ -80,8 +80,10 @@ const expOut = entries.filter(e => e.delta < 0).reduce((a, e) => a + -e.delta, 0
 check('summary totals match data', summary.innerHTML.includes(expIn.toLocaleString()) && summary.innerHTML.includes(expOut.toLocaleString()) && summary.innerHTML.includes('۴۳'), summary.innerHTML);
 const maxTs = Math.max(...entries.map(e => e.ts));
 check('newest entry first', box.innerHTML.includes('برگشت'), box.innerHTML.slice(0, 200));
-const days = new Set(entries.slice().sort((a, b) => b.ts - a.ts).slice(0, 10).map(e => e.time_text.split(' ')[0]));
-check('date headers group rows', count(box.innerHTML, 'ledger-day') === days.size, `headers=${count(box.innerHTML, 'ledger-day')} days=${days.size}`);
+check('no day headers: every row carries its own date',
+  !box.innerHTML.includes('ledger-day'), box.innerHTML.slice(0, 200));
+check('every row shows its full Persian date+time',
+  /[۰-۹]{4}-[۰-۹]{2}-[۰-۹]{2} [۰-۹]{2}:[۰-۹]{2}/.test(box.innerHTML), box.innerHTML.slice(0, 400));
 check('10 rows on page 1', count(box.innerHTML, 'ledger-row') === 10, `rows=${count(box.innerHTML, 'ledger-row')}`);
 check('running balance shown per row', box.innerHTML.includes('موجودی'), '');
 setAdminSalesFilter('sale');
@@ -128,15 +130,17 @@ check('amount never wraps away from its ت', box.innerHTML.includes('ledger-amou
 // ---- 13. minimal wallet: coloured kind title, time under the amount, one date style ----
 setAdminSalesFilter('sale');
 check('kind title is coloured by type (green sale)',
-  box.innerHTML.includes('<span style="color:#34e3a1">فروش مستقیم</span>'), box.innerHTML.slice(0, 400));
+  box.innerHTML.includes('<span class="ledger-title" style="color:#34e3a1">فروش مستقیم</span>'), box.innerHTML.slice(0, 400));
 check('sale rows show the buyer username',
   box.innerHTML.includes('کاربر <span dir="ltr">@u_test'), box.innerHTML.slice(0, 400));
 setAdminSalesFilter('topup');
 check('kind title is coloured by type (blue topup)',
-  box.innerHTML.includes('<span style="color:#60a5fa">شارژ دستی</span>'), box.innerHTML.slice(0, 400));
+  box.innerHTML.includes('<span class="ledger-title" style="color:#60a5fa">شارژ دستی</span>'), box.innerHTML.slice(0, 400));
 setAdminSalesFilter('all');
 check('time sits under the amount in the ledger-side column',
   box.innerHTML.includes('ledger-side') && box.innerHTML.includes('ledger-time'), box.innerHTML.slice(0, 400));
+check('title and detail are one-line (uniform row size)',
+  box.innerHTML.includes('ledger-title') && box.innerHTML.includes('ledger-detail'), box.innerHTML.slice(0, 400));
 check('time is Persian digits (HH:MM)',
   /[۰-۹]{2}:[۰-۹]{2}/.test(box.innerHTML), box.innerHTML.slice(0, 400));
 check('no Latin-digit Jalali date leaks into the rows',

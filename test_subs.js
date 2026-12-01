@@ -290,13 +290,19 @@ check('wallet hero balance is smaller',
   html.includes('id="walletBalBig" style="font-size:24px;font-weight:800;margin:6px 0 10px"'));
 check('one date style: a shared ledgerDayTime helper splits day and time',
   html.includes('function ledgerDayTime(timeText)'));
-check('user ledger uses the same day-header + Persian-digit time style',
+check('user ledger shows the full date+time under the amount on every row',
   html.includes('const wlSorted') && html.includes('ledgerDayTime(e.time_text)')
+  && html.includes('const dt = time ? `${day} ${time}` : day;')
+  && !html.includes('ledger-day')
   && !html.includes('<time dir="ltr">${e.time_text'));
 check('ledger rows are compact with a money+time side column',
   html.includes('.info-row.ledger-row { align-items: flex-start; padding: 6px 0; }')
   && html.includes('.ledger-side { text-align: left; flex: none; }')
   && html.includes('.ledger-time { font-size: 11px;'));
+check('ledger rows are one size: one-line title + detail with ellipsis',
+  html.includes('.ledger-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }')
+  && html.includes('.ledger-detail { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }')
+  && html.includes('.ledger-row > div:first-child { min-width: 0; }'));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
