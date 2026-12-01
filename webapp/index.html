@@ -69,7 +69,16 @@
     .info-row:last-child { border-bottom: none; padding-bottom: 0; }
     .user-meta h1 { margin: 0; font-size: 14px; font-weight: 800; }
     .user-meta span { font-size: 11.5px; color: var(--muted); cursor: pointer; display: block; margin-top: 1px; }
-    #uUsernameCopy { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .id-box {
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+      width: fit-content; max-width: 100%;
+      margin-top: 4px; padding: 3px 8px;
+      border: 1px solid var(--card-border); border-radius: 8px;
+      background: rgba(255,255,255,.03);
+    }
+    .id-box span { margin-top: 0; }
+    .id-box .id-sep { width: 1px; align-self: stretch; background: var(--card-border); }
+    #uUsernameCopy { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
     .pill-bal {
       text-align: left; color: var(--text);
       background: var(--card); border: 1px solid var(--card-border);
@@ -542,8 +551,11 @@
         <div class="avatar" id="uAvatar">V</div>
         <div class="user-meta">
           <h1 id="uName">در حال بارگذاری...</h1>
-          <span id="uIdCopy" onclick="copyUid()">🆔 آیدی: ...</span>
-          <span id="uUsernameCopy" onclick="copyUsername()" hidden>@...</span>
+          <div class="id-box" dir="rtl">
+            <span id="uIdCopy" onclick="copyUid()">🆔 <bdi dir="ltr" id="uIdNum">...</bdi> 📋</span>
+            <span class="id-sep" aria-hidden="true"></span>
+            <span id="uUsernameCopy" onclick="copyUsername()" hidden><bdi dir="ltr" id="uUsernameHandle">@...</bdi> 📋</span>
+          </div>
         </div>
       </div>
       <div class="pill-bal" id="topBal">0 تومان</div>
@@ -1323,17 +1335,7 @@
         profileUsername.textContent = d.user.username ? `@${d.user.username}` : '';
         const topUsername = document.getElementById('uUsernameCopy');
         topUsername.hidden = !d.user.username;
-        topUsername.replaceChildren();
-        if (d.user.username) {
-          // The handle is an isolated LTR unit inside the RTL line, so it
-          // sits on the right and "(کپی)" on the left — exactly like the
-          // ID line above it (before this, the whole line was LTR and its
-          // "(کپی)" landed on the opposite side).
-          const handle = document.createElement('bdi');
-          handle.dir = 'ltr';
-          handle.textContent = `@${d.user.username}`;
-          topUsername.append(handle, ' (کپی)');
-        }
+        document.getElementById('uUsernameHandle').textContent = d.user.username ? `@${d.user.username}` : '';
         document.getElementById('profUid').innerText = String(d.user.id);
         document.getElementById('profFirstName').textContent = d.user.first_name || '—';
         document.getElementById('profLastName').textContent = d.user.last_name || '—';
@@ -1341,7 +1343,7 @@
         profUsernameRow.hidden = !d.user.username;
         document.getElementById('profUsernameVal').textContent = d.user.username ? `@${d.user.username}` : '—';
         document.getElementById('profRole').innerText = d.user.is_admin ? 'مدیر (ادمین)' : (d.user.is_demo_admin_preview ? 'مدیر (نمایشی)' : (d.reseller?.is_reseller ? 'نماینده فروش' : 'کاربر عادی'));
-        document.getElementById('uIdCopy').innerText = `🆔 آیدی: ${d.user.id} (کپی)`;
+        document.getElementById('uIdNum').textContent = String(d.user.id);
         const balStr = `${(d.user.balance || 0).toLocaleString()} تومان`;
         document.getElementById('topBal').innerText = balStr;
         document.getElementById('homeBal').innerText = `${(d.user.balance || 0).toLocaleString()} ت`;
