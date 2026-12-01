@@ -473,5 +473,38 @@ check("admin page has an open-quotes card",
       "admQuotesList" in webapp.read_text(encoding="utf-8")
       and "admCancelQuote" in webapp.read_text(encoding="utf-8"))
 
+# --- admin stat row: three boxes incl. open quotes count ---
+print("-- admin stat row shows open quotes count")
+html_src = webapp.read_text(encoding="utf-8")
+check("admin stat row has a third box for open quotes",
+      'id="admOpenQuotes"' in html_src and "💳 فاکتورهای باز" in html_src)
+check("admin stat row is split into three",
+      "#page-admin .admin-queue { grid-template-columns: repeat(3, minmax(0, 1fr))" in html_src)
+check("open-quotes stat is filled from the bootstrap count",
+      "adm.pending_quotes_count" in html_src)
+check("bootstrap serves pending_quotes_count",
+      '"pending_quotes_count": len(all_quotes)' in ms_src)
+stale_panel = bot.panel_request
+bot.panel_request = lambda *a, **k: {"status": "ok", "users": []}
+try:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port2}/vpnapp/api/bootstrap",
+        headers={"X-Tg-Init-Data": make_init_data("real-token-123", 111)}, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            bst, body = resp.status, json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        bst, body = e.code, json.loads(e.read())
+finally:
+    bot.panel_request = stale_panel
+check("bootstrap returns admin_data for the admin",
+      bst == 200 and isinstance(body.get("admin_data"), dict), f"{bst}")
+adm = body.get("admin_data") or {}
+check("bootstrap pending_quotes_count matches the open quotes",
+      adm.get("pending_quotes_count") == len(ms._open_quotes()) == 3,
+      str(adm.get("pending_quotes_count")))
+check("bootstrap pending_quotes list matches the count",
+      len(adm.get("pending_quotes") or []) == adm.get("pending_quotes_count"))
+
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL SERVER-FIX TESTS PASSED")
 sys.exit(1 if FAILED else 0)

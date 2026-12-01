@@ -869,6 +869,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "admin_data": {
                         "users_count": random.randint(420, 1850),
                         "pending_count": random.randint(1, 6),
+                        "pending_quotes_count": random.randint(1, 9),
                         "approved_count": random.randint(310, 1290),
                         "total_toman": random.randint(45, 290) * 1000000,
                         "settings": {
@@ -948,7 +949,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 all_orders = bot.load_json(bot.ORDERS_PATH)
                 pend_list = [o for o in all_orders.values() if o.get("status") == "pending"]
                 pend_list.sort(key=lambda x: int(x.get("created_at") or 0), reverse=True)
-                quote_list = _open_quotes()[:50]
+                all_quotes = _open_quotes()
+                quote_list = all_quotes[:50]
                 appr_list = [o for o in all_orders.values() if o.get("status") == "approved"]
                 all_tks = list(load_tickets().values())
                 all_tks.sort(key=lambda x: (1 if x.get("status") == "closed" else 0, -int(x.get("updated_at") or 0)))
@@ -986,6 +988,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 adm_data = {
                     "users_count": len(bot.load_json(bot.USERS_PATH)),
                     "pending_count": len(pend_list),
+                    "pending_quotes_count": len(all_quotes),
                     "unanswered_ticket_count": sum(
                         1 for t in all_tks
                         if t.get("status") not in ("closed", "answered")

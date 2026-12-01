@@ -297,7 +297,7 @@
     #page-admin > .admin-card-expanded { border-color: rgba(147,197,253,.35); }
     .admin-card-content { padding: 10px 12px 12px; border-top: 1px solid var(--card-border); }
     .admin-card-content[hidden] { display: none; }
-    #page-admin .admin-queue { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+    #page-admin .admin-queue { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
     .admin-queue .stat-box {
       display: flex; align-items: center; justify-content: space-between; gap: 6px;
       padding: 9px 10px; min-height: 44px; border-radius: 12px;
@@ -307,6 +307,7 @@
     .admin-queue .val { margin: 0; font-size: 16px; }
     .admin-queue #admPend { color: #fcd34d; }
     .admin-queue #admUnanswered { color: #93c5fd; }
+    .admin-queue #admOpenQuotes { color: #6ee7b7; }
     #page-admin label,
     #page-admin .lbl,
     #page-admin .muted,
@@ -882,6 +883,7 @@
       <div class="stats-grid admin-queue">
         <div class="stat-box"><div class="lbl">⏳ سفارش‌های در انتظار</div><div class="val" id="admPend">۰</div></div>
         <div class="stat-box"><div class="lbl">🎫 تیکت‌های بی‌پاسخ</div><div class="val" id="admUnanswered">۰</div></div>
+        <div class="stat-box"><div class="lbl">💳 فاکتورهای باز</div><div class="val" id="admOpenQuotes">۰</div></div>
       </div>
       <div class="card">
         <div class="card-title"><span>⚙️ تنظیمات جامع پنل ادمین</span><button class="btn btn-sm" onclick="loadBootstrap()">🔄</button></div>
@@ -2486,6 +2488,7 @@
       document.getElementById('admDemoBanner').style.display = usr.is_demo ? 'block' : 'none';
       document.getElementById('admTotal').innerText = `${(adm.reseller_total_toman || 0).toLocaleString()} تومان`;
       document.getElementById('admPend').textContent = Number(adm.pending_count || 0).toLocaleString('fa-IR');
+      document.getElementById('admOpenQuotes').textContent = Number(adm.pending_quotes_count ?? (adm.pending_quotes || []).length).toLocaleString('fa-IR');
       const unanswered = adm.unanswered_ticket_count ?? (adm.open_tickets || []).filter(isTicketUnans).length;
       document.getElementById('admUnanswered').textContent = Number(unanswered).toLocaleString('fa-IR');
       document.getElementById('admAppr').innerText = (adm.reseller_approved_count || 0).toLocaleString();
