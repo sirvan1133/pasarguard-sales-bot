@@ -193,5 +193,94 @@ check("panel-reported expired sub stays expired", trial.get("status") == "expire
 check("panel-reported expiry is shown",
       trial.get("expire_text") == ms.fmt_ts(created + 7200), str(trial))
 
+# --- transfers only to bot members, exact amounts, no races ---
+# Live question 2026-12-01: the MiniApp transfer sent money to any
+# numeric ID, creating a shell account for a stranger (no notification,
+# no way back). transfer_wallet_balance must refuse a recipient who
+# never started the bot; the deduction must be exactly the sent amount
+# and the sales wallet must never be touched by a transfer.
+print("-- transfer to non-members is refused, amounts are exact")
+(TMP / "users.json").write_text(json.dumps({
+    "111": {"first_seen": 1, "last_seen": 2, "username": "sender",
+            "trial_used": False, "balance_toman": 100000},
+    "222": {"first_seen": 1, "last_seen": 2, "username": "recv",
+            "trial_used": True, "balance_toman": 5000,
+            "sales_balance_toman": 777000},
+    # ghost: only the shell fields a transfer used to create
+    "333": {"first_seen": 1, "last_seen": 1, "username": ""},
+}), encoding="utf-8")
+(TMP / "ledger.json").write_text("{}", encoding="utf-8")
+
+
+def _users():
+    return json.loads((TMP / "users.json").read_text())
+
+
+def _ledger():
+    return json.loads((TMP / "ledger.json").read_text())
+
+
+try:
+    bot.transfer_wallet_balance(111, 444, 10000)
+    check("transfer to a never-seen ID is refused", False)
+except ValueError as e:
+    check("transfer to a never-seen ID is refused", "عضو نیست" in str(e), str(e))
+check("refused transfer creates no ghost account", "444" not in _users())
+check("refused transfer leaves the sender untouched",
+      _users()["111"]["balance_toman"] == 100000)
+check("refused transfer writes no ledger entries", _ledger() == {})
+try:
+    bot.transfer_wallet_balance(111, 333, 10000)
+    check("transfer to a shell (ghost) account is refused", False)
+except ValueError:
+    check("transfer to a shell (ghost) account is refused", True)
+check("ghost account gains no balance",
+      "balance_toman" not in _users()["333"])
+ok, sender_bal, recv_bal = bot.transfer_wallet_balance(111, 222, 30000)
+check("transfer to a member succeeds", ok is True and sender_bal == 70000 and recv_bal == 35000,
+      f"{ok} {sender_bal} {recv_bal}")
+check("sender is debited exactly the sent amount",
+      _users()["111"]["balance_toman"] == 70000)
+check("recipient is credited exactly the sent amount",
+      _users()["222"]["balance_toman"] == 35000)
+led = _ledger()
+check("sender ledger has one -30000 entry with the running balance",
+      led.get("111") == [{"ts": led["111"][0]["ts"], "delta": -30000,
+                          "balance": 70000, "note": "انتقال به 222"}] if led.get("111") else False,
+      str(led.get("111")))
+check("recipient ledger has one +30000 entry with the running balance",
+      led.get("222") == [{"ts": led["222"][0]["ts"], "delta": 30000,
+                          "balance": 35000, "note": "دریافت انتقال از 111"}] if led.get("222") else False,
+      str(led.get("222")))
+check("transfer never touches the sales wallet",
+      _users()["222"]["sales_balance_toman"] == 777000
+      and "sales_222" not in led and "sales_111" not in led)
+ok, _, _ = bot.transfer_wallet_balance(111, 222, 999999)
+check("over-balance transfer still fails without moving money",
+      ok is False and _users()["111"]["balance_toman"] == 70000)
+# 10 concurrent transfers of 10,000 from a 100,000 balance: no lost update.
+(TMP / "users.json").write_text(json.dumps({
+    "111": {"first_seen": 1, "last_seen": 2, "username": "sender",
+            "trial_used": False, "balance_toman": 100000},
+    "222": {"first_seen": 1, "last_seen": 2, "username": "recv",
+            "trial_used": True, "balance_toman": 0},
+}), encoding="utf-8")
+(TMP / "ledger.json").write_text("{}", encoding="utf-8")
+results = []
+threads = [threading.Thread(target=lambda: results.append(
+    bot.transfer_wallet_balance(111, 222, 10000)[0])) for _ in range(10)]
+for th in threads:
+    th.start()
+for th in threads:
+    th.join()
+check("10 concurrent transfers all succeed", all(results) and len(results) == 10, str(results))
+check("concurrent transfers deduct exactly 10 x 10,000",
+      _users()["111"]["balance_toman"] == 0
+      and _users()["222"]["balance_toman"] == 100000)
+led = _ledger()
+check("concurrent transfers leave 10 entries on each side",
+      len(led.get("111", [])) == 10 and len(led.get("222", [])) == 10,
+      f"{len(led.get('111', []))} {len(led.get('222', []))}")
+
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL SERVER-FIX TESTS PASSED")
 sys.exit(1 if FAILED else 0)

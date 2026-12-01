@@ -2428,7 +2428,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             amt = int(body.get("amount") or 0)
             if target_id <= 0 or target_id == uid or amt < 10000:
                 return self._send_json(400, {"error": "آیدی یا مبلغ نامعتبر است (حداقل ۱۰,۰۰۰ تومان)"})
-            ok, new_bal, _ = bot.transfer_wallet_balance(uid, target_id, amt)
+            try:
+                ok, new_bal, _ = bot.transfer_wallet_balance(uid, target_id, amt)
+            except ValueError as e:
+                # Recipient is not a bot member (see transfer_wallet_balance).
+                return self._send_json(400, {"error": str(e)})
             if not ok:
                 return self._send_json(400, {"error": "موجودی کافی نیست"})
             try:

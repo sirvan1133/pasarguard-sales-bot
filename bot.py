@@ -1629,7 +1629,15 @@ def transfer_wallet_balance(sender_id: int, recipient_id: int, amount: int) -> t
         before = int(origin.get("balance_toman", 0))
         if before < amount:
             return False, before, 0
-        destination = users.setdefault(recipient, {"first_seen": now, "last_seen": now, "username": ""})
+        destination = users.get(recipient)
+        if destination is None or "trial_used" not in destination:
+            # Only a user who has actually started the bot counts as a
+            # member: track_user() is the only place that sets
+            # "trial_used". Never create a shell account for a stranger
+            # (the old setdefault did): the money would sit on an ID
+            # nobody owns, with no notification and no way back, and a
+            # mistyped digit would silently send it to the wrong person.
+            raise ValueError("این آیدی در ربات عضو نیست؛ گیرنده باید حداقل یک بار ربات را استارت زده باشد")
         origin["balance_toman"] = before - amount
         destination["balance_toman"] = int(destination.get("balance_toman", 0)) + amount
         if destination["balance_toman"] >= 0 and destination.get("grace_started_at"):
@@ -4816,7 +4824,11 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             if t_uid == user_id or amt < 10000:
                 send_message(token, chat_id, "❌ مقصد نباید خودتان باشد و حداقل مبلغ انتقال <b>۱۰,۰۰۰ تومان</b> است. دوباره بفرستید:", env=env, user_id=user_id)
                 return
-            ok_bal, new_bal, rec_bal = transfer_wallet_balance(user_id, t_uid, amt)
+            try:
+                ok_bal, new_bal, rec_bal = transfer_wallet_balance(user_id, t_uid, amt)
+            except ValueError as e:
+                send_message(token, chat_id, f"❌ {e}\nدوباره بفرستید:", env=env, user_id=user_id)
+                return
             if not ok_bal:
                 send_message(token, chat_id, f"❌ موجودی کیف پول کافی نیست (موجودی: <b>{new_bal:,} تومان</b>). مبلغ دیگری بفرستید:", env=env, user_id=user_id)
                 return
