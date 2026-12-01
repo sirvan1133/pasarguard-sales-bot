@@ -82,10 +82,6 @@
       display: flex; justify-content: space-between; align-items: center;
       padding: 8px 0; border-bottom: 1px solid var(--card-border); font-size: 12.5px;
     }
-    .id-card { border-top: 2px solid rgba(251,191,36,.45); }
-    .id-value { display: flex; align-items: center; gap: 8px; min-width: 0; }
-    .id-value strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .copy-btn { border: 1px solid rgba(251,191,36,.45); background: rgba(251,191,36,.08); color: #fbbf24; padding: 4px 10px; font-size: 11.5px; white-space: nowrap; transition: transform .15s ease; }
     .info-row:last-child { border-bottom: none; padding-bottom: 0; }
     .user-meta { flex: 1; min-width: 0; }
     .user-meta h1 { margin: 0; font-size: 16px; font-weight: 800; text-align: left; }
@@ -106,7 +102,6 @@
     .id-box .id-sep { height: 1px; width: 100%; background: var(--card-border); }
     .id-box .copy-ico { flex: none; }
     #uUsernameHandle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-    .copy-btn:active { transform: scale(.93); }
     .pill-bal {
       text-align: left; color: var(--text);
       background: var(--card); border: 1px solid var(--card-border);
@@ -1215,30 +1210,10 @@
         </div>
       </div>
 
-      <div class="sec-hdr">👤 مشخصات کاربری</div>
-      <div class="card id-card">
-        <div class="info-row"><span class="muted">👤 نام</span><strong id="profFirstName" dir="auto">—</strong></div>
-        <div class="info-row"><span class="muted">👤 نام خانوادگی</span><strong id="profLastName" dir="auto">—</strong></div>
-        <div class="info-row" id="profUsernameRow"><span class="muted">@ یوزرنیم</span><span class="id-value"><strong dir="ltr" id="profUsernameVal">—</strong><button class="btn btn-sm copy-btn" type="button" onclick="copyUsername()">📋 کپی</button></span></div>
-        <div class="info-row"><span class="muted">🆔 شناسه کاربری</span><span class="id-value"><strong dir="ltr" id="profUid">-</strong><button class="btn btn-sm copy-btn" type="button" onclick="copyUid()">📋 کپی</button></span></div>
-      </div>
-
-      <div class="sec-hdr">🎧 پشتیبانی و تیکت‌ها</div>
-      <div class="card">
-        <div class="muted" style="line-height:1.7;margin-bottom:12px">برای ارتباط مستقیم با مدیریت، طرح مشکلات یا سوالات، می‌توانید تیکت ثبت کنید.</div>
-        <button class="btn btn-primary" onclick="goTab('tickets')">🎫 تیکت‌های پشتیبانی من</button>
-      </div>
-
       <div class="sec-hdr">💼 بخش نمایندگان فروش</div>
       <div id="resellerCard" class="card">
         <div class="card-title"><span id="resCardTitle">🤝 درخواست نمایندگی</span></div>
         <div id="resCardBody" class="muted" style="line-height:1.7">در حال بارگذاری...</div>
-      </div>
-
-      <div class="sec-hdr">ℹ️ خلاصه حساب</div>
-      <div class="card">
-        <div class="info-row"><span class="muted">نوع حساب</span><strong id="profRole">کاربر عادی</strong></div>
-        <div class="info-row"><span class="muted">وضعیت حساب</span><span class="badge b-open">فعال</span></div>
       </div>
 
       <div class="sec-hdr">🧾 تاریخچه خرید و سفارش‌ها</div>
@@ -1468,13 +1443,6 @@
         topUsername.hidden = !d.user.username;
         document.getElementById('uUsernameHandle').textContent = d.user.username ? `@${d.user.username}` : '';
         topUsername.title = d.user.username ? `@${d.user.username}` : '';
-        document.getElementById('profUid').innerText = String(d.user.id);
-        document.getElementById('profFirstName').textContent = d.user.first_name || '—';
-        document.getElementById('profLastName').textContent = d.user.last_name || '—';
-        const profUsernameRow = document.getElementById('profUsernameRow');
-        profUsernameRow.hidden = !d.user.username;
-        document.getElementById('profUsernameVal').textContent = d.user.username ? `@${d.user.username}` : '—';
-        document.getElementById('profRole').innerText = d.user.is_admin ? 'مدیر (ادمین)' : (d.user.is_demo_admin_preview ? 'مدیر (نمایشی)' : (d.reseller?.is_reseller ? 'نماینده فروش' : 'کاربر عادی'));
         document.getElementById('uIdNum').textContent = String(d.user.id);
         const balStr = `${(d.user.balance || 0).toLocaleString()} تومان`;
         document.getElementById('topBal').innerText = balStr;

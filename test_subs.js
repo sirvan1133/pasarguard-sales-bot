@@ -112,19 +112,27 @@ check('startRenew toggles the note for link renews',
 check('admin renew-discount label names the rule',
   html.includes('تخفیف تمدید (٪، فقط سرویس‌های خود ربات)'));
 
-// --- 6. Profile identity card -------------------------------------------
-check('profile identity card shows first/last name rows',
-  html.includes('id="profFirstName"') && html.includes('id="profLastName"'));
-check('profile username row has a copy button',
-  html.includes('id="profUsernameRow"') && html.includes('onclick="copyUsername()"'));
-check('profile ID row has a copy button',
-  html.includes('id="profUid"') && html.includes('onclick="copyUid()"'));
+// --- 6. Profile tab is tidy: no duplicate identity card ----------------
+// The identity lives in the topbar (full name, @handle, ID, tap-to-copy)
+// and in the photo caption (name + @handle). The old 4-row identity card,
+// the support shortcut (Tickets is one tap away in the bottom nav) and the
+// static account summary are gone, with their JS fills and dead CSS.
+check('profile has no duplicate identity card',
+  !html.includes('id="profFirstName"') && !html.includes('id="profLastName"')
+  && !html.includes('id="profUsernameVal"') && !html.includes('id="profUid"')
+  && !html.includes('id="profUsernameRow"') && !html.includes('مشخصات کاربری')
+  && !html.includes('.id-card'));
+check('profile has no redundant support shortcut',
+  !html.includes('پشتیبانی و تیکت‌ها') && !html.includes('تیکت‌های پشتیبانی من'));
+check('profile has no static account summary',
+  !html.includes('خلاصه حساب') && !html.includes('id="profRole"'));
+check('profile keeps the photo, reseller card and order history',
+  html.includes('profile-photo-card') && html.includes('id="resellerCard"')
+  && html.includes('id="profOrdersList"') && html.includes('id="profOrdersSearch"'));
+check('dead identity-card and copy-button CSS is gone',
+  !html.includes('.id-card') && !html.includes('.copy-btn') && !html.includes('.id-value'));
 check('copyUsername copies the @handle',
   html.includes('function copyUsername()') && html.includes("copyText(`@${state.user.username}`)"));
-check('bootstrap fills the identity fields',
-  html.includes("getElementById('profFirstName')") && html.includes("getElementById('profLastName')")
-  && html.includes("getElementById('profUsernameVal')"));
-check('copy buttons have the gold style', html.includes('.copy-btn'));
 check('copyText falls back when the clipboard API is missing',
   html.includes('function fallbackCopy'));
 
