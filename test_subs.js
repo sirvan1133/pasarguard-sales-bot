@@ -283,5 +283,20 @@ check('admin ticket rows show only the user (no category)',
 check('admin ticket meta line is the slim t-meta',
   html.includes('<div class="t-meta">کاربر:'));
 
+// --- 10. Wallet: one date style, minimal cards ----------------------------
+check('wallet cards are slimmer than the default card',
+  html.includes('#page-wallet .card { padding: 10px 12px; margin-bottom: 6px; }'));
+check('wallet hero balance is smaller',
+  html.includes('id="walletBalBig" style="font-size:24px;font-weight:800;margin:6px 0 10px"'));
+check('one date style: a shared ledgerDayTime helper splits day and time',
+  html.includes('function ledgerDayTime(timeText)'));
+check('user ledger uses the same day-header + Persian-digit time style',
+  html.includes('const wlSorted') && html.includes('ledgerDayTime(e.time_text)')
+  && !html.includes('<time dir="ltr">${e.time_text'));
+check('ledger rows are compact with a money+time side column',
+  html.includes('.info-row.ledger-row { align-items: flex-start; padding: 6px 0; }')
+  && html.includes('.ledger-side { text-align: left; flex: none; }')
+  && html.includes('.ledger-time { font-size: 11px;'));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

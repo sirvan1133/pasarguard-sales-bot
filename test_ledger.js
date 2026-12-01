@@ -125,5 +125,20 @@ check('type shown as coloured dot, not a duplicated badge', box.innerHTML.includ
 check('detail chunks stay whole (no mid-chunk wrap)', box.innerHTML.includes('ledger-chunk'), '');
 check('amount never wraps away from its ت', box.innerHTML.includes('ledger-amount'), '');
 
+// ---- 13. minimal wallet: coloured kind title, time under the amount, one date style ----
+setAdminSalesFilter('sale');
+check('kind title is coloured by type (green sale)',
+  box.innerHTML.includes('<span style="color:#34e3a1">فروش مستقیم</span>'), box.innerHTML.slice(0, 400));
+setAdminSalesFilter('topup');
+check('kind title is coloured by type (blue topup)',
+  box.innerHTML.includes('<span style="color:#60a5fa">شارژ دستی</span>'), box.innerHTML.slice(0, 400));
+setAdminSalesFilter('all');
+check('time sits under the amount in the ledger-side column',
+  box.innerHTML.includes('ledger-side') && box.innerHTML.includes('ledger-time'), box.innerHTML.slice(0, 400));
+check('time is Persian digits (HH:MM)',
+  /[۰-۹]{2}:[۰-۹]{2}/.test(box.innerHTML), box.innerHTML.slice(0, 400));
+check('no Latin-digit Jalali date leaks into the rows',
+  !/\b14\d\d-\d\d-\d\d\b/.test(box.innerHTML), box.innerHTML.slice(0, 400));
+
 console.log(failed ? `\n${failed} FAILED` : '\nALL LEDGER TESTS PASSED');
 process.exit(failed ? 1 : 0);
