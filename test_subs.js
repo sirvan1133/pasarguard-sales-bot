@@ -82,6 +82,12 @@ check('compact card shows the expiry date',
 check('compact card has no import buttons',
   count(out, 'Hiddify') === 2 && count(out, 'v2rayNG') === 4,
   `Hiddify=${count(out, 'Hiddify')} v2rayNG=${count(out, 'v2rayNG')} (expect 2/4: only the two active cards)`);
+check('compact card is one slim row (expiry inline, no muted div)',
+  count(out, '<div class="muted"') === 2 && count(out, '<span class="muted">') === 2,
+  `muted divs=${count(out, '<div class="muted"')} inline spans=${count(out, '<span class="muted">')}`);
+check('compact card CSS is slimmer',
+  html.includes('.sub-expired { padding: 6px 10px; margin-bottom: 6px; opacity: .75; }'),
+  'slim .sub-expired rule missing');
 check('active card keeps usage text',
   out.includes('📦 مصرف:') && out.includes('سرویس اصلی'));
 check('status badges are Persian',

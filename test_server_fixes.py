@@ -358,6 +358,103 @@ try:
           bot.load_json(TMP / "orders.json")["P4"]["status"] == "pending")
 finally:
     bot.send_message = orig_send
+
+# --- auto-delete of expired trials (1h grace; paid subs never touched) ---
+# A trial that expired more than an hour ago and was not renewed is
+# removed from the panel and its order is marked, so it disappears from
+# the user's service list. Paid subscriptions are never deleted: they
+# stay in the app (compact card + renew button) forever.
+print("-- cleanup_expired_trials")
+(TMP / "settings.json").write_text(json.dumps({"trial_hours": 1}), encoding="utf-8")
+import_fixtures("settings.json")
+(TMP / "orders.json").write_text(json.dumps({
+    "T1": {"id": "T1", "user_id": 111, "type": "trial", "gb": 1, "months": 0,
+           "status": "approved", "panel_username": "trial_111_a",
+           "sub_url": "https://demo.example/sub/a", "created_at": now - 3 * 3600},
+    "T2": {"id": "T2", "user_id": 111, "type": "trial", "gb": 1, "months": 0,
+           "status": "approved", "panel_username": "trial_111_b",
+           "sub_url": "https://demo.example/sub/b", "created_at": now - 90 * 60},
+    "T3": {"id": "T3", "user_id": 222, "type": "trial", "gb": 1, "months": 0,
+           "status": "approved", "panel_username": "trial_222_c",
+           "sub_url": "https://demo.example/sub/c", "created_at": now - 3 * 3600},
+    "T4": {"id": "T4", "user_id": 222, "type": "trial", "gb": 1, "months": 0,
+           "status": "approved", "panel_username": "trial_222_d",
+           "sub_url": "https://demo.example/sub/d", "created_at": now - 30 * 60},
+    "B1": {"id": "B1", "user_id": 222, "type": "buy", "gb": 30, "months": 1,
+           "status": "approved", "panel_username": "u_buy1",
+           "sub_url": "https://panel.example/sub/e", "created_at": now - 3 * 86400},
+    "T5": {"id": "T5", "user_id": 222, "type": "trial", "gb": 1, "months": 0,
+           "status": "approved", "panel_username": "trial_222_e",
+           "sub_url": "https://demo.example/sub/f", "created_at": now - 3 * 3600},
+}), encoding="utf-8")
+import_fixtures("orders.json")
+_panel_expire = {
+    "trial_111_a": now - 2 * 3600,   # expired 2h ago: past the grace
+    "trial_111_b": now - 30 * 60,    # expired 30 min ago: inside the grace
+    "trial_222_d": now + 3600,       # still live
+    "u_buy1": now - 2 * 86400,       # paid, long expired: never a candidate
+}
+_deleted = []
+
+
+def _fake_panel_trials(env, path, method="GET", body=None):
+    un = urllib.parse.unquote(path.rsplit("/", 1)[-1])
+    if method == "DELETE":
+        _deleted.append(un)
+        return {}
+    if un == "trial_222_c":
+        raise urllib.error.HTTPError(path, 404, "Not Found", {}, None)
+    if un == "trial_222_e":
+        raise urllib.error.HTTPError(path, 500, "Server Error", {}, None)
+    exp = _panel_expire.get(un)
+    return {"username": un, "status": "expired" if exp is not None and exp <= now else "active",
+            "expire": exp, "used_traffic": 0, "data_limit": 0}
+
+
+sent = []
+orig_send = bot.send_message
+orig_panel_request = bot.panel_request
+bot.send_message = lambda token, chat_id, text, **kw: sent.append((chat_id, text))
+bot.panel_request = _fake_panel_trials
+try:
+    cleaned = bot.cleanup_expired_trials({}, "tok", now=now)
+    check("cleanup deletes only the trial past the grace (panel 404 case too)",
+          cleaned == ["T1", "T3"], str(cleaned))
+    check("cleanup DELETEs the panel user it removes",
+          _deleted == ["trial_111_a"], str(_deleted))
+    after = bot.load_json(TMP / "orders.json")
+    check("cleaned trial order is marked, username kept for audit",
+          after["T1"].get("trial_auto_deleted") is True
+          and after["T1"].get("deleted_panel_username") == "trial_111_a"
+          and after["T1"].get("trial_auto_deleted_at") == now, str(after["T1"]))
+    check("cleaned trial loses its panel_username (leaves the subs list)",
+          after["T1"].get("panel_username") == "" and after["T3"].get("panel_username") == "",
+          str(after["T1"]))
+    check("cleaned trial order record is kept (history, not deleted)",
+          after["T1"].get("status") == "approved" and after["T3"].get("status") == "approved")
+    check("trial inside the grace hour survives",
+          after["T2"].get("panel_username") == "trial_111_b"
+          and not after["T2"].get("trial_auto_deleted"))
+    check("live trial survives",
+          after["T4"].get("panel_username") == "trial_222_d"
+          and not after["T4"].get("trial_auto_deleted"))
+    check("paid expired subscription is never deleted",
+          after["B1"].get("panel_username") == "u_buy1"
+          and not after["B1"].get("trial_auto_deleted"))
+    check("panel 500 skips the trial this round (never delete blindly)",
+          after["T5"].get("panel_username") == "trial_222_e"
+          and not after["T5"].get("trial_auto_deleted"))
+    check("cleanup notifies both owners (trial + deleted)",
+          len(sent) == 2 and sent[0][0] == 111 and sent[1][0] == 222
+          and all("تست رایگان" in t and "حذف شد" in t for _, t in sent), str(sent))
+    check("cleanup is idempotent (second run finds nothing)",
+          bot.cleanup_expired_trials({}, "tok", now=now) == [])
+    check("cleaned trials no longer appear in the user's subs",
+          [s["username"] for s in ms._fetch_user_subs_uncached({}, 111)] == ["trial_111_b"],
+          str(ms._fetch_user_subs_uncached({}, 111)))
+finally:
+    bot.send_message = orig_send
+    bot.panel_request = orig_panel_request
 # endpoint: admin/order_action with action=cancel (real admin token).
 # The S7 section shut its server down, so start a fresh one here.
 server2 = ThreadingHTTPServer(("127.0.0.1", 0), ms.MiniAppHandler)

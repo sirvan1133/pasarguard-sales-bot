@@ -2775,6 +2775,93 @@ def cancel_expired_pending_orders(env: dict[str, str], token: str = "", *, now: 
     return cancelled
 
 
+TRIAL_CLEANUP_GRACE = 3600  # 1h after expiry before an expired trial is auto-deleted
+
+
+def cleanup_expired_trials(env: dict[str, str], token: str = "", *, now: int | None = None) -> list[str]:
+    """Auto-delete expired trial subscriptions after the 1-hour grace.
+
+    Paid subscriptions are never touched: they stay in the app (compact
+    card + renew button) forever. A trial that expired more than an hour
+    ago and was not renewed is removed from the panel and its order is
+    marked, so it disappears from the user's service list. The order
+    record itself is kept (history; the 7-day trial cooldown lives in
+    users.json, not in the order), only its panel_username is cleared —
+    which is also what stops renewals from finding it. The owner is
+    notified. Runs from the backup/report loop (every 10m), so deletion
+    lands 1h-1h10m after expiry.
+    """
+    now_ts = int(now if now is not None else time.time())
+    settings = get_settings(env)
+    trial_hours = int(settings.get("trial_hours") or 0)
+    with orders_lock:
+        orders = load_json(ORDERS_PATH)
+        cands = [(oid, o) for oid, o in orders.items()
+                 if o.get("status") == "approved"
+                 and (o.get("type") == "trial"
+                      or (not o.get("type") and str(o.get("panel_username") or "").startswith("trial")))
+                 and o.get("panel_username")
+                 and not o.get("trial_auto_deleted")]
+    cleaned = []
+    for oid, o in cands:
+        un = str(o["panel_username"])
+        uid = int(o.get("user_id") or 0)
+        # Expiry: prefer the panel's own expire (authoritative); fall
+        # back to created_at + trial_hours when the panel already
+        # removed the user (404).
+        expire_ts = None
+        panel_gone = False
+        try:
+            pu = panel_request(env, f"/api/user/{urllib.parse.quote(un)}")
+            exp = pu.get("expire")
+            if isinstance(exp, (int, float)):
+                expire_ts = int(exp)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                panel_gone = True
+            else:
+                continue  # panel error: skip this round, never delete blindly
+        except Exception:
+            continue
+        if expire_ts is None:
+            created = int(o.get("created_at") or 0)
+            if trial_hours > 0 and created:
+                expire_ts = created + trial_hours * 3600
+        if expire_ts is None or expire_ts + TRIAL_CLEANUP_GRACE > now_ts:
+            continue  # still live, or inside the grace hour
+        if not panel_gone:
+            try:
+                panel_request(env, f"/api/user/{urllib.parse.quote(un)}", method="DELETE")
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    continue
+            except Exception:
+                continue
+        with orders_lock:
+            orders = load_json(ORDERS_PATH)
+            rec = orders.get(oid)
+            if not rec or rec.get("trial_auto_deleted"):
+                continue
+            rec["trial_auto_deleted"] = True
+            rec["trial_auto_deleted_at"] = now_ts
+            rec["deleted_panel_username"] = un
+            rec["panel_username"] = ""
+            save_json(ORDERS_PATH, orders)
+        cleaned.append(oid)
+        if uid and token:
+            try:
+                send_message(
+                    token, uid,
+                    "⏰ تست رایگان شما منقضی شد و چون در یک ساعت گذشته تمدید نشد، "
+                    "به‌صورت خودکار حذف شد.\n\n"
+                    "برای ادامه‌ی استفاده، از بخش خرید یک سرویس جدید بگیرید.",
+                    env=env, user_id=uid,
+                )
+            except Exception:
+                pass
+    return cleaned
+
+
 def get_reseller_price_per_gb(user_id: int, env: dict[str, str]) -> int:
     cfg = get_settings(env)
     rec = get_reseller(user_id)
@@ -7706,6 +7793,13 @@ def backup_and_report_loop(token: str, env: dict[str, str]) -> None:
                     log.info("Auto-cancelled stale pending order %s", oid)
             except Exception:
                 log.exception("Auto-cancel sweep failed")
+            # Auto-delete expired trials past the 1h grace (paid
+            # subscriptions are never touched by this sweep).
+            try:
+                for oid in cleanup_expired_trials(env, token):
+                    log.info("Auto-deleted expired trial order %s", oid)
+            except Exception:
+                log.exception("Expired-trial cleanup failed")
         except Exception as e:
             log.warning("Backup/report loop error: %s", e)
         time.sleep(600)

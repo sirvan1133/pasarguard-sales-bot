@@ -121,7 +121,8 @@
       background: var(--card); border: 1px solid var(--card-border);
       border-radius: 12px; padding: 10px 12px;
     }
-    .sub-expired { padding: 8px 10px; margin-bottom: 8px; opacity: .8; }
+    .sub-expired { padding: 6px 10px; margin-bottom: 6px; opacity: .75; }
+    .sub-expired .btn-sm { padding: 5px 9px; font-size: 11.5px; }
     .stat-box .lbl { font-size: 11.5px; color: var(--muted); }
     .stat-box .val { font-size: 15px; font-weight: 800; margin-top: 4px; }
 
@@ -2070,9 +2071,9 @@
         if (!state.isReseller && s.status !== 'active') {
           return `<div class="stat-box sub-expired">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-              <div style="min-width:0;overflow:hidden">
+              <div style="min-width:0;overflow:hidden;font-size:12.5px">
                 <strong>🆔 ${displayName}</strong> ${stBadge}
-                <div class="muted" style="font-size:12px;margin-top:2px">⏳ انقضا: <bdi>${s.expire_text || '-'}</bdi></div>
+                <span class="muted">⏳ <bdi>${s.expire_text || '-'}</bdi></span>
               </div>
               <button class="btn btn-sm btn-primary" style="flex:none" onclick="startRenew('${s.username}')">🔄 تمدید</button>
             </div>
