@@ -160,6 +160,13 @@
     }
     .sub-expired { padding: 6px 10px; margin-bottom: 6px; opacity: .75; }
     .sub-expired .btn-sm { padding: 5px 9px; font-size: 11.5px; }
+    /* Compact ticket rows: only the main details (id, subject, status). */
+    .ticket-row {
+      background: rgba(255,255,255,.03); border: 1px solid var(--card-border);
+      border-radius: 10px; padding: 7px 10px; margin-bottom: 6px;
+      cursor: pointer; font-size: 13px;
+    }
+    .ticket-row .t-meta { margin-top: 2px; font-size: 11px; color: var(--muted); }
     .stat-box .lbl { font-size: 11.5px; color: var(--muted); }
     .stat-box .val { font-size: 15px; font-weight: 800; margin-top: 4px; }
 
@@ -2537,11 +2544,11 @@
         html += sorted.map(t => {
           const unans = isTicketUnans(t);
           return `
-            <div class="stat-box" style="margin-bottom:8px;cursor:pointer;${unans ? 'border-color:rgba(239,68,68,0.6);background:rgba(239,68,68,0.08)' : ''}" onclick="openTicket('${t.id}')">
+            <div class="ticket-row" style="${unans ? 'border-color:rgba(239,68,68,0.6);background:rgba(239,68,68,0.08)' : ''}" onclick="openTicket('${t.id}')">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
                 <strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${unans ? '🔴 ' : ''}#${t.id} • ${ticketText(t.subject)}</strong> ${badgeForTicket(t.status, t)}
               </div>
-              <div class="muted" style="margin-top:4px">کاربر: ${t.user_id}${t.username ? ' (@' + ticketText(t.username) + ')' : ''} • ${ticketText(t.category || 'پشتیبانی')}</div>
+              <div class="t-meta">کاربر: ${t.user_id}${t.username ? ' (@' + ticketText(t.username) + ')' : ''}</div>
             </div>`;
         }).join('');
         box.innerHTML = html;
@@ -2554,11 +2561,10 @@
       box.innerHTML = state.tickets.map(t => {
         const unans = isTicketUnans(t);
         return `
-        <div class="stat-box" style="margin-bottom:8px;cursor:pointer;${unans ? 'border-color:rgba(239,68,68,0.55)' : ''}" onclick="openTicket('${t.id}')">
+        <div class="ticket-row" style="${unans ? 'border-color:rgba(239,68,68,0.55)' : ''}" onclick="openTicket('${t.id}')">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
             <strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${unans ? '🔴 ' : ''}#${t.id} • ${ticketText(t.subject)}</strong> ${badgeForTicket(t.status, t)}
           </div>
-          <div class="muted" style="margin-top:4px">${ticketText(t.category)} • ${ticketText(t.updated_text)}</div>
         </div>`;
       }).join('');
     }
@@ -2772,7 +2778,7 @@
       const tks = [...(adm.open_tickets || [])].sort((a, b) => (isTicketUnans(a) ? 0 : 1) - (isTicketUnans(b) ? 0 : 1));
       tBox.innerHTML = tks.length ? tks.map(t => {
         const unans = isTicketUnans(t);
-        return `<div class="stat-box" style="margin-bottom:6px;cursor:pointer;${unans ? 'border-color:rgba(239,68,68,0.6);background:rgba(239,68,68,0.08)' : ''}" onclick="goTab('tickets'); openTicket('${t.id}')"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${unans ? '🔴 ' : ''}#${t.id} • ${ticketText(t.subject)}</strong>${badgeForTicket(t.status, t)}</div><div class="muted" style="margin-top:4px">کاربر: ${t.user_id}${t.username ? ' (@' + ticketText(t.username) + ')' : ''}</div></div>`;
+        return `<div class="ticket-row" style="${unans ? 'border-color:rgba(239,68,68,0.6);background:rgba(239,68,68,0.08)' : ''}" onclick="goTab('tickets'); openTicket('${t.id}')"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${unans ? '🔴 ' : ''}#${t.id} • ${ticketText(t.subject)}</strong>${badgeForTicket(t.status, t)}</div><div class="t-meta">کاربر: ${t.user_id}${t.username ? ' (@' + ticketText(t.username) + ')' : ''}</div></div>`;
       }).join('') : '<div class="muted">تیکت بازی نیست.</div>';
       tBox.innerHTML += admMoreBtn('open_tickets', adm.open_tickets_total ?? tks.length, tks.length);
       const cBox = document.getElementById('admCouponsList');

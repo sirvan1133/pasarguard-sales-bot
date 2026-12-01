@@ -269,5 +269,19 @@ check('avatar flight respects reduced motion', (() => {
 })());
 check('avatar flight skips a zero-size rect', flyAvatar(flyFromEl, flyToEl, { top: 0, left: 0, width: 0, height: 0 }) === false);
 
+// --- 9. Compact ticket rows: only the main details ----------------------
+check('ticket rows use the compact ticket-row class',
+  html.includes('.ticket-row {') && html.includes('padding: 7px 10px;')
+  && html.includes('<div class="ticket-row"'));
+check('ticket list rows no longer use the chunky stat-box',
+  !html.includes('class="stat-box" style="margin-bottom:8px;cursor:pointer')
+  && !html.includes('class="stat-box" style="margin-bottom:6px;cursor:pointer'));
+check('regular-user ticket rows show only id, subject and status',
+  !html.includes('updated_text'));
+check('admin ticket rows show only the user (no category)',
+  !html.includes("• ${ticketText(t.category || 'پشتیبانی')}"));
+check('admin ticket meta line is the slim t-meta',
+  html.includes('<div class="t-meta">کاربر:'));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
