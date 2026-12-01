@@ -303,6 +303,10 @@ check('ledger rows are one size: one-line title + detail with ellipsis',
   html.includes('.ledger-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }')
   && html.includes('.ledger-detail { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }')
   && html.includes('.ledger-row > div:first-child { min-width: 0; }'));
+check('date+time sits in a small separate box without changing row size',
+  html.includes('.ledger-time { font-size: 11px; color: var(--muted); display: inline-block;')
+  && html.includes('box-shadow: 0 0 0 1px var(--border); border-radius: 6px; padding: 0 5px;')
+  && html.includes('.ledger-amount { white-space: nowrap; display: block; }'));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
