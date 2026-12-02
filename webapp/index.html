@@ -49,7 +49,7 @@
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
       padding: 8px 2px 10px; margin-bottom: 4px;
     }
-    .brand { display: flex; align-items: stretch; gap: 8px; flex: 1; min-width: 0; }
+    .brand { display: flex; align-items: stretch; gap: 8px; flex: none; min-width: 0; }
     .avatar {
       width: 56px; height: auto; align-self: stretch; border-radius: 14px;
       background: var(--accent);
@@ -83,33 +83,34 @@
       padding: 8px 0; border-bottom: 1px solid var(--card-border); font-size: 12.5px;
     }
     .info-row:last-child { border-bottom: none; padding-bottom: 0; }
-    .user-meta { flex: 1; min-width: 0; }
+    .user-meta { flex: none; min-width: 0; }
     .user-meta h1 { margin: 0; font-size: 16px; font-weight: 800; text-align: left; }
     .user-meta span { font-size: 11.5px; color: var(--muted); cursor: pointer; display: block; margin-top: 1px; }
     /* Minimal topbar: the identity lines sit bare on the background —
-       no framed box, no divider. The copy-on-tap rows keep their tap
-       feedback, and the balance is plain text too. */
+       no framed box, no divider, no copy icon (tapping a row still
+       copies). The brand does not stretch, so the balance sits right
+       next to the identity block instead of floating far away. */
     .id-box {
       display: flex; flex-direction: column; gap: 2px;
       width: 100%;
       padding: 0;
     }
     .id-box .id-line {
-      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      display: flex; align-items: center; gap: 8px;
       margin-top: 0; padding: 2px 0; border-radius: 6px;
       transition: transform .15s ease, background-color .15s ease;
     }
     .id-box .id-line:active { transform: scale(.97); background: rgba(251,191,36,.15); }
-    .id-box .copy-ico { flex: none; }
     /* Small Latin labels next to the values (20% smaller than the value:
        .8em of the 11.5px line). The value and its label share one row. */
     .id-box .id-text { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
     .id-box .id-tag { font-size: .8em; font-weight: 700; color: var(--muted); letter-spacing: .05em; }
     #uUsernameHandle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-    /* Fixed-width balance: its content changing must never push the
-       name/ID sideways. Over-long amounts truncate with an ellipsis. */
+    /* Balance next to the identity block (not a far-left column): it
+       grows leftward into the empty space, so a changing amount can
+       never push the name/ID sideways. Over-long amounts truncate. */
     .pill-bal {
-      width: 108px; flex: none;
+      width: auto; flex: none;
       text-align: left; color: var(--text);
       padding: 0;
       font-size: 12px; font-weight: 800; white-space: nowrap;
@@ -693,8 +694,8 @@
         <div class="user-meta">
           <div class="id-box" dir="ltr">
             <h1 id="uName">در حال بارگذاری...</h1>
-            <span id="uUsernameCopy" class="id-line" onclick="copyUsername()" hidden><span class="id-text"><span class="id-tag">USER</span> <bdi dir="ltr" id="uUsernameHandle">@...</bdi></span><span class="copy-ico">📋</span></span>
-            <span id="uIdCopy" class="id-line" onclick="copyUid()"><span class="id-text"><span class="id-tag">ID</span> <bdi dir="ltr" id="uIdNum">...</bdi></span><span class="copy-ico">📋</span></span>
+            <span id="uUsernameCopy" class="id-line" onclick="copyUsername()" hidden><span class="id-text"><span class="id-tag">USER</span> <bdi dir="ltr" id="uUsernameHandle">@...</bdi></span></span>
+            <span id="uIdCopy" class="id-line" onclick="copyUid()"><span class="id-text"><span class="id-tag">ID</span> <bdi dir="ltr" id="uIdNum">...</bdi></span></span>
           </div>
         </div>
       </div>

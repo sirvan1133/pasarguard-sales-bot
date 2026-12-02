@@ -149,11 +149,11 @@ check('home topbar identity is frameless: plain text lines, no box, no divider',
 check('home topbar balance is plain text too (no pill frame)',
   html.includes('.pill-bal {') && !html.includes('.pill-bal {\n      text-align: left; color: var(--text);\n      background: var(--card);'),
   'the balance pill must have no card background or border');
-check('balance has a fixed width so its size never pushes the name/ID sideways',
-  html.includes('.pill-bal {\n      width: 108px; flex: none;')
+check('balance sits next to the identity block, so it never floats far away',
+  html.includes('.pill-bal {\n      width: auto; flex: none;')
   && html.includes('id="topBalAmt"') && html.includes("getElementById('topBalAmt').innerText = balStr;")
   && html.includes('.pill-bal #topBalAmt { display: block; overflow: hidden; text-overflow: ellipsis; }'),
-  'the pill is a fixed 108px column; over-long amounts truncate with an ellipsis');
+  'the pill is auto-width next to the name/ID; it grows leftward into empty space, never pushing them');
 check('username and ID carry small ID / USER labels, 20% smaller than the value',
   html.includes('<span class="id-tag">USER</span>') && html.includes('<span class="id-tag">ID</span>')
   && !html.slice(html.indexOf('<div class="topbar">'), html.indexOf('id="blockedBanner"')).includes('🆔')
@@ -199,15 +199,21 @@ check('profile photo caption (name) sits on the left, filling the empty space',
   /\.profile-photo-caption \{[^}]*text-align: left;/.test(html));
 check('topbar avatar does not shift sideways between tabs',
   html.includes('html { scrollbar-gutter: stable; overflow-x: hidden; }'));
-check('home topbar identity box stretches to fill the left side',
-  html.includes('.brand { display: flex; align-items: stretch; gap: 8px; flex: 1;')
-  && html.includes('.user-meta { flex: 1; min-width: 0; }')
+check('home topbar identity block does not stretch, so the balance stays next to it',
+  html.includes('.brand { display: flex; align-items: stretch; gap: 8px; flex: none;')
+  && html.includes('.user-meta { flex: none; min-width: 0; }')
   && html.includes('.id-box {\n      display: flex; flex-direction: column;'));
 check('home topbar stacks name, username and ID top to bottom in the box',
   html.includes('.id-box {\n      display: flex; flex-direction: column;')
   && html.includes('<div class="id-box" dir="ltr">\n            <h1 id="uName">')
   && html.includes('class="id-line" onclick="copyUsername()"')
   && html.includes('class="id-line" onclick="copyUid()"'));
+check('no copy icon in the topbar (tapping a row still copies)',
+  !html.slice(html.indexOf('<div class="topbar">'), html.indexOf('id="blockedBanner"')).includes('copy-ico')
+  && !html.slice(html.indexOf('<div class="topbar">'), html.indexOf('id="blockedBanner"')).includes('📋')
+  && html.includes('class="id-line" onclick="copyUsername()"')
+  && html.includes('class="id-line" onclick="copyUid()"'),
+  'the 📋 sat far from the text (space-between) and looked like a stray box');
 
 // --- 8. Avatar flight (profile tab): run the real flyAvatar ----------
 const radiusSrc = extract(html, 'function radiusOf(el) {', '\n    }', true);
