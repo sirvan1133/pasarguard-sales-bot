@@ -1055,7 +1055,7 @@
         <div class="stat-box"><div class="lbl">💳 فاکتورهای باز</div><div class="val" id="admOpenQuotes">۰</div></div>
       </div>
       <div class="card">
-        <div class="card-title"><span>⚙️ تنظیمات جامع پنل ادمین</span><button class="btn btn-sm" onclick="loadBootstrap()">🔄</button></div>
+        <div class="card-title"><span>⚙️ تنظیمات جامع پنل ادمین</span><button class="btn btn-sm" onclick="admSettingsDirty=false; loadBootstrap()">🔄</button></div>
 
         <label>💵 قیمت پایه هر گیگ (ریال):</label>
         <input id="adm_base_price_per_gb" type="text" inputmode="numeric" dir="ltr" oninput="formatPriceInput(this)" />
@@ -1393,6 +1393,21 @@
     const tabOrder = ['home', 'shop', 'subs', 'wallet', 'tickets', 'profile', 'admin'];
     let curTab = 'home';
     let lastBootTs = 0;
+    // Admin settings form: once the admin edits anything, the 15s
+    // auto-refresh must NOT re-fill the form from the server (that
+    // would wipe unsaved edits). Cleared after a successful save.
+    let admSettingsDirty = false;
+    // User edits (typing in an adm_ input, or tapping a seg button)
+    // mark the settings dirty. The fill code sets values
+    // programmatically, which fires no input/click events, so it never
+    // marks the form dirty by itself.
+    document.addEventListener('input', e => {
+      if (e.target && e.target.id && e.target.id.startsWith('adm_')) admSettingsDirty = true;
+    });
+    document.addEventListener('click', e => {
+      const seg = e.target && e.target.closest ? e.target.closest('.seg-group[data-seg^="adm_"]') : null;
+      if (seg) admSettingsDirty = true;
+    });
     // Shared-element flight for the profile photo: the small topbar avatar
     // flies onto the big profile photo (and back when leaving the profile tab).
     function radiusOf(el) {
@@ -3325,6 +3340,9 @@
       if (ircEl) ircEl.innerText = ((adm.inactive_resellers || []).length).toLocaleString();
       document.querySelectorAll("[data-master-only]").forEach(el => { el.hidden = !!adm.is_tenant; });
       const s = adm.settings || {};
+      // Do not re-fill the settings form while the admin has unsaved
+      // edits: the 15s auto-refresh would otherwise wipe them.
+      if (!admSettingsDirty) {
       const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','gift_count','gift_gb','gift_days','gift_hour','gift_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','topup_max_toman','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','reseller_max_months','gb_options_user','gb_options_reseller','gb_options_reseller_dedicated','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'];
       numIds.forEach(k => {
         const el = document.getElementById('adm_' + k);
@@ -3341,6 +3359,7 @@
       ['trial_enabled','gift_enabled','force_join_enabled','maintenance_mode','backup_enabled'].forEach(k => {
         setSeg('adm_' + k, s[k] ? '1' : '0');
       });
+      }
       const oBox = document.getElementById('admOrdersList');
       const orders = adm.pending_orders || [];
       oBox.innerHTML = orders.length ? orders.map(o => {
@@ -4047,6 +4066,7 @@
         });
         const res = await api('admin/save_settings', 'POST', payload);
         showToast(res.message);
+        admSettingsDirty = false;
         await loadBootstrap();
       } catch (e) { showToast('❌ ' + e.message); }
     }

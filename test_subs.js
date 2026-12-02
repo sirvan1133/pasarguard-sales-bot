@@ -503,6 +503,20 @@ check('gift settings have help lines',
   ['gift_enabled','gift_count','gift_gb','gift_days','gift_hour','gift_cooldown_days'].every(k =>
     html.includes(k + ': "')),
   'ADMIN_HELP must explain the gift settings like every other setting');
+// --- Admin settings form: unsaved edits must survive the 15s refresh ---
+// The 15s interval reloads bootstrap on the admin tab; re-filling the
+// settings form from the server wiped edits made since the last save
+// (e.g. turning the gift draw on, then watching it flip back off).
+check('admin settings form is not re-filled while the admin has unsaved edits',
+  html.includes('let admSettingsDirty = false;')
+  && html.includes('if (!admSettingsDirty) {')
+  && html.includes("e.target.id.startsWith('adm_')")
+  && html.includes('.seg-group[data-seg^="adm_"]'),
+  'loadBootstrap must skip the settings fill when dirty; typing in an adm_ input or tapping a seg button marks it dirty');
+check('saving settings clears the dirty flag so the next refresh fills again',
+  html.includes('admSettingsDirty = false;')
+  && html.includes("onclick=\"admSettingsDirty=false; loadBootstrap()\""),
+  'saveAdminSettings clears the flag, and the manual refresh button discards unsaved edits and reloads');
 check('shop GB pills below the minimum are hidden, custom GB clamps to it',
   html.includes('const minGb = Math.max(1, parseInt(state.settings.min_gb) || 1);')
   && html.includes('.filter(g => g >= minGb)')
