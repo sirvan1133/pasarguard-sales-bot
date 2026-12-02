@@ -1393,7 +1393,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 },
                 "subs": fetch_user_subs(env, uid),
                 "tickets": get_user_tickets(uid),
-                "gift_winners": _recent_gift_winners(env),
+                # The winners list is admin-only (each admin sees only this
+                # bot's own winners); regular users get an empty list.
+                "gift_winners": _recent_gift_winners(env) if is_adm else [],
                 "ledger": [
                     {**e, "time_text": fmt_ts(int(e.get("ts") or 0))}
                     for e in reversed(bot.load_json(bot.LEDGER_PATH).get(str(uid), [])[-20:])

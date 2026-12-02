@@ -3084,7 +3084,9 @@
       const card = document.getElementById('giftWinnersCard');
       const box = document.getElementById('giftWinnersList');
       if (!card || !box) return;
-      const wins = state.giftWinners || [];
+      // The winners list is admin-only (each admin sees only this bot's
+      // own winners); regular users never see the card.
+      const wins = (state.user && state.user.is_admin) ? (state.giftWinners || []) : [];
       if (!wins.length) { card.hidden = true; box.innerHTML = ''; return; }
       card.hidden = false;
       const shown = giftWinnersShowAll ? wins : wins.slice(0, 5);

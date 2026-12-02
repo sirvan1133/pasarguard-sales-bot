@@ -1861,13 +1861,15 @@ check("chat winners list is empty before the first draw",
 bot.set_user_menu_mode(999, "reply")
 try:
     _mk = bot.main_keyboard(999, {})
-    check("chat main menu has a winners button",
-          any(bot.BTN_WINNERS == b.get("text") for row in _mk.get("keyboard", []) for b in row), str(_mk))
+    check("chat main menu has a winners button for the admin only (not regular users)",
+          not any(bot.BTN_WINNERS == b.get("text") for row in _mk.get("keyboard", []) for b in row)
+          and any(bot.BTN_WINNERS == b.get("text") for row in bot.main_keyboard(111, _ADMIN_ENV).get("keyboard", []) for b in row), str(_mk))
 finally:
     bot.set_user_menu_mode(999, "inline")
 _ikb = bot.build_home_inline_keyboard(999, {})
-check("chat inline home keyboard has a winners button (home:winners)",
-      any(b.get("callback_data") == "home:winners" for row in _ikb.get("inline_keyboard", []) for b in row), str(_ikb))
+check("chat inline home keyboard has a winners button for the admin only (home:winners)",
+      not any(b.get("callback_data") == "home:winners" for row in _ikb.get("inline_keyboard", []) for b in row)
+      and any(b.get("callback_data") == "home:winners" for row in bot.build_home_inline_keyboard(111, _ADMIN_ENV).get("inline_keyboard", []) for b in row), str(_ikb))
 
 # G5: trial button state in the chat menu.
 (TMP / "settings.json").write_text(json.dumps({
@@ -2075,6 +2077,169 @@ check("sales ledger page 1 shows the remaining 2 entries",
       len(_parity_sent) == 1 and "#S01" in _parity_sent[0][1] and "#S00" in _parity_sent[0][1]
       and "#S11" not in _parity_sent[0][1] and "صفحه 2 از 2" in _parity_sent[0][1],
       str(_parity_sent[0][1][:300] if _parity_sent else ""))
+
+# --- Winners list is admin-only (chat + MiniApp) ---
+# Reverses the earlier "show to all members" decision: only the admin of
+# THIS bot (mother admin, or a tenant owner on their own bot) sees the
+# winners — and only this bot's own winners, from this bot's gift orders.
+print("-- winners list: admin-only, each admin sees only this bot's winners")
+bot.set_user_menu_mode(999, "reply")
+try:
+    check("regular user gets no winners button in the reply menu",
+          not any(bot.BTN_WINNERS == b.get("text") for row in bot.main_keyboard(999, {}).get("keyboard", []) for b in row),
+          str(bot.main_keyboard(999, {})))
+    check("admin gets the winners button in the reply menu",
+          any(bot.BTN_WINNERS == b.get("text") for row in bot.main_keyboard(111, _ADMIN_ENV).get("keyboard", []) for b in row),
+          str(bot.main_keyboard(111, _ADMIN_ENV)))
+finally:
+    bot.set_user_menu_mode(999, "inline")
+check("regular user gets no winners button in the inline home keyboard",
+      not any(b.get("callback_data") == "home:winners" for row in bot.build_home_inline_keyboard(999, {}).get("inline_keyboard", []) for b in row),
+      str(bot.build_home_inline_keyboard(999, {})))
+check("admin gets the winners button in the inline home keyboard",
+      any(b.get("callback_data") == "home:winners" for row in bot.build_home_inline_keyboard(111, _ADMIN_ENV).get("inline_keyboard", []) for b in row),
+      str(bot.build_home_inline_keyboard(111, _ADMIN_ENV)))
+# The callback and the text handler both refuse a non-admin (no list).
+(TMP / "orders.json").write_text(json.dumps({
+    "G1": {"id": "G1", "user_id": 1001, "username": "alice", "type": "gift",
+           "gb": 10, "gift_days": 30, "status": "approved",
+           "panel_username": "gift_1001", "created_at": now - 86400},
+    "G2": {"id": "G2", "user_id": 1002, "username": "bob", "type": "gift",
+           "gb": 20, "gift_days": 7, "status": "approved",
+           "panel_username": "gift_1002", "created_at": now - 3600},
+}), encoding="utf-8")
+import_fixtures("orders.json")
+(TMP / "users.json").write_text(json.dumps({
+    "1001": {"username": "alice", "first_name": "Alice", "trial_used": True},
+    "1002": {"username": "bob", "first_name": "Bob", "trial_used": True},
+    "999": {"username": "tester", "trial_used": True, "balance_toman": 1000000},
+    "111": {"username": "admin", "trial_used": True, "balance_toman": 0},
+}), encoding="utf-8")
+import_fixtures("users.json")
+_tg_calls = []
+_parity_tg_backup = bot.tg_api
+bot.tg_api = lambda token, method, payload=None, timeout=35: _tg_calls.append((method, payload or {})) or {"ok": True}
+_parity_sent.clear()
+bot.handle_callback("<redacted>", {}, _cb(999, "home:winners"))
+check("winners callback refuses a non-admin with an alert (no list sent)",
+      len(_parity_sent) == 0
+      and any(m == "answerCallbackQuery" and p.get("show_alert") and "دسترسی ندارید" in str(p.get("text") or "")
+              for m, p in _tg_calls),
+      str(_tg_calls))
+bot.tg_api = _parity_tg_backup
+_parity_sent.clear()
+bot.handle_text("<redacted>", {}, _msg(999, bot.BTN_WINNERS))
+check("winners text handler refuses a non-admin (no list sent)",
+      len(_parity_sent) == 1 and "دسترسی ندارید" in _parity_sent[0][1]
+      and "@bob" not in _parity_sent[0][1], str(_parity_sent))
+_parity_sent.clear()
+bot.handle_text("<redacted>", _ADMIN_ENV, _msg(111, bot.BTN_WINNERS))
+check("winners text handler shows the list to the admin",
+      len(_parity_sent) == 1 and "@bob" in _parity_sent[0][1] and "@alice" in _parity_sent[0][1],
+      str(_parity_sent))
+# The MiniApp bootstrap omits gift_winners for a regular user and
+# includes this bot's winners for the admin.
+_stale_panel2 = bot.panel_request
+bot.panel_request = lambda *a, **k: {"status": "ok", "users": []}
+try:
+    _bst, _body = _bootstrap_as(999)
+    check("bootstrap omits gift_winners for a regular user",
+          _bst == 200 and _body.get("gift_winners") == [], f"{_bst} {_body.get('gift_winners')}")
+    _bst, _body = _bootstrap_as(111)
+    _bw = _body.get("gift_winners") or []
+    check("bootstrap includes this bot's winners for the admin",
+          _bst == 200 and len(_bw) == 2 and _bw[0].get("name") == "@bob",
+          f"{_bst} {_bw}")
+finally:
+    bot.panel_request = _stale_panel2
+check("MiniApp winners card renders only for an admin (frontend gate)",
+      "state.user.is_admin" in webapp.read_text(encoding="utf-8")
+      and "giftWinners" in webapp.read_text(encoding="utf-8"))
+
+# --- Coupons: single-use stays; external-sub renewals CAN use a coupon ---
+# The user corrected the requirement: a coupon is NOT reusable by the same
+# user (unless the coupon was defined that way — and there is no such
+# per-user field; max_uses counts distinct users only). What must work is
+# an EXTERNAL-sub renewal (a sub from outside this bot, renewed by link)
+# using a coupon the user has never spent. Repro verified all paths
+# (MiniApp calc/buy_wallet/payment_quote/submit_receipt + chat invoice)
+# apply the coupon for a fresh user; the only blocker is the single-use
+# rule itself, which stays.
+print("-- coupons: single-use intact; external-sub renewal uses a fresh coupon")
+(TMP / "coupons.json").write_text(json.dumps({
+    "SAVE20": {"pct": 20.0, "active": True, "used_by": [1001]},
+    "ONCE1": {"pct": 10.0, "active": True, "used_by": [1001], "max_uses": 1},
+    "PERSONAL": {"pct": 15.0, "active": True, "used_by": [], "owner_uid": 1001},
+    "FRESH20": {"pct": 20.0, "active": True, "used_by": [], "max_uses": 100},
+}), encoding="utf-8")
+import_fixtures("coupons.json")
+ok_b, err_b, pct_b = bot.validate_coupon("SAVE20", 1001)
+check("coupon: second use for a BUY is still rejected",
+      not ok_b and "قبلاً" in err_b, f"{ok_b} {err_b}")
+ok_r, err_r, _ = bot.validate_coupon("SAVE20", 1001)
+check("coupon: second use for a RENEWAL is also still rejected (single-use)",
+      not ok_r and "قبلاً" in err_r, f"{ok_r} {err_r}")
+check("coupon: a fresh user can still use the code for a buy",
+      bot.validate_coupon("SAVE20", 1002)[0], "")
+ok_m, err_m, _ = bot.validate_coupon("ONCE1", 1002)
+check("coupon: max_uses still blocks a NEW user when the code is at capacity",
+      not ok_m and "ظرفیت" in err_m, f"{ok_m} {err_m}")
+ok_p, err_p, _ = bot.validate_coupon("PERSONAL", 1002)
+check("coupon: owner_uid still blocks someone else",
+      not ok_p and "اختصاصی" in err_p, f"{ok_p} {err_p}")
+check("coupon: owner_uid allows the owner's use",
+      bot.validate_coupon("PERSONAL", 1001)[0], "")
+check("coupon: reserve rejects a second use (buy or renewal)",
+      not bot.reserve_coupon("SAVE20", 1001, "ref-buy-1", 20.0), "")
+check("coupon: validate_coupon has NO is_renew parameter (reuse was reverted)",
+      "is_renew" not in str(bot.validate_coupon.__code__.co_varnames), "")
+check("coupon: reserve_coupon has NO is_renew parameter (reuse was reverted)",
+      "is_renew" not in str(bot.reserve_coupon.__code__.co_varnames), "")
+# The renewal price still stacks coupon + renew discount (control: a
+# bought sub renewed once, 30 GB / 1m, base 15,000/GB = 450,000 T).
+(TMP / "orders.json").write_text(json.dumps({
+    "B1": {"id": "B1", "user_id": 1001, "username": "alice", "type": "buy",
+           "gb": 30, "months": 1, "status": "approved",
+           "panel_username": "u_buy1", "created_at": now - 86400},
+    "R2": {"id": "R2", "user_id": 1001, "username": "alice", "type": "renew",
+           "gb": 30, "months": 1, "status": "approved",
+           "target_username": "u_buy1", "panel_username": "u_buy1",
+           "created_at": now - 3600},
+}), encoding="utf-8")
+import_fixtures("orders.json")
+(TMP / "settings.json").write_text(json.dumps({
+    "base_price_per_gb": 15000, "renew_discount_pct": 10.0,
+    "global_discount_pct": 0.0,
+}), encoding="utf-8")
+import_fixtures("settings.json")
+_p3 = bot.calc_price(30, 1, env={}, is_renew=True, coupon_pct=20.0,
+                    user_id=1001, renew_username="u_buy1")
+check("coupon: renewal price stacks 20% coupon + 10% renew discount (450,000 -> 315,000 T)",
+      _p3["total_toman"] == 315000 and _p3["discount_pct"] == 10 and _p3["coupon_pct"] == 20.0,
+      str(_p3))
+# External-sub renewal: the user owns NO order for the sub in this bot,
+# so no renew discount — but a FRESH coupon applies (450,000 -> 360,000 T).
+_p4 = bot.calc_price(30, 1, env={}, is_renew=True, coupon_pct=20.0,
+                    user_id=1002, renew_username="ext_user")
+check("coupon: external-sub renewal gets the coupon but no renew discount (450,000 -> 360,000 T)",
+      _p4["total_toman"] == 360000 and _p4["discount_pct"] == 0 and _p4["coupon_pct"] == 20.0,
+      str(_p4))
+check("coupon: a fresh user CAN use a fresh code for an external-sub renewal",
+      bot.validate_coupon("FRESH20", 1002)[0], "")
+# MiniApp calc for the external renewal by link applies the coupon too.
+_orig_pr = bot.panel_request
+bot.panel_request = lambda e, path, method="GET", body=None: {
+    "username": "ext_user", "status": "active", "data_limit": 50 * 1024**3,
+    "used_traffic": 10 * 1024**3, "expire": now + 20 * 86400,
+    "subscription_url": "https://panel.example/sub/ext_user"}
+_st, _r = post_as("/vpnapp/api/calc",
+                  {"gb": 30, "months": 1, "is_renew": True,
+                   "renew_link": "https://panel.example/sub/ext_user",
+                   "coupon": "FRESH20"}, "real-token-123", 1002)
+check("coupon: MiniApp calc for external renewal by link applies the coupon (360,000 T)",
+      _st == 200 and _r.get("total_toman") == 360000 and _r.get("coupon_pct") == 20.0,
+      f"{_st} {_r}")
+bot.panel_request = _orig_pr
 
 bot.send_message = _parity_orig_send
 bot.edit_message = _parity_orig_edit

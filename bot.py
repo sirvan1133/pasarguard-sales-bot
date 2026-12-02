@@ -467,9 +467,11 @@ def main_keyboard(user_id: int, env: dict[str, str]) -> dict:
         [{"text": BTN_REFERRAL}, {"text": BTN_SUPPORT}],
         [{"text": trial_button_label(user_id, env)}, {"text": BTN_RESELLER}],
         [{"text": BTN_CHECK}],
-        [{"text": BTN_WINNERS}],
     ])
     if user_id in get_admin_ids(env):
+        # The daily-draw winners list is admin-only (each admin sees only
+        # this bot's own winners, from this bot's gift orders).
+        rows.append([{"text": BTN_WINNERS}])
         rows.append([{"text": BTN_ADMIN}])
     return {"keyboard": rows, "resize_keyboard": True, "is_persistent": True}
 
@@ -515,10 +517,12 @@ def build_home_inline_keyboard(user_id: int, env: dict[str, str]) -> dict:
             {"text": trial_button_label(user_id, env), "callback_data": "home:trial"},
             {"text": "📊 استعلام اشتراک", "callback_data": "home:check"},
         ],
-        [{"text": "🎲 برندگان قرعه‌کشی", "callback_data": "home:winners"}],
         [{"text": res_lbl, "callback_data": "res_panel", "style": "danger"}],
     ])
     if user_id in get_admin_ids(env):
+        # The daily-draw winners list is admin-only (each admin sees only
+        # this bot's own winners, from this bot's gift orders).
+        rows.append([{"text": "🎲 برندگان قرعه‌کشی", "callback_data": "home:winners"}])
         adm_lbl = "👑 پنل ادمین (نمایشی)" if is_demo_mode(env) else "👑 پنل ادمین"
         rows.append([{"text": adm_lbl, "callback_data": "adm_open", "style": "primary"}])
     if get_default_purchase_alias(user_id):
@@ -5757,6 +5761,9 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
 
     if t in (BTN_WINNERS, "/winners"):
         user_states.pop(user_id, None)
+        if user_id not in get_admin_ids(env):
+            send_message(token, chat_id, "❌ دسترسی ندارید.", env=env, user_id=user_id)
+            return
         send_message(token, chat_id, gift_winners_text(env), env=env, user_id=user_id)
         return
 
@@ -6828,6 +6835,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         return
 
     if data.startswith("home:") or data == "adm_open":
+        if data == "home:winners" and user_id not in get_admin_ids(env):
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "❌ دسترسی ندارید.", "show_alert": True})
+            return
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         cmd_map = {
             "home:buy": BTN_BUY,
