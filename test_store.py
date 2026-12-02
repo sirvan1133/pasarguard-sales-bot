@@ -316,6 +316,34 @@ check("backup zip includes the idempotency keys (24h replay window)",
       captured.get("idempotency") == {"1:key-abc": {"created_at": 1796150000, "status": "done", "result": {"order_id": "X1"}}},
       str(captured.get("idempotency")))
 
+# S5: the backup ZIP must not carry panel credentials. settings.json is
+# still backed up (prices, trial, ...) but panel_pass / panel_user /
+# backup_bot_token are stripped; a restore needs them re-entered.
+(D10 / "settings.json").write_text(json.dumps({
+    "trial_hours": 1, "panel_url": "https://panel.example:8443",
+    "panel_user": "paneladmin", "panel_pass": "SECRET-PANEL-PASS",
+    "backup_bot_token": "123456:SECRET-BACKUP-TOKEN",
+}), encoding="utf-8")
+store.get_store(D10).import_file(D10 / "settings.json")
+
+
+def _fake_send_s5(token, chat_id, file_path, caption="", **kw):
+    with zipfile.ZipFile(file_path) as zf:
+        captured["settings"] = json.loads(zf.read("settings.json"))
+    return {"ok": True}
+
+
+bot.tg_send_document = _fake_send_s5
+sent = bot.send_backup_zip("real-token-123", env)
+_s5 = captured.get("settings", {})
+check("S5 backup settings.json drops panel_pass", "panel_pass" not in _s5, str(_s5))
+check("S5 backup settings.json drops panel_user", "panel_user" not in _s5, str(_s5))
+check("S5 backup settings.json drops backup_bot_token", "backup_bot_token" not in _s5, str(_s5))
+check("S5 backup settings.json keeps non-secret settings",
+      _s5.get("trial_hours") == 1 and _s5.get("panel_url") == "https://panel.example:8443", str(_s5))
+check("S5 no secret value leaks into the backup blob",
+      "SECRET-PANEL-PASS" not in json.dumps(_s5) and "SECRET-BACKUP-TOKEN" not in json.dumps(_s5))
+
 # --- 11. stale JSON with a fresh mtime never reverts store data ---
 # (reproduces the reported bug: balance 100 -> 500 in the store, then an
 # old users.json with a new mtime is dropped in the folder)

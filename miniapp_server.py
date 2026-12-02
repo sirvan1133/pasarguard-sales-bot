@@ -1188,6 +1188,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "card_instant_mode": str(cfg.get("card_instant_mode", "all")),
                         "trusted_min_orders": bot._safe_int(cfg.get("trusted_min_orders"), 1),
                         "max_pending_orders": bot._safe_int(cfg.get("max_pending_orders"), 2),
+                        "topup_max_toman": bot._safe_int(cfg.get("topup_max_toman"), 10_000_000),
                         "pending_alert_minutes": bot._safe_int(cfg.get("pending_alert_minutes"), 30),
                         "reseller_price_per_gb": bot._safe_int(cfg.get("reseller_price_per_gb"), 5000),
                         "reseller_min_gb": bot._safe_int(cfg.get("reseller_min_gb"), 500),
@@ -1200,10 +1201,14 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "backup_enabled": bool(cfg.get("backup_enabled", True)),
                         "backup_interval_hours": bot._safe_int(cfg.get("backup_interval_hours"), 24),
                         "backup_chat_id": str(cfg.get("backup_chat_id", "")),
-                        "backup_bot_token": str(cfg.get("backup_bot_token", "")),
+                        # S4: panel_pass and backup_bot_token are secrets and
+                        # are NEVER sent to the browser. The admin form shows
+                        # them empty; the save endpoint keeps the stored value
+                        # when they are submitted empty (see below).
+                        "backup_bot_token": "",
                         "panel_url": str(cfg.get("panel_url", "")),
                         "panel_user": str(cfg.get("panel_user", "")),
-                        "panel_pass": str(cfg.get("panel_pass", "")),
+                        "panel_pass": "",
                         "group_id": bot._safe_int(cfg.get("group_id"), 1),
                         "trial_sub_domain": str(cfg.get("trial_sub_domain", "")),
                     },
@@ -1558,6 +1563,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "trial_gb": (0, 10000), "trial_hours": (1, 24 * 30),
                     "trial_cooldown_days": (0, 365), "reminder_days": (0, 30),
                     "reminder_pct": (0, 100), "max_pending_orders": (1, 50),
+                    "topup_max_toman": (100000, 100_000_000),
                     "pending_alert_minutes": (0, 1440), "reseller_price_per_gb": (100, 10_000_000),
                     "reseller_min_gb": (1, 100000), "reseller_max_gb_per_acc": (1, 10000),
                     "reseller_max_months": (1, 12), "backup_interval_hours": (1, 720),
@@ -1603,6 +1609,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         patch[k] = bool(body[k])
                 for k in str_fields:
                     if k in body:
+                        # S4: the bootstrap never sends panel_pass /
+                        # backup_bot_token, so the form submits them empty
+                        # unless the admin typed a new value. An empty value
+                        # means "keep the stored secret", never "clear it".
+                        if k in ("panel_pass", "backup_bot_token") and not str(body[k]).strip():
+                            continue
                         patch[k] = str(body[k]).strip()
                 if "gb_options" in body:
                     opts = [int(x.strip()) for x in str(body["gb_options"]).split(",") if x.strip().isdigit() and int(x.strip()) > 0]
@@ -2252,6 +2264,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 amount = int(body.get("amount") or 0)
                 if amount < 10000:
                     return self._send_json(400, {"error": "حداقل شارژ ۱۰٬۰۰۰ تومان است"})
+                # S8: a top-up ceiling (admin-settable, default 10,000,000 T)
+                # so a fat-fingered or abusive amount is refused up front.
+                max_topup = bot._safe_int(bot.get_settings(env).get("topup_max_toman"), 10_000_000)
+                if amount > max_topup:
+                    return self._send_json(400, {"error": f"حداکثر شارژ {max_topup:,} تومان است"})
                 rate = _safe_usdt_rate() if method == "usdt" else 0
                 if method == "usdt" and rate is None:
                     return self._send_json(503, {"error": "نرخ لحظه‌ای تتر در دسترس نیست؛ لطفاً دقایقی دیگر تلاش کنید"})
@@ -2711,6 +2728,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         if path == "/vpnapp/api/topup_submit":
             import base64, re
             amt = max(10000, int(body.get("amount") or 0))
+            # S8: same ceiling as payment_quote (defense in depth: the quote
+            # must match amt, so a quote above the cap could otherwise be
+            # submitted).
+            max_topup = bot._safe_int(bot.get_settings(env).get("topup_max_toman"), 10_000_000)
+            if amt > max_topup:
+                return self._send_json(400, {"error": f"حداکثر شارژ {max_topup:,} تومان است"})
             method = str(body.get("method") or "card")
             if method not in ("card", "usdt"):
                 return self._send_json(400, {"error": "روش پرداخت نامعتبر است"})

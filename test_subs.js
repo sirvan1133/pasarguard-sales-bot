@@ -321,5 +321,14 @@ check('date and time are separate coloured boxes',
   && html.includes('box-shadow: inset 0 0 0 1px rgba(251,191,36,.45);')
   && html.includes('.ledger-amount { white-space: nowrap; display: block; }'));
 
+// --- S4/S8: admin settings form ---
+check('S4 secret fields tell the admin an empty value keeps the stored secret',
+  html.includes('برای تغییر، توکن جدید وارد کنید؛ خالی بگذارید تا مقدار فعلی حفظ شود.')
+  && html.includes('رمز پنل برای تغییر وارد می‌شود؛ خالی بگذارید تا رمز فعلی حفظ شود.'));
+check('S8 top-up ceiling is an admin setting in the form',
+  html.includes('id="adm_topup_max_toman"')
+  && html.includes('سقف شارژ کیف پول (تومان)')
+  && html.includes("'max_pending_orders','topup_max_toman','pending_alert_minutes'"));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

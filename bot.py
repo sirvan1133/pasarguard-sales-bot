@@ -3124,6 +3124,23 @@ def check_force_join(token: str, env: dict[str, str], chat_id: int, user_id: int
     return False
 
 
+# S5: panel credentials must never leave the server inside a backup.
+# settings.json holds panel_user / panel_pass / backup_bot_token; the backup
+# ZIP is sent over Telegram every hour, so those keys are stripped from
+# every settings.json written to it (main dir and tenants). A restore
+# therefore needs the panel credentials re-entered afterwards — the
+# non-secret settings (prices, trial, ...) are kept, so nothing else is
+# lost.
+BACKUP_REDACTED_SETTINGS_KEYS = ("panel_pass", "panel_user", "backup_bot_token")
+
+
+def _redact_settings_for_backup(settings: dict) -> dict:
+    redacted = dict(settings or {})
+    for key in BACKUP_REDACTED_SETTINGS_KEYS:
+        redacted.pop(key, None)
+    return redacted
+
+
 def send_backup_zip(token: str, env: dict[str, str], targets: set[int] | None = None, use_backup_bot: bool = False) -> int:
     cfg = get_settings(env)
     bkp_tok = str(cfg.get("backup_bot_token") or "").strip() if use_backup_bot else ""
@@ -3155,6 +3172,8 @@ def send_backup_zip(token: str, env: dict[str, str], targets: set[int] | None = 
                 docs = s.load_all()
                 for name in names:
                     data = docs.get(name, {})
+                    if name == "settings.json":
+                        data = _redact_settings_for_backup(data)
                     if data or (directory / name).exists():
                         zf.writestr(prefix + name, json.dumps(data, ensure_ascii=False, indent=2))
                 return True
@@ -3169,11 +3188,23 @@ def send_backup_zip(token: str, env: dict[str, str], targets: set[int] | None = 
                             if path.exists():
                                 zf.write(path, arcname=str(path.relative_to(DATA_DIR)))
 
+            def add_plain_file(path: Path, arcname: str) -> None:
+                """Write one JSON file into the zip, redacting panel
+                credentials when it is a settings.json (S5)."""
+                if path.name == "settings.json":
+                    try:
+                        data = _redact_settings_for_backup(json.loads(path.read_text(encoding="utf-8")))
+                    except Exception:
+                        data = {}
+                    zf.writestr(arcname, json.dumps(data, ensure_ascii=False, indent=2))
+                else:
+                    zf.write(path, arcname=arcname)
+
             main_names = [p.name for p in files if p not in (USERS_PATH, LEDGER_PATH)]
             if not add_store_docs(DATA_DIR, main_names):
                 for p in files:
                     if p not in (USERS_PATH, LEDGER_PATH) and p.exists():
-                        zf.write(p, arcname=p.name)
+                        add_plain_file(p, p.name)
             add_wallet_pair(DATA_DIR)
             if TENANTS_DIR.exists():
                 tenant_files = list(TENANTS_DIR.rglob("*.json"))
@@ -3188,7 +3219,7 @@ def send_backup_zip(token: str, env: dict[str, str], targets: set[int] | None = 
                     if not add_store_docs(directory, others, prefix):
                         for p in tenant_files:
                             if p.parent == directory and p.name not in ("users.json", "ledger.json"):
-                                zf.write(p, arcname=str(p.relative_to(DATA_DIR)))
+                                add_plain_file(p, str(p.relative_to(DATA_DIR)))
         now_tehran = _fmt_jalali_dt(datetime.now(timezone.utc) + timedelta(hours=3, minutes=30))
         caption = f"🗄 <b>بکاپ خودکار دیتابیس ربات</b>\n🕒 {now_tehran}"
         for adm_id in targets:
@@ -4139,6 +4170,11 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
             orders[order_id]["credited_revenue_owner"] = (
                 rev_owner if rev_owner and str(order["user_id"]) != str(rev_owner) else 0
             )
+            # S3: the sales-wallet revenue step for this top-up is done
+            # (credited above, or not applicable when there is no revenue
+            # owner / the buyer is the owner). recover_crediting_topups
+            # relies on this marker for normally fulfilled orders.
+            orders[order_id]["revenue_done"] = True
             save_json(ORDERS_PATH, orders)
         try:
             send_message(
@@ -7690,7 +7726,76 @@ def reverse_rejected_topup(env: dict[str, str], order_id: str, orders: dict, tok
     return _finalize_rejected_topup(order_id, orders)
 
 
+def recover_crediting_topups(token: str, env: dict[str, str]) -> None:
+    """Complete top-up orders stranded in "crediting" (S3).
+
+    fulfill_approved_order sets a top-up to "crediting", credits the user's
+    wallet, credits the sales wallet, then marks the order approved. If the
+    bot dies between the wallet credit and the final save, the order stays
+    "crediting" forever: no re-credit, no approval, no admin revenue. This
+    sweep finishes such orders. Both credits are idempotent on re-run:
+    - the user wallet credit is keyed by operation_id "topup-credit:<oid>"
+      (adjust_wallet_balance refuses a duplicate), and
+    - the sales credit is skipped when the sales ledger already holds an
+      entry for this order (its note carries #<oid>).
+    A non-topup order stuck in "crediting" is left alone and logged: only
+    top-ups ever enter that state, so anything else needs a human.
+    """
+    with orders_lock:
+        orders = load_json(ORDERS_PATH)
+        stuck = [oid for oid, o in orders.items() if o.get("status") == "crediting"]
+    for oid in stuck:
+        try:
+            with orders_lock:
+                orders = load_json(ORDERS_PATH)
+                order = orders.get(oid)
+                if not order or order.get("status") != "crediting":
+                    continue
+                if order.get("type") != "topup":
+                    log.warning("Non-topup order %s stuck in crediting; needs manual review", oid)
+                    continue
+                amt = int(order.get("total_toman") or 0)
+                uid = int(order.get("user_id") or 0)
+            if amt <= 0 or uid <= 0:
+                log.warning("Crediting top-up %s has no usable amount/user; needs manual review", oid)
+                continue
+            # Idempotent: a no-op when the wallet was already credited.
+            _, new_bal = adjust_wallet_balance(
+                uid, amt, note=f"شارژ کیف پول #{oid}", operation_id=f"topup-credit:{oid}")
+            rev_owner = get_revenue_owner_uid(env)
+            if rev_owner and str(uid) != str(rev_owner):
+                # Skip when the sales ledger already holds this order's credit.
+                sales_entries = load_json(LEDGER_PATH).get(f"sales_{rev_owner}", [])
+                if not any(f"#{oid}" in str(e.get("note") or "") for e in sales_entries):
+                    get_sales_wallet_balance(rev_owner, initialize=True)
+                    add_sales_wallet_balance(
+                        rev_owner, amt,
+                        note=f"شارژ کاربر/زیردست {uid} (#{oid})",
+                        exclude_order_id=oid)
+            with orders_lock:
+                orders = load_json(ORDERS_PATH)
+                order = orders.get(oid)
+                if not order or order.get("status") != "crediting":
+                    continue
+                order["status"] = "approved"
+                order["credited_at"] = int(time.time())
+                order["credited_revenue_owner"] = (
+                    rev_owner if rev_owner and str(uid) != str(rev_owner) else 0
+                )
+                order["revenue_done"] = True
+                save_json(ORDERS_PATH, orders)
+            try:
+                send_message(token, uid, wallet_topup_message(amt, new_bal), env=env, user_id=uid)
+            except Exception:
+                pass
+            log.warning("Recovered stranded crediting top-up %s (%s T)", oid, amt)
+        except Exception:
+            log.exception("Could not recover crediting top-up %s", oid)
+
+
 def retry_rejected_topups(token: str, env: dict[str, str]) -> None:
+    # S3: stranded top-up credits are recovered here (runs every 60s).
+    recover_crediting_topups(token, env)
     with orders_lock:
         orders = load_json(ORDERS_PATH)
         for oid, entry in orders.items():

@@ -1048,6 +1048,9 @@
           <div style="flex:1"><label>⏳ سقف معلق:</label><input id="adm_max_pending_orders" type="number" /><div class="muted" style="font-size:10.5px;margin-top:2px">حداکثر سفارش بررسی‌نشده همزمان هر کاربر</div></div>
           <div style="flex:1"><label>هشدار معوق (دقیقه):</label><input id="adm_pending_alert_minutes" type="number" /><div class="muted" style="font-size:10.5px;margin-top:2px">ارسال یادآور به ادمین پس از این مدت</div></div>
         </div>
+        <label>💰 سقف شارژ کیف پول (تومان):</label>
+        <input id="adm_topup_max_toman" type="number" />
+        <div class="muted" style="font-size:11px;margin-top:2px">حداکثر مبلغ هر شارژ کیف پول از مینی‌اپ؛ بیشتر از این رد می‌شود (پیش‌فرض ۱۰٬۰۰۰٬۰۰۰).</div>
 
         <div class="btn-row">
           <div style="flex:1"><label>💼 قیمت گیگ نماینده:</label><input id="adm_reseller_price_per_gb" type="text" inputmode="numeric" dir="ltr" oninput="formatPriceInput(this)" /></div>
@@ -1069,6 +1072,7 @@
         </div>
         <label>🤖 توکن ربات بکاپ (اختیاری):</label>
         <input id="adm_backup_bot_token" dir="ltr" placeholder="123456:ABC..." />
+        <div class="muted" style="font-size:11px;margin-top:2px">برای تغییر، توکن جدید وارد کنید؛ خالی بگذارید تا مقدار فعلی حفظ شود.</div>
         <div data-master-only>
         <label>🌐 آدرس پنل (PasarGuard):</label>
         <input id="adm_panel_url" dir="ltr" placeholder="https://..." />
@@ -1076,6 +1080,7 @@
           <div style="flex:1"><label>👤 یوزر پنل:</label><input id="adm_panel_user" dir="ltr" /></div>
           <div style="flex:1"><label>🔑 رمز پنل:</label><input id="adm_panel_pass" type="password" dir="ltr" /></div>
         </div>
+        <div class="muted" style="font-size:11px;margin-top:2px">رمز پنل برای تغییر وارد می‌شود؛ خالی بگذارید تا رمز فعلی حفظ شود.</div>
         <label>👥 آیدی گروه پنل:</label>
         <input id="adm_group_id" type="number" dir="ltr" />
         <div class="muted" style="font-size:11px;margin-top:2px">آیدی گروه پیش‌فرض در پنل PasarGuard که کاربران جدید در آن ساخته می‌شوند (معمولاً 1).</div>
@@ -2820,7 +2825,7 @@
       if (ircEl) ircEl.innerText = ((adm.inactive_resellers || []).length).toLocaleString();
       document.querySelectorAll("[data-master-only]").forEach(el => { el.hidden = !!adm.is_tenant; });
       const s = adm.settings || {};
-      const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','reseller_max_months','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'];
+      const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','topup_max_toman','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','reseller_max_months','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'];
       numIds.forEach(k => {
         const el = document.getElementById('adm_' + k);
         if (el && s[k] !== undefined) {
@@ -3455,7 +3460,7 @@
     async function saveAdminSettings() {
       try {
         const payload = {};
-        ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','reseller_max_months','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'].forEach(k => {
+        ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','gb_options','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','topup_max_toman','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','reseller_max_months','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'].forEach(k => {
           const el = document.getElementById('adm_' + k);
           if (el) payload[k] = (k === 'base_price_per_gb' || k === 'reseller_price_per_gb') ? parseNumInput(el) : el.value;
         });

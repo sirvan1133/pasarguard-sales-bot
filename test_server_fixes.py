@@ -827,5 +827,163 @@ check("failed fetch aborts the update before touching anything",
       and not (S1_APP / ".installed-commit").exists())
 os.environ["BOT_DATA_DIR"] = str(TMP)
 
+# --- S3: stranded top-up credits are recovered (no double-credit) ---
+print("-- S3 crediting recovery")
+_s3_env = {"BOT_TOKEN": "real-token-123", "ADMIN_IDS": "111"}
+(TMP / "users.json").write_text(json.dumps({
+    "222": {"balance_toman": 1000, "trial_used": True, "username": "buyer"},
+    "111": {"balance_toman": 0, "trial_used": True, "username": "admin"},
+}), encoding="utf-8")
+(TMP / "orders.json").write_text(json.dumps({
+    # W1: crash before any credit. W2: crash after the user wallet credit.
+    # W3: crash after both credits. B1: non-topup stuck in crediting.
+    "W1AAAAAA": {"id": "W1AAAAAA", "type": "topup", "user_id": 222, "total_toman": 50000,
+                 "status": "crediting", "created_at": 1796000000},
+    "W2AAAAAA": {"id": "W2AAAAAA", "type": "topup", "user_id": 222, "total_toman": 50000,
+                 "status": "crediting", "created_at": 1796000000},
+    "W3AAAAAA": {"id": "W3AAAAAA", "type": "topup", "user_id": 222, "total_toman": 50000,
+                 "status": "crediting", "created_at": 1796000000},
+    "B1AAAAAA": {"id": "B1AAAAAA", "type": "buy", "user_id": 222, "total_toman": 100000,
+                 "status": "crediting", "created_at": 1796000000},
+}), encoding="utf-8")
+(TMP / "ledger.json").write_text("{}", encoding="utf-8")
+import_fixtures("users.json", "orders.json", "ledger.json")
+# W2: user wallet already credited (operation_id recorded).
+bot.adjust_wallet_balance(222, 50000, note="شارژ کیف پول #W2AAAAAA", operation_id="topup-credit:W2AAAAAA")
+# W3: both wallets already credited.
+bot.adjust_wallet_balance(222, 50000, note="شارژ کیف پول #W3AAAAAA", operation_id="topup-credit:W3AAAAAA")
+bot.get_sales_wallet_balance(111, initialize=True)
+bot.add_sales_wallet_balance(111, 50000, note="شارژ کاربر/زیردست 222 (#W3AAAAAA)", exclude_order_id="W3AAAAAA")
+_s3_sent = []
+_s3_orig_send = bot.send_message
+bot.send_message = lambda token, chat_id, text, **kw: _s3_sent.append((chat_id, text))
+try:
+    bot.recover_crediting_topups("real-token-123", _s3_env)
+finally:
+    bot.send_message = _s3_orig_send
+_s3_orders = bot.load_json(TMP / "orders.json")
+_s3_users = bot.load_json(TMP / "users.json")
+_s3_ledger = bot.load_json(TMP / "ledger.json")
+check("S3 window 1 (nothing credited) is approved",
+      _s3_orders["W1AAAAAA"]["status"] == "approved")
+check("S3 window 2 (wallet credited) is approved",
+      _s3_orders["W2AAAAAA"]["status"] == "approved")
+check("S3 window 3 (both credited) is approved",
+      _s3_orders["W3AAAAAA"]["status"] == "approved")
+check("S3 user wallet credited exactly once per order (3 x 50k)",
+      int(_s3_users["222"].get("balance_toman") or 0) == 1000 + 3 * 50000,
+      str(_s3_users["222"].get("balance_toman")))
+check("S3 sales wallet credited exactly once per order (3 x 50k)",
+      int(_s3_users["111"].get("sales_balance_toman") or 0) == 3 * 50000,
+      str(_s3_users["111"].get("sales_balance_toman")))
+check("S3 recovered orders carry revenue_done",
+      all(_s3_orders[o].get("revenue_done") is True for o in ("W1AAAAAA", "W2AAAAAA", "W3AAAAAA")))
+check("S3 each order has exactly one user-ledger credit op",
+      all(sum(1 for e in _s3_ledger.get("222", []) if e.get("operation_id") == f"topup-credit:{o}") == 1
+          for o in ("W1AAAAAA", "W2AAAAAA", "W3AAAAAA")))
+check("S3 each order has exactly one sales-ledger entry",
+      all(sum(1 for e in _s3_ledger.get("sales_111", []) if f"#{o}" in str(e.get("note") or "")) == 1
+          for o in ("W1AAAAAA", "W2AAAAAA", "W3AAAAAA")))
+check("S3 non-topup order in crediting is left alone",
+      _s3_orders["B1AAAAAA"]["status"] == "crediting")
+check("S3 recovery notifies each recovered owner",
+      len([c for c, _ in _s3_sent if c == 222]) == 3, str(_s3_sent))
+# Second run is a no-op.
+bot.recover_crediting_topups("real-token-123", _s3_env)
+check("S3 second recovery run changes nothing",
+      int(bot.load_json(TMP / "users.json")["222"].get("balance_toman") or 0) == 1000 + 3 * 50000
+      and int(bot.load_json(TMP / "users.json")["111"].get("sales_balance_toman") or 0) == 3 * 50000)
+
+# --- S4: panel secrets never reach the browser, and an empty save keeps them ---
+print("-- S4 bootstrap hides panel secrets")
+(TMP / "settings.json").write_text(json.dumps({
+    "trial_hours": 1, "panel_url": "https://panel.example:8443",
+    "panel_user": "paneladmin", "panel_pass": "SECRET-PANEL-PASS",
+    "backup_bot_token": "123456:SECRET-BACKUP-TOKEN",
+}), encoding="utf-8")
+import_fixtures("settings.json")
+_stale_panel = bot.panel_request
+bot.panel_request = lambda *a, **k: {"status": "ok", "users": []}
+try:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port2}/vpnapp/api/bootstrap",
+        headers={"X-Tg-Init-Data": make_init_data("real-token-123", 111)}, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            _s4_st, _s4_body = resp.status, json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        _s4_st, _s4_body = e.code, json.loads(e.read())
+finally:
+    bot.panel_request = _stale_panel
+_s4_settings = ((_s4_body.get("admin_data") or {}).get("settings") or {})
+check("S4 bootstrap returns admin settings", _s4_st == 200 and bool(_s4_settings), f"{_s4_st}")
+check("S4 bootstrap panel_pass is empty (never the real secret)",
+      _s4_settings.get("panel_pass") == "", str(_s4_settings.get("panel_pass")))
+check("S4 bootstrap backup_bot_token is empty (never the real secret)",
+      _s4_settings.get("backup_bot_token") == "", str(_s4_settings.get("backup_bot_token")))
+check("S4 bootstrap still serves the non-secret panel_user",
+      _s4_settings.get("panel_user") == "paneladmin", str(_s4_settings.get("panel_user")))
+# Saving the form with the secrets left empty must NOT wipe them.
+st, r = post_as("/vpnapp/api/admin/save_settings",
+                {"trial_hours": 2, "panel_pass": "", "backup_bot_token": ""},
+                "real-token-123", 111)
+_s4_after = bot.load_json(TMP / "settings.json")
+check("S4 empty secret fields are kept on save",
+      _s4_after.get("panel_pass") == "SECRET-PANEL-PASS"
+      and _s4_after.get("backup_bot_token") == "123456:SECRET-BACKUP-TOKEN", f"{st} {r} {_s4_after}")
+check("S4 other settings still save alongside empty secrets",
+      _s4_after.get("trial_hours") == 2, str(_s4_after.get("trial_hours")))
+# Typing a new secret DOES update it.
+st, r = post_as("/vpnapp/api/admin/save_settings",
+                {"panel_pass": "NEW-PANEL-PASS"}, "real-token-123", 111)
+check("S4 a typed panel_pass is saved",
+      bot.load_json(TMP / "settings.json").get("panel_pass") == "NEW-PANEL-PASS", f"{st} {r}")
+st, r = post_as("/vpnapp/api/admin/save_settings",
+                {"backup_bot_token": "999:NEW-TOKEN"}, "real-token-123", 111)
+check("S4 a typed backup_bot_token is saved",
+      bot.load_json(TMP / "settings.json").get("backup_bot_token") == "999:NEW-TOKEN", f"{st} {r}")
+# Restore the fixture secrets for the S5/S8 checks below.
+(TMP / "settings.json").write_text(json.dumps({
+    "trial_hours": 1, "panel_url": "https://panel.example:8443",
+    "panel_user": "paneladmin", "panel_pass": "SECRET-PANEL-PASS",
+    "backup_bot_token": "123456:SECRET-BACKUP-TOKEN",
+}), encoding="utf-8")
+import_fixtures("settings.json")
+
+# --- S8: MiniApp top-up has an upper cap (default 10,000,000 T) ---
+print("-- S8 top-up ceiling")
+st, r = post_as("/vpnapp/api/payment_quote",
+                {"kind": "topup", "method": "card", "amount": 20000000},
+                "real-token-123", 222)
+check("S8 top-up quote above the cap is refused",
+      st == 400 and "حداکثر" in str(r.get("error") or ""), f"{st} {r}")
+st, r = post_as("/vpnapp/api/payment_quote",
+                {"kind": "topup", "method": "card", "amount": 5000000},
+                "real-token-123", 222)
+check("S8 top-up quote at/below the cap is accepted", st == 200, f"{st} {r}")
+st, r = post_as("/vpnapp/api/topup_submit",
+                {"amount": 20000000, "method": "card", "quote_id": "NOPE"},
+                "real-token-123", 222)
+check("S8 top-up submit above the cap is refused before the quote check",
+      st == 400 and "حداکثر" in str(r.get("error") or ""), f"{st} {r}")
+# The cap is admin-settable: lower it and the ceiling moves with it.
+st, r = post_as("/vpnapp/api/admin/save_settings",
+                {"topup_max_toman": 1000000}, "real-token-123", 111)
+check("S8 admin can lower the cap", st == 200, f"{st} {r}")
+st, r = post_as("/vpnapp/api/payment_quote",
+                {"kind": "topup", "method": "card", "amount": 2000000},
+                "real-token-123", 222)
+check("S8 lowered cap refuses 2,000,000", st == 400, f"{st} {r}")
+st, r = post_as("/vpnapp/api/payment_quote",
+                {"kind": "topup", "method": "card", "amount": 500000},
+                "real-token-123", 222)
+check("S8 lowered cap still accepts 500,000", st == 200, f"{st} {r}")
+# A cap outside the allowed range is rejected, not stored.
+st, r = post_as("/vpnapp/api/admin/save_settings",
+                {"topup_max_toman": 500}, "real-token-123", 111)
+check("S8 absurd cap value is rejected",
+      st == 400 and bot.load_json(TMP / "settings.json").get("topup_max_toman") == 1000000,
+      f"{st} {r}")
+
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL SERVER-FIX TESTS PASSED")
 sys.exit(1 if FAILED else 0)
