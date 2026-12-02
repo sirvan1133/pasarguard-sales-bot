@@ -51,9 +51,9 @@
     }
     .brand { display: flex; align-items: stretch; gap: 8px; flex: 1; min-width: 0; }
     .avatar {
-      width: 80px; height: auto; align-self: stretch; border-radius: 18px;
+      width: 56px; height: auto; align-self: stretch; border-radius: 14px;
       background: var(--accent);
-      display: grid; place-items: center; font-weight: 800; font-size: 30px;
+      display: grid; place-items: center; font-weight: 800; font-size: 20px;
       overflow: hidden; position: relative; flex: none;
       transition: opacity .25s ease;
     }
@@ -101,12 +101,21 @@
     }
     .id-box .id-line:active { transform: scale(.97); background: rgba(251,191,36,.15); }
     .id-box .copy-ico { flex: none; }
+    /* Small Latin labels next to the values (20% smaller than the value:
+       .8em of the 11.5px line). The value and its label share one row. */
+    .id-box .id-text { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+    .id-box .id-tag { font-size: .8em; font-weight: 700; color: var(--muted); letter-spacing: .05em; }
     #uUsernameHandle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    /* Fixed-width balance: its content changing must never push the
+       name/ID sideways. Over-long amounts truncate with an ellipsis. */
     .pill-bal {
+      width: 108px; flex: none;
       text-align: left; color: var(--text);
       padding: 0;
       font-size: 12px; font-weight: 800; white-space: nowrap;
+      overflow: hidden;
     }
+    .pill-bal #topBalAmt { display: block; overflow: hidden; text-overflow: ellipsis; }
     .pill-bal::before {
       content: 'موجودی'; display: block; font-size: 10px; font-weight: 500; color: var(--muted);
     }
@@ -679,12 +688,12 @@
         <div class="user-meta">
           <div class="id-box" dir="ltr">
             <h1 id="uName">در حال بارگذاری...</h1>
-            <span id="uUsernameCopy" class="id-line" onclick="copyUsername()" hidden><bdi dir="ltr" id="uUsernameHandle">@...</bdi><span class="copy-ico">📋</span></span>
-            <span id="uIdCopy" class="id-line" onclick="copyUid()"><span class="id-text">🆔 <bdi dir="ltr" id="uIdNum">...</bdi></span><span class="copy-ico">📋</span></span>
+            <span id="uUsernameCopy" class="id-line" onclick="copyUsername()" hidden><span class="id-text"><span class="id-tag">USER</span> <bdi dir="ltr" id="uUsernameHandle">@...</bdi></span><span class="copy-ico">📋</span></span>
+            <span id="uIdCopy" class="id-line" onclick="copyUid()"><span class="id-text"><span class="id-tag">ID</span> <bdi dir="ltr" id="uIdNum">...</bdi></span><span class="copy-ico">📋</span></span>
           </div>
         </div>
       </div>
-      <div class="pill-bal" id="topBal">0 تومان</div>
+      <div class="pill-bal" id="topBal"><span id="topBalAmt">0 تومان</span></div>
     </div>
 
     <div id="blockedBanner" class="card" style="display:none;background:rgba(239,68,68,0.14);border-color:rgba(239,68,68,0.55)">
@@ -1544,7 +1553,7 @@
         topUsername.title = d.user.username ? `@${d.user.username}` : '';
         document.getElementById('uIdNum').textContent = String(d.user.id);
         const balStr = `${(d.user.balance || 0).toLocaleString()} تومان`;
-        document.getElementById('topBal').innerText = balStr;
+        document.getElementById('topBalAmt').innerText = balStr;
         document.getElementById('homeBal').innerText = `${(d.user.balance || 0).toLocaleString()} ت`;
         document.getElementById('walletBalBig').innerText = balStr;
         const balanceColor = walletBalanceColor(d.user.balance);

@@ -149,6 +149,17 @@ check('home topbar identity is frameless: plain text lines, no box, no divider',
 check('home topbar balance is plain text too (no pill frame)',
   html.includes('.pill-bal {') && !html.includes('.pill-bal {\n      text-align: left; color: var(--text);\n      background: var(--card);'),
   'the balance pill must have no card background or border');
+check('balance has a fixed width so its size never pushes the name/ID sideways',
+  html.includes('.pill-bal {\n      width: 108px; flex: none;')
+  && html.includes('id="topBalAmt"') && html.includes("getElementById('topBalAmt').innerText = balStr;")
+  && html.includes('.pill-bal #topBalAmt { display: block; overflow: hidden; text-overflow: ellipsis; }'),
+  'the pill is a fixed 108px column; over-long amounts truncate with an ellipsis');
+check('username and ID carry small ID / USER labels, 20% smaller than the value',
+  html.includes('<span class="id-tag">USER</span>') && html.includes('<span class="id-tag">ID</span>')
+  && !html.slice(html.indexOf('<div class="topbar">'), html.indexOf('id="blockedBanner"')).includes('🆔')
+  && html.includes('.id-box .id-tag { font-size: .8em;')
+  && html.includes('.id-box .id-text { display: flex; align-items: baseline; gap: 6px; min-width: 0; }'),
+  'the labels are .8em (20% smaller) and share a baseline-aligned row with the value');
 check('home topbar box spans the meta width so name and box align',
   html.includes('.id-box {') && html.includes('width: 100%;'));
 check('home topbar box items copy on tap',
@@ -161,8 +172,8 @@ check('long usernames truncate with dots inside the box',
   html.includes('#uUsernameHandle { overflow: hidden; text-overflow: ellipsis;'));
 check('copy items have a tap motion',
   html.includes('.id-box .id-line:active') && html.includes('transform: scale(.97)'));
-check('home topbar avatar fills the right side',
-  html.includes('width: 80px; height: auto; align-self: stretch;') && html.includes('font-size: 30px;')
+check('home topbar avatar is compact (56px) so the topbar takes less room',
+  html.includes('width: 56px; height: auto; align-self: stretch;') && html.includes('font-size: 20px;')
   && html.includes('.user-meta h1 { margin: 0; font-size: 16px;'));
 check('home topbar photo height equals the identity box height',
   html.includes('.brand { display: flex; align-items: stretch;')
