@@ -484,6 +484,59 @@ check('admin settings form has the three per-group package lists, no global list
     }),
     'each help line must be a short sentence (15-220 chars)');
 }
+// --- Daily gift draw (lottery) admin form ---------------------------------
+check('admin form has the daily gift draw settings (toggle + count/GB/days/hour/cooldown)',
+  html.includes('id="adm_gift_enabled"') && html.includes("data-seg=\"adm_gift_enabled\"")
+  && html.includes('id="adm_gift_count"') && html.includes('id="adm_gift_gb"')
+  && html.includes('id="adm_gift_days"') && html.includes('id="adm_gift_hour"')
+  && html.includes('id="adm_gift_cooldown_days"'),
+  'the gift settings live in the admin form so the main admin and each dedicated reseller set their own');
+check('admin form gift settings round-trip (fill list + save list + seg toggle)',
+  html.includes("'gift_count','gift_gb','gift_days','gift_hour','gift_cooldown_days'")
+  && html.includes("['trial_enabled','gift_enabled','force_join_enabled','maintenance_mode','backup_enabled']"),
+  'the gift keys must be in numIds and the save list, and gift_enabled in the seg-control lists');
+check('admin form has a manual draw-now button calling the gift endpoint',
+  html.includes('onclick="runGiftDraw()"') && html.includes("async function runGiftDraw()")
+  && html.includes("api('admin/run_gift_draw', 'POST', {})"),
+  'the admin can run the draw whenever they want, without waiting for the automatic hour');
+check('gift settings have help lines',
+  ['gift_enabled','gift_count','gift_gb','gift_days','gift_hour','gift_cooldown_days'].every(k =>
+    html.includes(k + ': "')),
+  'ADMIN_HELP must explain the gift settings like every other setting');
+// --- Admin settings form: unsaved edits must survive the 15s refresh ---
+// The 15s interval reloads bootstrap on the admin tab; re-filling the
+// settings form from the server wiped edits made since the last save
+// (e.g. turning the gift draw on, then watching it flip back off).
+check('admin settings form is not re-filled while the admin has unsaved edits',
+  html.includes('let admSettingsDirty = false;')
+  && html.includes('if (!admSettingsDirty) {')
+  && html.includes("e.target.id.startsWith('adm_')")
+  && html.includes('.seg-group[data-seg^="adm_"]'),
+  'loadBootstrap must skip the settings fill when dirty; typing in an adm_ input or tapping a seg button marks it dirty');
+check('saving settings clears the dirty flag so the next refresh fills again',
+  html.includes('admSettingsDirty = false;')
+  && html.includes("onclick=\"admSettingsDirty=false; loadBootstrap()\""),
+  'saveAdminSettings clears the flag, and the manual refresh button discards unsaved edits and reloads');
+// --- setSeg must not clobber Rial price fields --------------------------------
+// The admin fill loop calls setSeg for every key after filling the Rial
+// display (Toman x10). setSeg used to write the raw Toman value into ANY
+// input with that id, so the price field showed Toman and the next save
+// divided it by 10 again (15000 -> 1500 -> 150...); the reseller price
+// eventually fell below its 100 floor and the whole save was rejected.
+check('setSeg only writes hidden (segmented-control) inputs, never price fields',
+  /function setSeg\(id, val\) \{[\s\S]*?if \(inp && inp\.type === 'hidden'\) inp\.value = String\(val\);/.test(html),
+  'the Rial display (Toman x10) survives the fill, so prices are never divided twice');
+// --- Gift winners card on the home tab ------------------------------------
+// After a draw, every member must be able to see who won the prize.
+check('home tab has a gift winners card (hidden until the first draw)',
+  html.includes('id="giftWinnersCard"') && html.includes('id="giftWinnersList"')
+  && html.includes('🎲 برندگان قرعه‌کشی روزانه'),
+  'the card sits after the stats row and stays hidden while no draw has happened yet');
+check('loadBootstrap fills the winners list from the bootstrap payload',
+  html.includes("state.giftWinners = d.gift_winners || []")
+  && html.includes('function renderGiftWinners()')
+  && html.includes('renderGiftWinners();'),
+  'renderGiftWinners shows name + prize + Jalali date per winner');
 check('shop GB pills below the minimum are hidden, custom GB clamps to it',
   html.includes('const minGb = Math.max(1, parseInt(state.settings.min_gb) || 1);')
   && html.includes('.filter(g => g >= minGb)')

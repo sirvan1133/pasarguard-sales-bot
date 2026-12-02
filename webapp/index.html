@@ -777,6 +777,11 @@
           <div class="val" id="homeUsersCnt">0</div>
         </div>
       </div>
+
+      <div class="card" id="giftWinnersCard" hidden>
+        <div class="card-title"><span>🎲 برندگان قرعه‌کشی روزانه</span></div>
+        <div id="giftWinnersList" class="report-stack"></div>
+      </div>
     </div>
 
     <!-- PAGE 2: SHOP -->
@@ -1055,7 +1060,7 @@
         <div class="stat-box"><div class="lbl">💳 فاکتورهای باز</div><div class="val" id="admOpenQuotes">۰</div></div>
       </div>
       <div class="card">
-        <div class="card-title"><span>⚙️ تنظیمات جامع پنل ادمین</span><button class="btn btn-sm" onclick="loadBootstrap()">🔄</button></div>
+        <div class="card-title"><span>⚙️ تنظیمات جامع پنل ادمین</span><button class="btn btn-sm" onclick="admSettingsDirty=false; loadBootstrap()">🔄</button></div>
 
         <label>💵 قیمت پایه هر گیگ (ریال):</label>
         <input id="adm_base_price_per_gb" type="text" inputmode="numeric" dir="ltr" oninput="formatPriceInput(this)" />
@@ -1082,6 +1087,20 @@
         </div>
         <label>🌐 دامنه ساب تست رایگان (اختیاری):</label>
         <input id="adm_trial_sub_domain" dir="ltr" placeholder="https://demo.freenetwork.ir" />
+
+        <div class="btn-row">
+          <div style="flex:1"><label>🎲 قرعه‌کشی روزانه:</label><input type="hidden" id="adm_gift_enabled" value="0" /><div class="seg-group" data-seg="adm_gift_enabled"><div class="seg-btn active" data-val="0" onclick="setSeg('adm_gift_enabled','0')">غیرفعال</div><div class="seg-btn" data-val="1" onclick="setSeg('adm_gift_enabled','1')">فعال</div></div></div>
+          <div style="flex:1"><label>تعداد برنده (روزانه):</label><input id="adm_gift_count" type="number" /></div>
+        </div>
+        <div class="btn-row">
+          <div style="flex:1"><label>حجم هدیه (GB):</label><input id="adm_gift_gb" type="number" /></div>
+          <div style="flex:1"><label>اعتبار هدیه (روز):</label><input id="adm_gift_days" type="number" /></div>
+        </div>
+        <div class="btn-row">
+          <div style="flex:1"><label>ساعت قرعه‌کشی (تهران):</label><input id="adm_gift_hour" type="number" /></div>
+          <div style="flex:1"><label>فاصله برنده‌شدن مجدد (روز):</label><input id="adm_gift_cooldown_days" type="number" /></div>
+        </div>
+        <button class="btn" onclick="runGiftDraw()" style="margin-top:6px">🎲 قرعه‌کشی الان (دستی)</button>
 
         <div class="btn-row">
           <div style="flex:1"><label>📢 قفل کانال:</label><input type="hidden" id="adm_force_join_enabled" value="0" /><div class="seg-group" data-seg="adm_force_join_enabled"><div class="seg-btn active" data-val="0" onclick="setSeg('adm_force_join_enabled','0')">غیرفعال</div><div class="seg-btn" data-val="1" onclick="setSeg('adm_force_join_enabled','1')">فعال</div></div></div>
@@ -1359,7 +1378,7 @@
     if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor('#000000'); tg.setBackgroundColor('#000000'); } catch(e){} }
 
     const initData = tg?.initData || '';
-    let state = { user: {}, settings: {}, payment: {}, subs: [], tickets: [], gb: 30, months: 1, renewTarget: '', trafficTarget: '', trafficLink: '', activeTicketId: null, payMethod: 'card', lastPrice: { total_toman: 0, usdt_amount: 0 } };
+    let state = { user: {}, settings: {}, payment: {}, subs: [], tickets: [], giftWinners: [], gb: 30, months: 1, renewTarget: '', trafficTarget: '', trafficLink: '', activeTicketId: null, payMethod: 'card', lastPrice: { total_toman: 0, usdt_amount: 0 } };
 
     function showToast(msg) {
       const el = document.getElementById('toast');
@@ -1384,6 +1403,21 @@
     const tabOrder = ['home', 'shop', 'subs', 'wallet', 'tickets', 'profile', 'admin'];
     let curTab = 'home';
     let lastBootTs = 0;
+    // Admin settings form: once the admin edits anything, the 15s
+    // auto-refresh must NOT re-fill the form from the server (that
+    // would wipe unsaved edits). Cleared after a successful save.
+    let admSettingsDirty = false;
+    // User edits (typing in an adm_ input, or tapping a seg button)
+    // mark the settings dirty. The fill code sets values
+    // programmatically, which fires no input/click events, so it never
+    // marks the form dirty by itself.
+    document.addEventListener('input', e => {
+      if (e.target && e.target.id && e.target.id.startsWith('adm_')) admSettingsDirty = true;
+    });
+    document.addEventListener('click', e => {
+      const seg = e.target && e.target.closest ? e.target.closest('.seg-group[data-seg^="adm_"]') : null;
+      if (seg) admSettingsDirty = true;
+    });
     // Shared-element flight for the profile photo: the small topbar avatar
     // flies onto the big profile photo (and back when leaving the profile tab).
     function radiusOf(el) {
@@ -1539,8 +1573,9 @@
         if (curTab === 'home') void refreshReceiptAvailability();
         const defaultAlias = d.default_purchase_alias || '';
         renderPurchaseDefault(defaultAlias, defaultAlias !== savedPurchaseDefault);
-        state.user = d.user; state.settings = d.settings; state.payment = d.payment || {}; state.subs = d.subs || []; state.tickets = d.tickets || [];
+        state.user = d.user; state.settings = d.settings; state.payment = d.payment || {}; state.subs = d.subs || []; state.tickets = d.tickets || []; state.giftWinners = d.gift_winners || [];
         updateTrialButton();
+        renderGiftWinners();
         const fullName = [d.user.first_name, d.user.last_name].map(name => String(name || '').trim()).filter(Boolean).join(' ');
         document.getElementById('uName').innerText = fullName || 'کاربر گرامی';
         const initLetter = (d.user.first_name || 'V')[0].toUpperCase();
@@ -3031,6 +3066,22 @@
       btn.innerText = '🎁 تست رایگان — یک گیگ، یک ساعت';
     }
 
+    // Daily-draw winners on the home tab: who won, what they won, when.
+    // Hidden until the first draw, so the card never shows an empty list.
+    function renderGiftWinners() {
+      const card = document.getElementById('giftWinnersCard');
+      const box = document.getElementById('giftWinnersList');
+      if (!card || !box) return;
+      const wins = state.giftWinners || [];
+      if (!wins.length) { card.hidden = true; box.innerHTML = ''; return; }
+      card.hidden = false;
+      box.innerHTML = wins.map(w => `
+        <div class="info-row">
+          <div><b>${ticketText(w.name || 'کاربر')}</b> <span class="muted">— ${Number(w.gb) || 0} گیگ / ${Number(w.days) || 0} روز</span></div>
+          <div class="muted" style="font-size:11px">${ticketText(w.time_text || '')}</div>
+        </div>`).join('');
+    }
+
     async function claimTrial() {
       try {
         const res = await api('trial', 'POST', {});
@@ -3343,7 +3394,12 @@
 
     function setSeg(id, val) {
       const inp = document.getElementById(id);
-      if (inp) inp.value = String(val);
+      // Only the segmented controls use a hidden input; a plain text or
+      // number input with the same id (e.g. a Rial price field) must keep
+      // its own value. Writing the raw value here used to clobber the
+      // admin form's Rial display with the Toman value, so every save
+      // divided the price by 10 again (15000 -> 1500 -> 150...).
+      if (inp && inp.type === 'hidden') inp.value = String(val);
       document.querySelectorAll(`.seg-group[data-seg="${id}"] .seg-btn`).forEach(el => {
         el.classList.toggle('active', el.dataset.val === String(val));
       });
@@ -3400,7 +3456,10 @@
       if (ircEl) ircEl.innerText = ((adm.inactive_resellers || []).length).toLocaleString();
       document.querySelectorAll("[data-master-only]").forEach(el => { el.hidden = !!adm.is_tenant; });
       const s = adm.settings || {};
-      const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','topup_max_toman','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','reseller_max_months','gb_options_user','gb_options_reseller','gb_options_reseller_dedicated','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'];
+      // Do not re-fill the settings form while the admin has unsaved
+      // edits: the 15s auto-refresh would otherwise wipe them.
+      if (!admSettingsDirty) {
+      const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','gift_count','gift_gb','gift_days','gift_hour','gift_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','topup_max_toman','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','reseller_max_months','gb_options_user','gb_options_reseller','gb_options_reseller_dedicated','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'];
       numIds.forEach(k => {
         const el = document.getElementById('adm_' + k);
         if (el && s[k] !== undefined) {
@@ -3413,9 +3472,10 @@
           setSeg('adm_' + k, s[k]);
         }
       });
-      ['trial_enabled','force_join_enabled','maintenance_mode','backup_enabled'].forEach(k => {
+      ['trial_enabled','gift_enabled','force_join_enabled','maintenance_mode','backup_enabled'].forEach(k => {
         setSeg('adm_' + k, s[k] ? '1' : '0');
       });
+      }
       const oBox = document.getElementById('admOrdersList');
       if (typeof oBox.addEventListener === 'function' && !oBox._admOrdBound) {
         oBox._admOrdBound = true;
@@ -4099,6 +4159,12 @@
       trial_hours: "مدت تست رایگان به ساعت. مثال: ۱ یعنی تست بعد از یک ساعت تمام می‌شود.",
       trial_cooldown_days: "فاصلهٔ بین دو تست رایگان برای یک کاربر (به روز). مثال: ۷ یعنی هر کاربر فقط هر ۷ روز یک‌بار می‌تواند تست بگیرد.",
       trial_sub_domain: "دامنه‌ای که لینک تست رایگان با آن ساخته می‌شود. اگر خالی باشد، دامنهٔ پیش‌فرض پنل استفاده می‌شود. مثال: https://demo.freenetwork.ir",
+      gift_enabled: "قرعه‌کشی روزانه روشن باشد یا نه. اگر روشن شود، هر روز در ساعت تنظیم‌شده به‌صورت خودکار قرعه‌کشی می‌شود؛ دکمهٔ «قرعه‌کشی الان» همیشه کار می‌کند.",
+      gift_count: "تعداد برنده‌های قرعه‌کشی در هر روز. مثال: ۳ یعنی هر روز ۳ نفر به‌صورت رندوم کانفیگ رایگان می‌گیرند.",
+      gift_gb: "حجم کانفیگ هدیهٔ قرعه‌کشی به گیگ. مثال: ۱۰ یعنی هر برنده ۱۰ گیگ می‌گیرد.",
+      gift_days: "اعتبار کانفیگ هدیهٔ قرعه‌کشی به روز. مثال: ۳۰ یعنی هدیه ۳۰ روز اعتبار دارد.",
+      gift_hour: "ساعت قرعه‌کشی خودکار به وقت تهران (۰ تا ۲۳). مثال: ۱۲ یعنی هر روز ساعت ۱۲ ظهر قرعه‌کشی می‌شود.",
+      gift_cooldown_days: "فاصلهٔ برنده‌شدن مجدد یک کاربر (به روز). مثال: ۳۰ یعنی هر کاربر حداکثر هر ۳۰ روز یک‌بار برنده می‌شود؛ ۰ یعنی بدون فاصله.",
       force_join_enabled: "قفل کانال: اگر روشن شود، کاربر قبل از خرید باید عضو کانال شود.",
       force_join_channel: "آیدی کانالی که کاربر باید عضوش شود تا بتواند خرید کند. مثال: @my_channel",
       reminder_days: "چند روز مانده به انقضا، یادآور تمدید برای کاربر فرستاده شود. مثال: ۳ یعنی ۳ روز قبل از انقضا یادآوری می‌آید.",
@@ -4151,18 +4217,27 @@
     async function saveAdminSettings() {
       try {
         const payload = {};
-        ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','topup_max_toman','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','reseller_max_months','gb_options_user','gb_options_reseller','gb_options_reseller_dedicated','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'].forEach(k => {
+        ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','gift_count','gift_gb','gift_days','gift_hour','gift_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','topup_max_toman','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','reseller_max_months','gb_options_user','gb_options_reseller','gb_options_reseller_dedicated','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'].forEach(k => {
           const el = document.getElementById('adm_' + k);
           // Money settings are typed in Rial but stored in Toman.
           if (el) payload[k] = (k === 'base_price_per_gb' || k === 'reseller_price_per_gb' || k === 'topup_max_toman')
             ? Math.round(parseNumInput(el) / 10) : el.value;
         });
-        ['trial_enabled','force_join_enabled','maintenance_mode','backup_enabled'].forEach(k => {
+        ['trial_enabled','gift_enabled','force_join_enabled','maintenance_mode','backup_enabled'].forEach(k => {
           const el = document.getElementById('adm_' + k);
           if (el) payload[k] = (el.value === '1');
         });
         const res = await api('admin/save_settings', 'POST', payload);
         showToast(res.message);
+        admSettingsDirty = false;
+        await loadBootstrap();
+      } catch (e) { showToast('❌ ' + e.message); }
+    }
+
+    async function runGiftDraw() {
+      try {
+        const res = await api('admin/run_gift_draw', 'POST', {});
+        showToast(res.message || '🎲 قرعه‌کشی انجام شد');
         await loadBootstrap();
       } catch (e) { showToast('❌ ' + e.message); }
     }
