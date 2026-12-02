@@ -539,9 +539,10 @@ check('home stats are one slim row: balance + active services, no header, no act
   homeHtml.includes('class="stats-grid home-stats"')
   && homeHtml.includes('id="homeBal"') && homeHtml.includes('id="homeSubsCnt"')
   && !homeHtml.includes('آمار و عملکرد شما')
-  && !homeHtml.includes('تست رایگان') && !homeHtml.includes('پشتیبانی تیکتی')
+  && !homeHtml.includes('پشتیبانی تیکتی')
+  && !homeHtml.includes('class="stat-box" onclick="claimTrial()"')
   && html.includes('.home-stats .stat-box { padding: 8px 12px; }'),
-  'home keeps only the two status numbers, in a slim row without a section header');
+  'home keeps only the two status numbers, in a slim row without a section header (the trial is a slim button below the tiles, not a stat box)');
 check('the Telegram menu card is gone entirely (not home, not profile)',
   !homeHtml.includes('ربات تلگرام') && !homeHtml.includes('sendBotMenu()')
   && !profileHtml.includes('ربات تلگرام') && !profileHtml.includes('sendBotMenu()')
@@ -550,6 +551,12 @@ check('the Telegram menu card is gone entirely (not home, not profile)',
 check('home still has the gold Start button and the three direct tiles',
   homeHtml.includes('start-cta') && homeHtml.includes('خرید سرویس')
   && homeHtml.includes('سرویس‌های من') && homeHtml.includes('تمدید سرویس'));
+check('home has a slim trial button back (calls the same claimTrial as the wizard)',
+  homeHtml.includes('class="btn trial-cta"') && homeHtml.includes('onclick="claimTrial()"')
+  && homeHtml.includes('تست رایگان') && html.includes('.trial-cta {')
+  && homeHtml.indexOf('trial-cta') > homeHtml.indexOf('hero-tiles')
+  && homeHtml.indexOf('trial-cta') < homeHtml.indexOf('home-stats'),
+  'the trial button sits between the hero tiles and the stats row, full-width and green-tinted');
 const _wzSeg = html.slice(html.indexOf('id="wizardModal"'), html.indexOf('<div class="container">'));
 const _wzTail = _wzSeg.slice(_wzSeg.lastIndexOf('</div>') + 6);
 check('no stray content renders above the home container (QR-modal leftover)',
