@@ -1738,5 +1738,347 @@ _p2 = bot.calc_price(10, 1, env={}, is_renew=True, coupon_pct=0.0,
 check("bought sub second renewal DOES get the discount (control)",
       _p2["discount_pct"] == 10 and _p2["total_toman"] == 135000, str(_p2))
 
+# --- Chat parity: the 11 remaining MiniApp gaps, now in the chat bot ---
+# Helpers for driving the chat handlers directly (no Telegram needed).
+print("-- chat parity: G2 custom days / G3 tickets / G4 winners / G5 trial state / G6 order search / G7 banner / AG1-AG5 admin")
+def _cb(uid, data, msg_id=7):
+    return {"id": "cb-test", "from": {"id": uid, "username": "tester"}, "data": data,
+            "message": {"chat": {"id": uid}, "message_id": msg_id}}
+def _msg(uid, text):
+    return {"chat": {"id": uid}, "from": {"id": uid, "username": "tester"}, "text": text}
+_parity_sent = []
+_parity_edits = []
+_parity_orig_send = bot.send_message
+_parity_orig_edit = bot.edit_message
+_parity_orig_tg = bot.tg_api
+bot.send_message = lambda token, chat_id, text, **kw: _parity_sent.append((chat_id, text, kw))
+bot.edit_message = lambda token, chat_id, msg_id, text, **kw: _parity_edits.append((chat_id, msg_id, text, kw))
+bot.tg_api = lambda token, method, payload=None, timeout=35: {"ok": True}
+_ADMIN_ENV = {"ADMIN_IDS": "111"}
+
+# G2: custom days — pure conversion + end-to-end through the chat step.
+check("custom days: 45 -> 1.5 months", bot.custom_duration_months(45) == 1.5)
+check("custom days: 720 -> 24 months", bot.custom_duration_months(720) == 24.0)
+check("custom days: 30 stays 30 months (backward compat)", bot.custom_duration_months(30) == 30.0)
+check("custom days: 2 stays 2 months", bot.custom_duration_months(2) == 2.0)
+try:
+    bot.custom_duration_months(0)
+    _g2_bad = False
+except ValueError:
+    _g2_bad = True
+check("custom days: 0 raises ValueError", _g2_bad)
+(TMP / "users.json").write_text(json.dumps({
+    "999": {"username": "tester", "trial_used": True, "balance_toman": 1000000},
+    "111": {"username": "admin", "trial_used": True, "balance_toman": 0},
+}), encoding="utf-8")
+import_fixtures("users.json")
+(TMP / "invoices.json").write_text("{}", encoding="utf-8")
+import_fixtures("invoices.json")
+_parity_sent.clear()
+bot.user_states[999] = {"step": "await_custom_month", "gb": 30, "target_username": ""}
+bot.handle_text("<redacted>", {}, _msg(999, "45"))
+_g2_invs = [i for i in bot.load_json(TMP / "invoices.json").values() if i.get("gb") == 30]
+check("chat custom days: typing 45 creates a 1.5-month invoice",
+      len(_g2_invs) == 1 and _g2_invs[0].get("months") == 1.5, str(_g2_invs))
+bot.user_states[999] = {"step": "await_custom_month", "gb": 30, "target_username": ""}
+bot.handle_text("<redacted>", {}, _msg(999, "2"))
+_g2_invs2 = [i for i in bot.load_json(TMP / "invoices.json").values() if i.get("gb") == 30 and i.get("months") == 2]
+check("chat custom months: typing 2 still means 2 months", len(_g2_invs2) == 1, "")
+bot.user_states[999] = {"step": "await_custom_month", "gb": 30, "target_username": ""}
+_n_before = len(bot.load_json(TMP / "invoices.json"))
+bot.handle_text("<redacted>", {}, _msg(999, "800"))
+check("chat custom days: 800 is rejected with an error, no invoice",
+      len(bot.load_json(TMP / "invoices.json")) == _n_before
+      and any("۱ تا ۳۶" in t for _, t, _ in _parity_sent), str(_parity_sent[-1:]))
+
+# G3: ticket list + thread + user close/reopen.
+(TMP / "tickets.json").write_text(json.dumps({
+    "TAAA": {"id": "TAAA", "user_id": 999, "username": "tester", "subject": "مشکل ورود",
+             "status": "answered", "created_at": now - 7200, "updated_at": now - 3600,
+             "messages": [{"sender": "user", "text": "سلام", "ts": now - 7200},
+                          {"sender": "admin", "text": "درود", "ts": now - 3600}]},
+    "TBBB": {"id": "TBBB", "user_id": 999, "username": "tester", "subject": "سوال پرداخت",
+             "status": "closed", "created_at": now - 86400, "updated_at": now - 80000,
+             "messages": [{"sender": "user", "text": "چطور پرداخت کنم؟", "ts": now - 86400}]},
+    "TCCC": {"id": "TCCC", "user_id": 555, "username": "other", "subject": "مال دیگری",
+             "status": "waiting_admin", "created_at": now - 100, "updated_at": now - 100,
+             "messages": [{"sender": "user", "text": "x", "ts": now - 100}]},
+}), encoding="utf-8")
+import_fixtures("tickets.json")
+_parity_edits.clear()
+bot.handle_callback("<redacted>", {}, _cb(999, "my_tickets"))
+check("ticket list shows the user's own tickets (not others')",
+      len(_parity_edits) == 1 and "usr_tk_view:TAAA" in str(_parity_edits[0][3])
+      and "usr_tk_view:TBBB" in str(_parity_edits[0][3])
+      and "usr_tk_view:TCCC" not in str(_parity_edits[0][3]), str(_parity_edits[0][3] if _parity_edits else ""))
+_parity_edits.clear()
+bot.handle_callback("<redacted>", {}, _cb(999, "usr_tk_view:TAAA"))
+check("ticket thread shows subject, status and both messages",
+      len(_parity_edits) == 1 and "مشکل ورود" in _parity_edits[0][2]
+      and "سلام" in _parity_edits[0][2] and "درود" in _parity_edits[0][2]
+      and "usr_tk_close:TAAA" in str(_parity_edits[0][3]), str(_parity_edits[0][2][:300] if _parity_edits else ""))
+bot.handle_callback("<redacted>", {}, _cb(999, "usr_tk_close:TAAA"))
+check("user can close their own ticket",
+      bot.load_json(TMP / "tickets.json")["TAAA"]["status"] == "closed", "")
+bot.handle_callback("<redacted>", {}, _cb(999, "usr_tk_reopen:TBBB"))
+check("user can reopen their own closed ticket",
+      bot.load_json(TMP / "tickets.json")["TBBB"]["status"] == "waiting_admin", "")
+bot.handle_callback("<redacted>", {}, _cb(999, "usr_tk_close:TCCC"))
+check("user cannot close someone else's ticket",
+      bot.load_json(TMP / "tickets.json")["TCCC"]["status"] == "waiting_admin", "")
+_txt, _kb = bot.render_user_ticket_thread(bot.load_json(TMP / "tickets.json")["TAAA"])
+check("closed ticket thread offers reopen (not close)",
+      "usr_tk_reopen:TAAA" in str(_kb) and "usr_tk_close:TAAA" not in str(_kb), str(_kb))
+
+# G4: gift winners list in chat.
+(TMP / "orders.json").write_text(json.dumps({
+    "G1": {"id": "G1", "user_id": 1001, "username": "alice", "type": "gift",
+           "gb": 10, "gift_days": 30, "status": "approved",
+           "panel_username": "gift_1001", "created_at": now - 86400},
+    "G2": {"id": "G2", "user_id": 1002, "username": "bob", "type": "gift",
+           "gb": 20, "gift_days": 7, "status": "approved",
+           "panel_username": "gift_1002", "created_at": now - 3600},
+    "B9": {"id": "B9", "user_id": 1001, "username": "alice", "type": "buy",
+           "gb": 30, "months": 1, "status": "approved",
+           "panel_username": "u_buy9", "created_at": now - 100},
+}), encoding="utf-8")
+import_fixtures("orders.json")
+(TMP / "users.json").write_text(json.dumps({
+    "1001": {"username": "alice", "first_name": "Alice", "trial_used": True},
+    "1002": {"username": "bob", "first_name": "Bob", "trial_used": True},
+    "999": {"username": "tester", "trial_used": True, "balance_toman": 1000000},
+    "111": {"username": "admin", "trial_used": True, "balance_toman": 0},
+}), encoding="utf-8")
+import_fixtures("users.json")
+_wtxt = bot.gift_winners_text({})
+check("chat winners list shows gift winners newest first with prize",
+      "@bob" in _wtxt and "@alice" in _wtxt and "20 گیگ" in _wtxt and "7 روز" in _wtxt
+      and _wtxt.index("@bob") < _wtxt.index("@alice") and "u_buy9" not in _wtxt, _wtxt)
+(TMP / "orders.json").write_text("{}", encoding="utf-8")
+import_fixtures("orders.json")
+check("chat winners list is empty before the first draw",
+      "هنوز قرعه‌کشی انجام نشده" in bot.gift_winners_text({}), bot.gift_winners_text({}))
+bot.set_user_menu_mode(999, "reply")
+try:
+    _mk = bot.main_keyboard(999, {})
+    check("chat main menu has a winners button",
+          any(bot.BTN_WINNERS == b.get("text") for row in _mk.get("keyboard", []) for b in row), str(_mk))
+finally:
+    bot.set_user_menu_mode(999, "inline")
+_ikb = bot.build_home_inline_keyboard(999, {})
+check("chat inline home keyboard has a winners button (home:winners)",
+      any(b.get("callback_data") == "home:winners" for row in _ikb.get("inline_keyboard", []) for b in row), str(_ikb))
+
+# G5: trial button state in the chat menu.
+(TMP / "settings.json").write_text(json.dumps({
+    "trial_enabled": False, "trial_cooldown_days": 7,
+}), encoding="utf-8")
+import_fixtures("settings.json")
+check("trial button shows disabled when trials are off",
+      "غیرفعال است" in bot.trial_button_label(999, {}), bot.trial_button_label(999, {}))
+(TMP / "settings.json").write_text(json.dumps({
+    "trial_enabled": True, "trial_cooldown_days": 7,
+}), encoding="utf-8")
+import_fixtures("settings.json")
+(TMP / "users.json").write_text(json.dumps({
+    "999": {"username": "tester", "trial_used": True, "last_trial_at": now - 2 * 86400, "balance_toman": 1000000},
+}), encoding="utf-8")
+import_fixtures("users.json")
+check("trial button shows remaining days in cooldown",
+      "۵ روز دیگر" in bot.trial_button_label(999, {}) or "5 روز دیگر" in bot.trial_button_label(999, {}),
+      bot.trial_button_label(999, {}))
+(TMP / "users.json").write_text(json.dumps({
+    "999": {"username": "tester", "trial_used": True, "last_trial_at": now - 8 * 86400, "balance_toman": 1000000},
+}), encoding="utf-8")
+import_fixtures("users.json")
+check("trial button is plain when a trial is available",
+      bot.trial_button_label(999, {}) == bot.BTN_TRIAL, bot.trial_button_label(999, {}))
+
+# G6: order-history search.
+_o1 = {"id": "A111", "user_id": 999, "type": "buy", "gb": 30, "months": 1, "total_toman": 450000,
+       "panel_username": "u_vip", "status": "approved", "created_at": now - 100}
+_o2 = {"id": "B222", "user_id": 999, "type": "topup", "gb": 0, "months": 0, "total_toman": 200000,
+       "panel_username": "", "status": "approved", "created_at": now - 200}
+check("order search matches by order code",
+      bot.order_search_matches(_o1, "a111") and not bot.order_search_matches(_o2, "a111"), "")
+check("order search matches by sub name",
+      bot.order_search_matches(_o1, "u_vip") and not bot.order_search_matches(_o2, "u_vip"), "")
+check("order search matches by amount in Toman and in Rial",
+      bot.order_search_matches(_o1, "450000") and bot.order_search_matches(_o1, "4500000")
+      and not bot.order_search_matches(_o1, "200000"), "")
+(TMP / "orders.json").write_text(json.dumps({"A111": _o1, "B222": _o2}), encoding="utf-8")
+import_fixtures("orders.json")
+_parity_sent.clear()
+bot.user_states[999] = {"step": "await_order_search"}
+bot.handle_text("<redacted>", {}, _msg(999, "u_vip"))
+check("chat order search replies with only the matching order",
+      len(_parity_sent) == 1 and "#A111" in _parity_sent[0][1] and "#B222" not in _parity_sent[0][1],
+      str(_parity_sent[0][1][:300] if _parity_sent else ""))
+
+# G7: admin notice banner in the chat menu text.
+(TMP / "settings.json").write_text(json.dumps({"notice_banner": "تخفیف ویژه این هفته!"}), encoding="utf-8")
+import_fixtures("settings.json")
+check("chat menu text shows the admin notice banner when set",
+      "تخفیف ویژه این هفته!" in bot.home_menu_text(999, {}), bot.home_menu_text(999, {}))
+(TMP / "settings.json").write_text(json.dumps({"notice_banner": "-"}), encoding="utf-8")
+import_fixtures("settings.json")
+check("chat menu text hides the banner when it is '-'",
+      "اطلاعیه" not in bot.home_menu_text(999, {}), bot.home_menu_text(999, {}))
+
+# AG1: open quotes list + cancel for the admin.
+(TMP / "invoices.json").write_text(json.dumps({
+    "Q1": {"user_id": 999, "kind": "buy", "method": "card", "gb": 30, "months": 1,
+           "total_toman": 450000, "card_toman": 450000, "ts": now - 3600},
+    "Q2": {"user_id": 999, "kind": "topup", "method": "usdt", "total_toman": 200000,
+           "ts": now - 7200, "paid": True},
+    "Q3": {"user_id": 555, "kind": "buy", "method": "card", "gb": 10, "months": 1,
+           "total_toman": 150000, "card_toman": 150000, "ts": now - 90000},
+}), encoding="utf-8")
+import_fixtures("invoices.json")
+_oq = bot._open_quotes()
+check("chat open quotes lists only unpaid quotes inside 24h",
+      [q["quote_id"] for q in _oq] == ["Q1"], str(_oq))
+_parity_edits.clear(); _parity_sent.clear()
+bot.handle_callback("<redacted>", _ADMIN_ENV, _cb(111, "adm_open_quotes"))
+check("admin open-quotes list shows the quote with a cancel button",
+      len(_parity_edits) == 1 and "Q1" in _parity_edits[0][2]
+      and "adm_quote_cancel:Q1" in str(_parity_edits[0][3]), str(_parity_edits[0][2][:300] if _parity_edits else ""))
+bot.handle_callback("<redacted>", _ADMIN_ENV, _cb(111, "adm_quote_cancel:Q1"))
+check("admin cancelling an open quote marks it cancelled",
+      bot.load_json(TMP / "invoices.json")["Q1"].get("cancelled") is True, "")
+check("admin cancelling an open quote notifies its owner",
+      any(cid == 999 and "لغو شد" in t for cid, t, _ in _parity_sent), str(_parity_sent))
+
+# AG2: pending orders list for the admin.
+(TMP / "orders.json").write_text(json.dumps({
+    "P1": {"id": "P1", "user_id": 999, "type": "buy", "gb": 30, "months": 1,
+           "total_toman": 450000, "pay_method": "card", "status": "pending", "created_at": now - 600},
+    "P2": {"id": "P2", "user_id": 999, "type": "topup", "gb": 0, "months": 0,
+           "total_toman": 200000, "pay_method": "card", "status": "pending", "created_at": now - 300},
+    "A1": {"id": "A1", "user_id": 999, "type": "buy", "gb": 10, "months": 1,
+           "total_toman": 150000, "pay_method": "card", "status": "approved", "created_at": now - 100},
+}), encoding="utf-8")
+import_fixtures("orders.json")
+_parity_edits.clear()
+bot.handle_callback("<redacted>", _ADMIN_ENV, _cb(111, "adm_pending_orders"))
+check("admin pending-orders list shows pending only, with approve/reject/cancel",
+      len(_parity_edits) == 1 and "P1" in _parity_edits[0][2] and "P2" in _parity_edits[0][2]
+      and "A1" not in _parity_edits[0][2]
+      and "adm_ok:P1" in str(_parity_edits[0][3]) and "adm_no:P1" in str(_parity_edits[0][3])
+      and "adm_cancel:P1" in str(_parity_edits[0][3]), str(_parity_edits[0][2][:300] if _parity_edits else ""))
+
+# AG3: on-demand revert of an approved order.
+_parity_sent.clear()
+bot.user_states[111] = {"step": "await_revert_order"}
+bot.handle_text("<redacted>", _ADMIN_ENV, _msg(111, "NOPE123"))
+check("revert search reports an unknown order code",
+      any("پیدا نشد" in t for _, t, _ in _parity_sent), str(_parity_sent))
+(TMP / "orders.json").write_text(json.dumps({
+    "R1": {"id": "R1", "user_id": 999, "type": "buy", "gb": 30, "months": 1,
+           "total_toman": 450000, "pay_method": "card", "status": "approved",
+           "panel_username": "u_vip", "created_at": now - 3600},
+    "R2": {"id": "R2", "user_id": 999, "type": "buy", "gb": 10, "months": 1,
+           "total_toman": 150000, "pay_method": "card", "status": "pending", "created_at": now - 100},
+}), encoding="utf-8")
+import_fixtures("orders.json")
+_parity_sent.clear()
+bot.user_states[111] = {"step": "await_revert_order"}
+bot.handle_text("<redacted>", _ADMIN_ENV, _msg(111, "R2"))
+check("revert search refuses a non-approved order",
+      any("فقط سفارش تاییدشده" in t for _, t, _ in _parity_sent), str(_parity_sent))
+_parity_sent.clear()
+bot.user_states[111] = {"step": "await_revert_order"}
+bot.handle_text("<redacted>", _ADMIN_ENV, _msg(111, "R1"))
+check("revert search shows the approved order with a confirm button",
+      len(_parity_sent) == 1 and "R1" in _parity_sent[0][1]
+      and "adm_revert_confirm:R1" in str(_parity_sent[0][2]), str(_parity_sent))
+_orig_revert = bot.revert_approved_order
+bot.revert_approved_order = lambda env, oid, token="", **kw: (True, "برگشت انجام شد")
+_parity_edits.clear()
+try:
+    bot.handle_callback("<redacted>", _ADMIN_ENV, _cb(111, "adm_revert_confirm:R1"))
+finally:
+    bot.revert_approved_order = _orig_revert
+check("revert confirm runs revert_approved_order and reports success",
+      len(_parity_edits) == 1 and "برگشت خورد" in _parity_edits[0][2], str(_parity_edits[0][2][:200] if _parity_edits else ""))
+
+# AG4: admin activity log (manual wallet top-ups per admin).
+(TMP / "orders.json").write_text(json.dumps({
+    "M1": {"id": "M1", "user_id": 999, "type": "topup", "total_toman": 500000,
+           "pay_method": "admin_manual", "status": "approved", "admin_id": 111, "created_at": now - 3600},
+    "M2": {"id": "M2", "user_id": 999, "type": "topup", "total_toman": 100000,
+           "pay_method": "admin_miniapp", "status": "approved", "admin_id": 111, "created_at": now - 1800},
+    "N1": {"id": "N1", "user_id": 999, "type": "topup", "total_toman": 700000,
+           "pay_method": "card", "status": "approved", "created_at": now - 100},
+}), encoding="utf-8")
+import_fixtures("orders.json")
+_parity_edits.clear()
+bot.handle_callback("<redacted>", _ADMIN_ENV, _cb(111, "adm_activity"))
+check("admin activity log lists manual top-ups per admin (not card top-ups)",
+      len(_parity_edits) == 1 and "M1" in _parity_edits[0][2] and "M2" in _parity_edits[0][2]
+      and "N1" not in _parity_edits[0][2] and "111" in _parity_edits[0][2],
+      str(_parity_edits[0][2][:300] if _parity_edits else ""))
+
+# AG5: sales-ledger filters / search / pagination.
+(TMP / "ledger.json").write_text(json.dumps({
+    "sales_111": [
+        {"ts": now - 5000, "delta": 450000, "balance": 450000, "note": "فروش مستقیم #A1 (u_vip)"},
+        {"ts": now - 4000, "delta": 500000, "balance": 950000, "note": "شارژ دستی ادمین 111 برای 999"},
+        {"ts": now - 3000, "delta": -450000, "balance": 500000, "note": "بازگردانی شارژ #A1"},
+        {"ts": now - 2000, "delta": -200000, "balance": 300000, "note": "کسر فیش جعلی #B2"},
+        {"ts": now - 1000, "delta": 150000, "balance": 450000, "note": "فروش مستقیم #A2 (u2)"},
+    ],
+}), encoding="utf-8")
+import_fixtures("ledger.json")
+check("sales entry kind classifies sale/topup/refund/deduct/other like the MiniApp",
+      bot.sales_entry_kind("فروش مستقیم #A1") == "sale"
+      and bot.sales_entry_kind("شارژ دستی ادمین 111 برای 999") == "topup"
+      and bot.sales_entry_kind("بازگردانی شارژ #A1") == "refund"
+      and bot.sales_entry_kind("کسر فیش جعلی #B2") == "deduct"
+      and bot.sales_entry_kind("تراکنش کیف پول") == "other", "")
+_parity_sent.clear()
+bot.user_states[111] = {"sales_filter": "sale", "sales_query": "", "sales_page": 0}
+bot._render_sales_ledger("<redacted>", 111, _ADMIN_ENV, 111)
+check("sales ledger filter 'sale' shows only direct sales",
+      len(_parity_sent) == 1 and "#A1" in _parity_sent[0][1]
+      and "#A2" in _parity_sent[0][1]
+      and "شارژ دستی" not in _parity_sent[0][1] and "بازگردانی" not in _parity_sent[0][1]
+      and "کسر فیش" not in _parity_sent[0][1], str(_parity_sent[0][1][:300] if _parity_sent else ""))
+_parity_sent.clear()
+bot.user_states[111] = {"sales_filter": "all", "sales_query": "جعلی", "sales_page": 0}
+bot._render_sales_ledger("<redacted>", 111, _ADMIN_ENV, 111)
+check("sales ledger search matches the note text",
+      len(_parity_sent) == 1 and "#B2" in _parity_sent[0][1]
+      and "#A1" not in _parity_sent[0][1], str(_parity_sent[0][1][:300] if _parity_sent else ""))
+# Pagination: 12 sale entries, 10 per page. The ledger stores entries
+# chronologically (oldest first), so the fixture is oldest-first too.
+(TMP / "ledger.json").write_text(json.dumps({
+    "sales_111": [
+        {"ts": now - (11 - i) * 100, "delta": 10000 + i, "balance": 100000 + i,
+         "note": f"فروش مستقیم #S{i:02d} (u{i})"}
+        for i in range(12)
+    ],
+}), encoding="utf-8")
+import_fixtures("ledger.json")
+_parity_sent.clear()
+bot.user_states[111] = {"sales_filter": "all", "sales_query": "", "sales_page": 0}
+bot._render_sales_ledger("<redacted>", 111, _ADMIN_ENV, 111)
+check("sales ledger page 0 shows the newest 10 of 12 entries",
+      len(_parity_sent) == 1 and "#S11" in _parity_sent[0][1] and "#S02" in _parity_sent[0][1]
+      and "#S01" not in _parity_sent[0][1] and "#S00" not in _parity_sent[0][1]
+      and "صفحه 1 از 2" in _parity_sent[0][1],
+      str(_parity_sent[0][1][:300] if _parity_sent else ""))
+_parity_sent.clear()
+bot.user_states[111] = {"sales_filter": "all", "sales_query": "", "sales_page": 1}
+bot._render_sales_ledger("<redacted>", 111, _ADMIN_ENV, 111)
+check("sales ledger page 1 shows the remaining 2 entries",
+      len(_parity_sent) == 1 and "#S01" in _parity_sent[0][1] and "#S00" in _parity_sent[0][1]
+      and "#S11" not in _parity_sent[0][1] and "صفحه 2 از 2" in _parity_sent[0][1],
+      str(_parity_sent[0][1][:300] if _parity_sent else ""))
+
+bot.send_message = _parity_orig_send
+bot.edit_message = _parity_orig_edit
+bot.tg_api = _parity_orig_tg
+
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL SERVER-FIX TESTS PASSED")
 sys.exit(1 if FAILED else 0)

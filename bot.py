@@ -152,6 +152,7 @@ BTN_BUY = "🔐 خرید اشتراک"
 BTN_RENEW = "♻️ تمدید سرویس"
 BTN_TRAFFIC = "📦 خرید ترافیک"
 BTN_TRIAL = "🎁 تست رایگان"
+BTN_WINNERS = "🎲 برندگان قرعه‌کشی"
 BTN_MY_SUBS = "🛍 سرویس های من"
 BTN_WALLET = "💰 کیف پول"
 BTN_SEND_RECEIPT = "📎 ارسال رسید پرداخت (پس از واریز)"
@@ -271,6 +272,185 @@ def set_user_menu_mode(user_id: int, mode: str) -> None:
         save_json(SETTINGS_PATH, cfg)
 
 
+# --- Chat ↔ MiniApp parity helpers (G4, G5, AG1, AG5, G6) ---
+# These mirror the MiniApp's behaviour so the chat bot shows the same
+# data: the trial button state, the gift winners list, the open payment
+# quotes, the sales-ledger kind classification, and the order-history
+# line format.
+def trial_button_label(user_id: int, env: dict[str, str]) -> str:
+    """The trial button label with its live state, like the MiniApp home
+    trial button: off / cooldown (days or hours left) / available."""
+    cfg = get_settings(env)
+    if not cfg.get("trial_enabled", True):
+        return "🎁 تست رایگان — غیرفعال است"
+    cooldown_days = int(cfg.get("trial_cooldown_days", 7))
+    now = int(time.time())
+    with users_file_lock(USERS_PATH):
+        u_rec = load_json(USERS_PATH).get(str(user_id), {})
+    prev_trial_at = int(u_rec.get("last_trial_at") or (u_rec.get("last_seen", 0) if u_rec.get("trial_used") else 0))
+    next_at = prev_trial_at + cooldown_days * 86400 if prev_trial_at else 0
+    if next_at and next_at > now:
+        rem = next_at - now
+        if rem >= 86400:
+            return f"🎁 تست رایگان — {(rem + 86399) // 86400} روز دیگر"
+        return f"🎁 تست رایگان — {max(1, (rem + 3599) // 3600)} ساعت دیگر"
+    return BTN_TRIAL
+
+
+def gift_winners_text(env: dict[str, str], limit: int = 10) -> str:
+    """The daily-draw winners list, derived from the approved "gift"
+    orders exactly like miniapp_server._recent_gift_winners: newest
+    first, display name, prize (GB/days) and a Jalali date."""
+    orders = load_json(ORDERS_PATH)
+    users = load_json(USERS_PATH)
+    gifts = [o for o in orders.values()
+             if o.get("type") == "gift" and o.get("status") == "approved"]
+    gifts.sort(key=lambda o: int(o.get("created_at") or 0), reverse=True)
+    if not gifts:
+        return "🎲 هنوز قرعه‌کشی انجام نشده است."
+    lines = ["🎲 <b>برندگان قرعه‌کشی روزانه</b>\n"]
+    for o in gifts[:limit]:
+        uid = int(o.get("user_id") or 0)
+        urec = users.get(str(uid), {})
+        uname = str(o.get("username") or urec.get("username") or "").strip()
+        fname = str(urec.get("first_name") or "").strip()
+        if uname:
+            name = f"@{uname}"
+        elif fname:
+            name = fname
+        elif uid:
+            name = f"کاربر {str(uid)[:4]}…"
+        else:
+            name = "کاربر"
+        won_at = int(o.get("created_at") or 0)
+        dt = _fmt_jalali_dt(datetime.fromtimestamp(won_at, timezone.utc) + timedelta(hours=3, minutes=30))
+        lines.append(f"• <b>{html.escape(name)}</b> — {int(o.get('gb') or 0)} گیگ / {int(o.get('gift_days') or 0)} روز — {dt}")
+    return "\n".join(lines)
+
+
+def _normalize_quote_for_list(quote: dict | None) -> dict | None:
+    """Same shape as miniapp_server._receipt_quote: old quotes stored
+    without a kind get it from their receipt_state, so the open-quotes
+    filter sees buy/topup/traffic uniformly."""
+    if not quote or quote.get("kind") in ("buy", "topup", "traffic"):
+        return quote
+    state = quote.get("receipt_state")
+    if not isinstance(state, dict):
+        return quote
+    return {
+        **quote,
+        "kind": "topup" if state.get("is_topup") else "buy",
+        "total_toman": state.get("topup_toman") if state.get("is_topup") else state.get("quoted_total_toman"),
+        "usdt_amount": state.get("usdt_amount"),
+        "gb": state.get("gb"),
+        "months": state.get("months"),
+        "target_username": state.get("target_username") or "",
+        "coupon": state.get("coupon_code") or "",
+        "coupon_pct": state.get("coupon_pct") or 0.0,
+        "start_fresh": state.get("start_fresh") is True,
+        "subscription_alias": state.get("subscription_alias") or "",
+        "renew_link_proof": state.get("renew_link_proof") or "",
+    }
+
+
+def _open_quotes(uid: int | None = None) -> list[dict]:
+    """Unpaid payment quotes still inside the 24h window, newest first.
+    Chat mirror of miniapp_server._open_quotes (which bot.py cannot
+    import — the MiniApp imports the bot, not the other way round)."""
+    cutoff = time.time() - PAYMENT_QUOTE_TTL
+    with orders_lock:
+        invoices = load_json(INVOICES_PATH)
+    out = []
+    for quote_id, quote in reversed(list(invoices.items())):
+        quote = _normalize_quote_for_list(quote)
+        kind, method = quote.get("kind"), quote.get("method")
+        if (kind not in ("buy", "topup", "traffic") or method not in ("card", "usdt")
+                or quote.get("paid") or quote.get("cancelled")
+                or _safe_int(quote.get("ts"), 0) <= cutoff):
+            continue
+        if uid is not None and quote.get("user_id") != uid:
+            continue
+        out.append({
+            "quote_id": quote_id, "user_id": quote.get("user_id"), "kind": kind, "method": method,
+            **{key: quote.get(key) for key in ("total_toman", "card_toman", "usdt_amount",
+                                               "gb", "months", "target_username", "coupon", "ts")},
+        })
+    return out
+
+
+def sales_entry_kind(note: str) -> str:
+    """Kind of a sales-ledger entry from its note, same classification
+    as the MiniApp's salesEntryKind: sale / topup / refund / deduct /
+    other. The chat sales-ledger filters use exactly these kinds."""
+    n = str(note or "")
+    if n.startswith("فروش مستقیم") or "درآمد فروش" in n:
+        return "sale"
+    if "شارژ دستی" in n or n.startswith("شارژ کاربر"):
+        return "topup"
+    if n.startswith("بازگردانی"):
+        return "refund"
+    if n.startswith("کسر"):
+        return "deduct"
+    return "other"
+
+
+def custom_duration_months(num: int) -> float:
+    """Custom duration typed in the chat shop: 1–36 is a month count (as
+    before); 37–720 is a day count, converted to fractional months
+    (days/30) exactly like the MiniApp's custom-days input (30–720
+    days, clamped to 1–24 months). Raises ValueError outside 1–720."""
+    if num < 1 or num > 720:
+        raise ValueError("عدد باید بین ۱ تا ۷۲۰ باشد")
+    return float(num) if num <= 36 else round(num / 30, 2)
+
+
+def order_search_matches(o: dict, q: str) -> bool:
+    """Does an order match an order-history search query: order code,
+    sub name (panel/target username, alias, Telegram username) or
+    amount (Toman or Rial digits) — same fields the MiniApp profile
+    search matches on."""
+    q_low = q.strip().lower()
+    q_digits = "".join(ch for ch in q if ch.isdigit())
+    hay = " ".join(str(o.get(k) or "") for k in ("id", "panel_username", "target_username", "subscription_alias", "tg_username")).lower()
+    amt_t = str(int(o.get("total_toman") or 0))
+    amt_r = str(int(o.get("total_toman") or 0) * 10)
+    return bool(q_low and q_low in hay) or bool(q_digits and (q_digits in amt_t or q_digits in amt_r))
+
+
+def format_order_history_line(o: dict) -> str:
+    """One order-history row, the same format the MiniApp profile search
+    and the chat my_orders_history list use."""
+    st_map = {"approved": "✅ تاییدشده", "pending": "⏳ در انتظار", "processing": "⏳ در حال پردازش", "refunded": "♻️ برگشت وجه", "reverted": "🚫 لغو شده", "rejected": "❌ رد شده", "cancelled": "🚫 لغوشده"}
+    dt = _fmt_jalali_dt(datetime.fromtimestamp(int(o.get("created_at") or 0)))
+    st_lbl = st_map.get(o.get("status"), str(o.get("status") or "-"))
+    plan_s = "شارژ کیف پول" if o.get("type") == "topup" else f"{int(o.get('gb') or 0)} گیگابایت / {fmt_order_duration(o.get('months'))}"
+    account = o.get("panel_username")
+    account_label = f" | نام کاربری اشتراک: <code>{html.escape(str(account))}</code>" if account else ""
+    return f"• <code>#{o.get('id')}</code> | {plan_s} | <b>{fmt_rial(int(o.get('total_toman') or 0))}</b> | {st_lbl} | {dt}{account_label}"
+
+
+def render_user_ticket_thread(tk: dict) -> tuple[str, dict]:
+    """A user's own ticket thread as (text, keyboard): subject, status,
+    the last 20 messages, reply + close/reopen + back-to-list buttons."""
+    tid = tk.get("id", "")
+    st_map = {"waiting_admin": "⏳ در انتظار پاسخ", "answered": "💬 پاسخ داده شد", "closed": "🔒 بسته‌شده"}
+    lines = [
+        f"🎫 <b>تیکت <code>#{tid}</code></b> — {st_map.get(tk.get('status'), tk.get('status'))}",
+        f"📌 {html.escape(str(tk.get('subject') or ''))}\n",
+    ]
+    for msg in tk.get("messages", [])[-20:]:
+        who = "👤 شما" if msg.get("sender") == "user" else "👨‍💻 پشتیبانی"
+        ts = _fmt_jalali_dt(datetime.fromtimestamp(int(msg.get("ts") or 0), timezone.utc) + timedelta(hours=3, minutes=30))
+        lines.append(f"{who} <code>{ts}</code>:\n{html.escape(str(msg.get('text') or ''))}\n")
+    rows = [[{"text": "↩️ پاسخ", "callback_data": f"usr_tk_reply:{tid}"}]]
+    if tk.get("status") == "closed":
+        rows[0].append({"text": "🔓 بازکردن تیکت", "callback_data": f"usr_tk_reopen:{tid}"})
+    else:
+        rows[0].append({"text": "🔒 بستن تیکت", "callback_data": f"usr_tk_close:{tid}"})
+    rows.append([{"text": "🔙 لیست تیکت‌ها", "callback_data": "my_tickets"}])
+    return "\n".join(lines), {"inline_keyboard": rows}
+
+
 def main_keyboard(user_id: int, env: dict[str, str]) -> dict:
     if get_user_menu_mode(user_id, env) == "inline":
         return {"remove_keyboard": True}
@@ -285,16 +465,22 @@ def main_keyboard(user_id: int, env: dict[str, str]) -> dict:
         [{"text": BTN_RENEW}, {"text": BTN_MY_SUBS}],
         [{"text": BTN_WALLET}, {"text": BTN_HELP}],
         [{"text": BTN_REFERRAL}, {"text": BTN_SUPPORT}],
-        [{"text": BTN_TRIAL}, {"text": BTN_RESELLER}],
+        [{"text": trial_button_label(user_id, env)}, {"text": BTN_RESELLER}],
         [{"text": BTN_CHECK}],
+        [{"text": BTN_WINNERS}],
     ])
     if user_id in get_admin_ids(env):
         rows.append([{"text": BTN_ADMIN}])
     return {"keyboard": rows, "resize_keyboard": True, "is_persistent": True}
 
 
-def home_menu_text(user_id: int) -> str:
+def home_menu_text(user_id: int, env: dict[str, str] | None = None) -> str:
+    # The admin's persistent notice banner (same text the MiniApp home
+    # shows) is prepended to the chat menu; "-" or empty hides it.
+    banner = str(get_settings(env or load_env()).get("notice_banner") or "").strip()
     title = "📌 <b>منوی دسترسی سریع:</b>"
+    if banner and banner != "-":
+        title = f"📢 <b>اطلاعیه:</b> {html.escape(banner)}\n\n" + title
     alias = get_default_purchase_alias(user_id)
     if alias:
         title += f"\n<blockquote>نام پیش‌فرض: <code>{html.escape(alias)}</code></blockquote>"
@@ -326,9 +512,10 @@ def build_home_inline_keyboard(user_id: int, env: dict[str, str]) -> dict:
             {"text": "👨‍💻 تماس با پشتیبانی", "callback_data": "home:support"},
         ],
         [
-            {"text": "🎁 تست رایگان", "callback_data": "home:trial"},
+            {"text": trial_button_label(user_id, env), "callback_data": "home:trial"},
             {"text": "📊 استعلام اشتراک", "callback_data": "home:check"},
         ],
+        [{"text": "🎲 برندگان قرعه‌کشی", "callback_data": "home:winners"}],
         [{"text": res_lbl, "callback_data": "res_panel", "style": "danger"}],
     ])
     if user_id in get_admin_ids(env):
@@ -4430,6 +4617,8 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
     kb_rows = [
         [{"text": "📊 گزارش پلکانی فروش نماینده‌ها", "callback_data": "adm_sales_tree"}],
         [{"text": "🔎 بررسی مالی سفارش‌های نیمه‌تمام", "callback_data": "adm_finance_review"}],
+        [{"text": "⏳ سفارش‌های در انتظار", "callback_data": "adm_pending_orders"}, {"text": "💳 فاکتورهای باز", "callback_data": "adm_open_quotes"}],
+        [{"text": "🚫 برگشت سفارش تاییدشده", "callback_data": "adm_revert"}, {"text": "🧾 فعالیت ادمین‌ها", "callback_data": "adm_activity"}],
         [{"text": "💵 قیمت هر گیگ", "callback_data": "adm_set:base_price_per_gb"}, {"text": "🎯 آستانه عمده", "callback_data": "adm_set:bulk_threshold_gb"}],
         [{"text": "📉 سود زیر آستانه (٪)", "callback_data": "adm_set:pct_under_threshold"}, {"text": "📈 سود بالای آستانه (٪)", "callback_data": "adm_set:pct_over_threshold"}],
         [{"text": "🎁 تخفیف تمدید (٪)", "callback_data": "adm_set:renew_discount_pct"}, {"text": "🏷 تخفیف همگانی (٪)", "callback_data": "adm_set:global_discount_pct"}],
@@ -5379,6 +5568,9 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             token,
             chat_id,
             "👨‍💻 <b>پشتیبانی مستقیم</b>\n\nپیام، سوال یا اسکرین‌شات خود را همینجا بفرستید تا مستقیماً برای مدیریت ارسال شود:",
+            reply_markup={"inline_keyboard": [
+                [{"text": "🎫 تیکت‌های من", "callback_data": "my_tickets"}],
+            ]},
             env=env,
             user_id=user_id,
         )
@@ -5394,7 +5586,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
         lbl = {"both": "کیبورد + شیشه‌ای", "inline": "فقط شیشه‌ای", "keyboard": "فقط کیبوردی"}[nxt]
         send_message(token, chat_id, f"✅ حالت منوی ربات برای همه کاربران به <b>{lbl}</b> تغییر یافت.", env=env, user_id=user_id)
         if nxt in ("both", "inline"):
-            send_message(token, chat_id, home_menu_text(user_id), reply_markup=build_home_inline_keyboard(user_id, env))
+            send_message(token, chat_id, home_menu_text(user_id, env), reply_markup=build_home_inline_keyboard(user_id, env))
         return
 
     if t in ("/app", "/miniapp"):
@@ -5427,12 +5619,14 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             send_message(
                 token,
                 chat_id,
-                home_menu_text(user_id),
+                home_menu_text(user_id, env),
                 reply_markup=build_home_inline_keyboard(user_id, env),
             )
         return
 
-    if t == BTN_TRIAL or t == "/trial":
+    # The trial button label is dynamic (G5: it shows the cooldown), so
+    # match any label starting with the trial prefix, not just BTN_TRIAL.
+    if t == BTN_TRIAL or t == "/trial" or t.startswith("🎁 تست رایگان"):
         user_states.pop(user_id, None)
         if not check_maintenance(token, env, chat_id, user_id):
             return
@@ -5559,6 +5753,11 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             env=env,
             user_id=user_id,
         )
+        return
+
+    if t in (BTN_WINNERS, "/winners"):
+        user_states.pop(user_id, None)
+        send_message(token, chat_id, gift_winners_text(env), env=env, user_id=user_id)
         return
 
     if t in (BTN_BUY, "/buy", "🛒 خرید اشتراک"):
@@ -5783,10 +5982,18 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 send_message(token, chat_id, "یکی از مدت‌های موجود را انتخاب کنید.",
                              reply_markup=build_month_keyboard(st["gb"], env=env, prefix=prefix, user_id=user_id))
                 return
-            if not t.isdigit() or int(t) < 1 or int(t) > 36:
-                send_message(token, chat_id, "❌ لطفاً تعداد ماه معتبر بین ۱ تا ۳۶ بفرستید:", env=env, user_id=user_id)
+            # Custom duration: 1–36 is a month count (as before); 37–720 is
+            # a day count, converted to fractional months (days/30) exactly
+            # like the MiniApp's custom-days input. 30–36 days are
+            # unreachable here because those numbers already mean months.
+            if not t.isdigit():
+                send_message(token, chat_id, "❌ لطفاً یک عدد معتبر بفرستید: ۱ تا ۳۶ برای ماه، یا ۳۷ تا ۷۲۰ برای روز:", env=env, user_id=user_id)
                 return
-            months = int(t)
+            try:
+                months = custom_duration_months(int(t))
+            except ValueError:
+                send_message(token, chat_id, "❌ لطفاً یک عدد معتبر بفرستید: ۱ تا ۳۶ برای ماه، یا ۳۷ تا ۷۲۰ برای روز:", env=env, user_id=user_id)
+                return
             max_m = get_reseller_max_months(env, user_id)
             if months > max_m:
                 send_message(token, chat_id, f"❌ حداکثر مدت مجاز برای نماینده <b>{max_m} ماه</b> است. دوباره بفرستید:", env=env, user_id=user_id)
@@ -5906,24 +6113,100 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 pass
             return
 
+        if step == "await_sales_search":
+            st = dict(user_states.get(user_id) or {})
+            st.pop("step", None)
+            st["sales_query"] = t.strip()
+            st["sales_page"] = 0
+            user_states[user_id] = st
+            _render_sales_ledger(token, chat_id, env, user_id)
+            return
+
+        if step == "await_revert_order":
+            user_states.pop(user_id, None)
+            oid = t.strip().upper().lstrip("#")
+            orders = load_json(ORDERS_PATH)
+            o = orders.get(oid)
+            if not o:
+                send_message(token, chat_id, f"❌ سفارش با کد <code>#{html.escape(oid)}</code> پیدا نشد. کد را دوباره بفرستید:", env=env, user_id=user_id)
+                user_states[user_id] = {"step": "await_revert_order"}
+                return
+            if o.get("status") != "approved":
+                st_lbl = {"pending": "در انتظار", "processing": "در حال پردازش", "rejected": "ردشده", "reverted": "لغوشده", "cancelled": "لغوشده", "refunded": "برگشت وجه"}.get(str(o.get("status")), str(o.get("status")))
+                send_message(token, chat_id, f"❌ سفارش <code>#{oid}</code> در وضعیت «{st_lbl}» است؛ فقط سفارش تاییدشده قابل برگشت است.", env=env, user_id=user_id)
+                return
+            plan = "شارژ کیف پول" if o.get("type") == "topup" else f"{int(o.get('gb') or 0)} گیگ" + (f" / {fmt_order_duration(o.get('months'))}" if o.get("months") else "")
+            target = o.get("target_username") or o.get("panel_username") or ""
+            target_s = f"\n🆔 اشتراک: <code>{html.escape(str(target))}</code>" if target else ""
+            dt = _fmt_jalali_dt(datetime.fromtimestamp(int(o.get("created_at") or 0), timezone.utc) + timedelta(hours=3, minutes=30))
+            kb = {"inline_keyboard": [
+                [{"text": "✅ برگشت و بازپرداخت", "callback_data": f"adm_revert_confirm:{oid}"}],
+                [{"text": "🔙 انصراف", "callback_data": "adm_refresh"}],
+            ]}
+            send_message(
+                token, chat_id,
+                f"🚫 <b>برگشت سفارش تاییدشده <code>#{oid}</code></b>\n\n"
+                f"👤 کاربر: <code>{o.get('user_id')}</code>\n"
+                f"📦 پلن: {plan}{target_s}\n"
+                f"💵 مبلغ: <b>{fmt_rial(int(o.get('total_toman') or 0))}</b>\n"
+                f"🕐 تاریخ: {dt}\n\n"
+                "با تایید، حجم/شارژ برگردانده می‌شود و مبلغ به کیف پول کاربر برمی‌گردد.",
+                reply_markup=kb, env=env, user_id=user_id,
+            )
+            return
+
+        if step == "await_order_search":
+            user_states.pop(user_id, None)
+            q = t.strip()
+            orders = load_json(ORDERS_PATH)
+            mine = sorted(
+                (o for o in orders.values() if str(o.get("user_id")) == str(user_id) and o.get("type") != "trial"),
+                key=lambda x: int(x.get("created_at") or 0),
+                reverse=True,
+            )
+            hits = []
+            for o in mine:
+                if order_search_matches(o, q):
+                    hits.append(o)
+            if not hits:
+                send_message(token, chat_id, f"🔍 موردی با «{html.escape(q)}» در تاریخچهٔ شما پیدا نشد.", env=env, user_id=user_id)
+                return
+            lines = [format_order_history_line(o) for o in hits[:15]]
+            kb = {"inline_keyboard": [
+                [{"text": "🔍 جستجوی دیگر", "callback_data": "my_orders_search"}],
+                [{"text": "🧾 تاریخچه کامل", "callback_data": "my_orders_history"}],
+            ]}
+            send_message(token, chat_id, f"🔍 <b>نتایج جستجو برای «{html.escape(q)}» ({len(hits)} مورد)</b>\n\n" + "\n".join(lines), reply_markup=kb, env=env, user_id=user_id)
+            return
+
         if step == "await_support":
             user_states.pop(user_id, None)
             uname_tg = m["from"].get("username") or "-"
             now = int(time.time())
+            # A reply from a ticket thread carries the ticket id: append to
+            # THAT ticket (not just the newest one), and reopen it if the
+            # user had closed it. Otherwise fall back to the newest ticket.
+            chosen_tid = str(st.get("ticket_id") or "")
             with tickets_file_lock():
                 tickets = load_json(TICKETS_PATH)
-                existing = sorted(
-                    (tk for tk in tickets.values() if int(tk.get("user_id") or 0) == user_id),
-                    key=lambda x: int(x.get("updated_at") or 0),
-                    reverse=True,
-                )
-                if existing:
-                    tk = existing[0]
+                tk = tickets.get(chosen_tid) if chosen_tid else None
+                if tk is not None and int(tk.get("user_id") or 0) != user_id:
+                    tk = None
+                if tk is None:
+                    existing = sorted(
+                        (tk for tk in tickets.values() if int(tk.get("user_id") or 0) == user_id),
+                        key=lambda x: int(x.get("updated_at") or 0),
+                        reverse=True,
+                    )
+                    tk = existing[0] if existing else None
+                if tk is not None:
                     tid = tk["id"]
+                    was_closed = tk.get("status") == "closed"
                     tk["username"] = uname_tg
                     tk["status"] = "waiting_admin"
                     tk["updated_at"] = now
                     tk.setdefault("messages", []).append({"sender": "user", "text": t, "ts": now})
+                    is_new = False
                 else:
                     tid = f"T{secrets.token_hex(3).upper()}"
                     tickets[tid] = {
@@ -5933,6 +6216,8 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                         "created_at": now, "updated_at": now,
                         "messages": [{"sender": "user", "text": t, "ts": now}],
                     }
+                    is_new = True
+                    was_closed = False
                 save_json(TICKETS_PATH, tickets)
             kb = {
                 "inline_keyboard": [[
@@ -5940,12 +6225,14 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                     {"text": "🔒 بستن تیکت", "callback_data": f"adm_tk_close:{tid}"},
                 ]]
             }
+            adm_head = "🎫 <b>تیکت پشتیبانی جدید</b>" if is_new else (
+                "🎫 <b>پاسخ جدید در تیکت (باز شد)</b>" if was_closed else "🎫 <b>پاسخ جدید در تیکت</b>")
             for adm_id in get_admin_ids(env):
                 try:
                     send_message(
                         token,
                         adm_id,
-                        f"🎫 <b>تیکت پشتیبانی جدید</b> <code>#{tid}</code>\n👤 کاربر: <code>{user_id}</code> (@{html.escape(uname_tg)})\n\n💬 پیام:\n{html.escape(t)}",
+                        f"{adm_head} <code>#{tid}</code>\n👤 کاربر: <code>{user_id}</code> (@{html.escape(uname_tg)})\n\n💬 پیام:\n{html.escape(t)}",
                         reply_markup=kb,
                     )
                 except Exception:
@@ -6412,6 +6699,73 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
     send_message(token, chat_id, "❌ دستور یافت نشد، از منوی زیر انتخاب کنید:", reply_markup=build_home_inline_keyboard(user_id, env))
 
 
+def _render_sales_ledger(token: str, chat_id: int, env: dict[str, str], user_id: int, message_id: int | None = None) -> None:
+    """The admin sales-wallet ledger with kind filters, search and
+    pagination — the chat mirror of the MiniApp admin sales card.
+    The view state (filter/query/page) lives in user_states[user_id]."""
+    st = user_states.get(user_id) or {}
+    kind = str(st.get("sales_filter") or "all")
+    query = str(st.get("sales_query") or "")
+    page = int(st.get("sales_page") or 0)
+    with users_file_lock(USERS_PATH):
+        entries = list(load_json(LEDGER_PATH).get(f"sales_{user_id}", []))
+    entries = list(reversed(entries))
+    if kind != "all":
+        entries = [e for e in entries if sales_entry_kind(str(e.get("note", ""))) == kind]
+    if query:
+        q_low = query.lower()
+        q_digits = "".join(ch for ch in query if ch.isdigit())
+        kept = []
+        for e in entries:
+            note = str(e.get("note", ""))
+            if q_low and q_low in note.lower():
+                kept.append(e)
+            elif q_digits and (q_digits in str(abs(int(e.get("delta") or 0))) or q_digits in str(int(e.get("balance") or 0))):
+                kept.append(e)
+        entries = kept
+    per_page = 10
+    pages = max(1, (len(entries) + per_page - 1) // per_page)
+    page = max(0, min(pages - 1, page))
+    st["sales_page"] = page
+    user_states[user_id] = st
+    kind_labels = {"all": "همه", "sale": "فروش", "topup": "شارژ دستی", "refund": "برگشت", "deduct": "کسر"}
+    title = f"📜 <b>گزارش تراکنش‌های کیف فروش شما</b> — {kind_labels.get(kind, kind)}"
+    if query:
+        title += f" | 🔍 «{html.escape(query)}»"
+    title += f" ({len(entries)} مورد، صفحه {page + 1} از {pages}):\n"
+    if not entries:
+        lines = [title, "📭 با این فیلتر موردی پیدا نشد."]
+    else:
+        lines = [title]
+        for e in entries[page * per_page:(page + 1) * per_page]:
+            dt_s = _fmt_jalali_dt(datetime.fromtimestamp(int(e["ts"]), timezone.utc) + timedelta(hours=3, minutes=30))
+            d = int(e["delta"])
+            direction = f"واریز {fmt_rial(d)}" if d > 0 else f"برداشت {fmt_rial(abs(d))}"
+            lines.append(f"• <code>{dt_s}</code> | <b>{direction}</b> | موجودی بعد: <code>{int(e['balance']) * 10:,}</code> ریال | {html.escape(_clear_ledger_note(str(e.get('note', ''))))}")
+    filter_row = [
+        {"text": ("✅ " if kind == k else "") + lbl, "callback_data": f"sales_ledger_kind:{k}"}
+        for k, lbl in kind_labels.items()
+    ]
+    rows = [filter_row[i:i + 3] for i in range(0, len(filter_row), 3)]
+    search_row = [{"text": "🔍 جستجو", "callback_data": "sales_ledger_search"}]
+    if query:
+        search_row.append({"text": "✖️ حذف جستجو", "callback_data": "sales_ledger_clear"})
+    rows.append(search_row)
+    nav = []
+    if page > 0:
+        nav.append({"text": "◀️ قبلی", "callback_data": f"sales_ledger_page:{page - 1}"})
+    if page < pages - 1:
+        nav.append({"text": "بعدی ▶️", "callback_data": f"sales_ledger_page:{page + 1}"})
+    if nav:
+        rows.append(nav)
+    rows.append([{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
+    kb = {"inline_keyboard": rows}
+    if message_id is not None:
+        edit_message(token, chat_id, message_id, "\n".join(lines), reply_markup=kb)
+    else:
+        send_message(token, chat_id, "\n".join(lines), reply_markup=kb, env=env, user_id=user_id)
+
+
 def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
     cb_id = cb["id"]
     user_id = cb["from"]["id"]
@@ -6444,7 +6798,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
     if data == "home_clear_purchase_alias":
         set_default_purchase_alias(user_id, "")
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "نام پیش‌فرض حذف شد."})
-        edit_message(token, chat_id, msg_id, home_menu_text(user_id), reply_markup=build_home_inline_keyboard(user_id, env))
+        edit_message(token, chat_id, msg_id, home_menu_text(user_id, env), reply_markup=build_home_inline_keyboard(user_id, env))
         return
 
     if data == "home_back":
@@ -6453,9 +6807,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         mode = get_user_menu_mode(user_id, env)
         if mode in ("both", "inline"):
             if cb.get("message", {}).get("text"):
-                edit_message(token, chat_id, msg_id, home_menu_text(user_id), reply_markup=build_home_inline_keyboard(user_id, env))
+                edit_message(token, chat_id, msg_id, home_menu_text(user_id, env), reply_markup=build_home_inline_keyboard(user_id, env))
             else:
-                send_message(token, chat_id, home_menu_text(user_id), reply_markup=build_home_inline_keyboard(user_id, env))
+                send_message(token, chat_id, home_menu_text(user_id, env), reply_markup=build_home_inline_keyboard(user_id, env))
         else:
             send_message(token, chat_id, "🏠 <b>منوی اصلی:</b>", env=env, user_id=user_id)
         return
@@ -6484,6 +6838,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             "home:ref": BTN_REFERRAL,
             "home:support": BTN_SUPPORT,
             "home:trial": BTN_TRIAL,
+            "home:winners": BTN_WINNERS,
             "home:check": BTN_CHECK,
             "adm_open": BTN_ADMIN,
         }
@@ -6626,7 +6981,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                              reply_markup=build_month_keyboard(gb, env=env, prefix=prefix, user_id=user_id))
                 return
             user_states[user_id] = {"step": "await_custom_month", "gb": gb, "target_username": target_username}
-            send_message(token, chat_id, f"✏️ مدت دلخواه برای <b>{gb} گیگ</b> را به عدد (تعداد ماه) بفرستید:", env=env, user_id=user_id)
+            send_message(token, chat_id, f"✏️ مدت دلخواه برای <b>{gb} گیگ</b> را به عدد بفرستید:\n• <b>۱ تا ۳۶</b> یعنی تعداد ماه (مثلاً ۲)\n• <b>۳۷ تا ۷۲۰</b> یعنی تعداد روز (مثلاً ۴۵ = ۴۵ روز)", env=env, user_id=user_id)
             return
         max_m = get_reseller_max_months(env, user_id)
         if int(m_s) > max_m:
@@ -7113,32 +7468,89 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         if not my_ords:
             send_message(token, chat_id, "🧾 هنوز هیچ خرید یا سفارشی برای شما ثبت نشده است.", env=env, user_id=user_id)
             return
-        st_map = {"approved": "✅ تاییدشده", "pending": "⏳ در انتظار", "processing": "⏳ در حال پردازش", "refunded": "♻️ برگشت وجه", "reverted": "🚫 لغو شده", "rejected": "❌ رد شده", "cancelled": "🚫 لغوشده"}
-        lines = []
-        for o in my_ords:
-            dt = _fmt_jalali_dt(datetime.fromtimestamp(int(o.get("created_at") or 0)))
-            st_lbl = st_map.get(o.get("status"), str(o.get("status") or "-"))
-            plan_s = "شارژ کیف پول" if o.get("type") == "topup" else f"{int(o.get('gb') or 0)} گیگابایت / {fmt_order_duration(o.get('months'))}"
-            account = o.get("panel_username")
-            account_label = f" | نام کاربری اشتراک: <code>{html.escape(str(account))}</code>" if account else ""
-            lines.append(f"• <code>#{o.get('id')}</code> | {plan_s} | <b>{fmt_rial(int(o.get('total_toman') or 0))}</b> | {st_lbl} | {dt}{account_label}")
-        send_message(token, chat_id, "🧾 <b>تاریخچه خرید و سفارش‌های شما (۱۵ مورد اخیر)</b>\n\n" + "\n".join(lines), env=env, user_id=user_id)
+        lines = [format_order_history_line(o) for o in my_ords]
+        kb = {"inline_keyboard": [
+            [{"text": "🔍 جستجو در تاریخچه", "callback_data": "my_orders_search"}],
+            [{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}],
+        ]}
+        send_message(token, chat_id, "🧾 <b>تاریخچه خرید و سفارش‌های شما (۱۵ مورد اخیر)</b>\n\n" + "\n".join(lines), reply_markup=kb, env=env, user_id=user_id)
         return
 
-    if data == "wallet_ledger" or data == "sales_ledger" or data.startswith("adm_u_ledger:"):
+    if data == "my_orders_search":
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        user_states[user_id] = {"step": "await_order_search"}
+        send_message(token, chat_id, "🔍 عبارت جستجو را بفرستید (کد سفارش، نام اشتراک، یا مبلغ):", env=env, user_id=user_id)
+        return
+
+    if data == "sales_ledger":
+        if user_id not in get_admin_ids(env):
+            return
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        user_states[user_id] = {"sales_filter": "all", "sales_query": "", "sales_page": 0}
+        _render_sales_ledger(token, chat_id, env, user_id, message_id=msg_id)
+        return
+
+    if data.startswith("sales_ledger_kind:"):
+        if user_id not in get_admin_ids(env):
+            return
+        kind = data.split(":", 1)[1]
+        if kind not in ("all", "sale", "topup", "refund", "deduct"):
+            return
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        st = dict(user_states.get(user_id) or {})
+        st["sales_filter"] = kind
+        st["sales_page"] = 0
+        user_states[user_id] = st
+        _render_sales_ledger(token, chat_id, env, user_id, message_id=msg_id)
+        return
+
+    if data.startswith("sales_ledger_page:"):
+        if user_id not in get_admin_ids(env):
+            return
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        try:
+            page = int(data.split(":", 1)[1])
+        except ValueError:
+            return
+        st = dict(user_states.get(user_id) or {})
+        st["sales_page"] = page
+        user_states[user_id] = st
+        _render_sales_ledger(token, chat_id, env, user_id, message_id=msg_id)
+        return
+
+    if data == "sales_ledger_search":
+        if user_id not in get_admin_ids(env):
+            return
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        st = dict(user_states.get(user_id) or {})
+        st["step"] = "await_sales_search"
+        user_states[user_id] = st
+        send_message(token, chat_id, "🔍 عبارت جستجو را بفرستید (متن یادداشت یا مبلغ):", env=env, user_id=user_id)
+        return
+
+    if data == "sales_ledger_clear":
+        if user_id not in get_admin_ids(env):
+            return
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        st = dict(user_states.get(user_id) or {})
+        st["sales_query"] = ""
+        st["sales_page"] = 0
+        user_states[user_id] = st
+        _render_sales_ledger(token, chat_id, env, user_id, message_id=msg_id)
+        return
+
+    if data == "wallet_ledger" or data.startswith("adm_u_ledger:"):
         target_uid = int(data.split(":", 1)[1]) if data.startswith("adm_u_ledger:") else user_id
         if data.startswith("adm_u_ledger:") and user_id not in get_admin_ids(env):
             return
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
-        ledger_key = f"sales_{target_uid}" if data == "sales_ledger" else str(target_uid)
+        ledger_key = str(target_uid)
         with users_file_lock(USERS_PATH):
             entries = load_json(LEDGER_PATH).get(ledger_key, [])
         if not entries:
             send_message(token, chat_id, "📭 هنوز تراکنشی برای این حساب ثبت نشده است.", env=env, user_id=user_id)
             return
-        if data == "sales_ledger":
-            title = "📜 <b>گزارش تراکنش‌های کیف فروش شما (۱۵ مورد آخر):</b>\n"
-        elif data.startswith("adm_u_ledger:"):
+        if data.startswith("adm_u_ledger:"):
             title = f"📜 <b>گزارش تراکنش‌های کیف پول کاربر <code>{target_uid}</code> (۱۵ مورد آخر):</b>\n"
         else:
             title = "📜 <b>گزارش تراکنش‌های کیف پول شخصی شما (۱۵ مورد آخر):</b>\n"
@@ -7712,10 +8124,74 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         show_admin_panel(token, chat_id, env, message_id=msg_id)
         return
 
+    if data == "my_tickets":
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        with tickets_file_lock():
+            mine = sorted(
+                (tk for tk in load_json(TICKETS_PATH).values() if int(tk.get("user_id") or 0) == user_id),
+                key=lambda x: int(x.get("updated_at") or 0),
+                reverse=True,
+            )
+        if not mine:
+            send_message(token, chat_id, "🎫 هنوز تیکتی ثبت نکرده‌اید. پیام خود را همینجا بفرستید تا تیکت جدید ساخته شود.", env=env, user_id=user_id)
+            user_states[user_id] = {"step": "await_support"}
+            return
+        st_map = {"waiting_admin": "⏳ در انتظار پاسخ", "answered": "💬 پاسخ داده شد", "closed": "🔒 بسته‌شده"}
+        rows = []
+        for tk in mine[:8]:
+            subj = str(tk.get("subject") or "تیکت پشتیبانی")[:40]
+            rows.append([{"text": f"{st_map.get(tk.get('status'), tk.get('status'))} #{tk['id']} • {subj}", "callback_data": f"usr_tk_view:{tk['id']}"}])
+        rows.append([{"text": "✏️ تیکت جدید", "callback_data": "my_tickets_new"}])
+        rows.append([{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
+        edit_message(token, chat_id, msg_id, "🎫 <b>تیکت‌های شما</b>\n\nبرای خواندن گفت‌وگو روی یک تیکت بزنید:", reply_markup={"inline_keyboard": rows})
+        return
+
+    if data == "my_tickets_new":
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        user_states[user_id] = {"step": "await_support"}
+        send_message(token, chat_id, "✏️ پیام، سوال یا اسکرین‌شات خود را بفرستید تا تیکت جدید ساخته شود:", env=env, user_id=user_id)
+        return
+
+    if data.startswith("usr_tk_view:"):
+        tid = data.split(":", 1)[1]
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        with tickets_file_lock():
+            tk = load_json(TICKETS_PATH).get(tid)
+        if not tk or int(tk.get("user_id") or 0) != user_id:
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "تیکت یافت نشد", "show_alert": True})
+            return
+        txt, kb = render_user_ticket_thread(tk)
+        edit_message(token, chat_id, msg_id, txt, reply_markup=kb)
+        return
+
+    if data.startswith("usr_tk_close:") or data.startswith("usr_tk_reopen:"):
+        reopen = data.startswith("usr_tk_reopen:")
+        tid = data.split(":", 1)[1]
+        with tickets_file_lock():
+            tickets = load_json(TICKETS_PATH)
+            tk = tickets.get(tid)
+            if not tk or int(tk.get("user_id") or 0) != user_id:
+                tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "تیکت یافت نشد", "show_alert": True})
+                return
+            tk["status"] = "waiting_admin" if reopen else "closed"
+            tk["updated_at"] = int(time.time())
+            save_json(TICKETS_PATH, tickets)
+        verb = "باز شد" if reopen else "بسته شد"
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"تیکت #{tid} {verb}"})
+        for adm_id in get_admin_ids(env):
+            try:
+                send_message(token, adm_id, f"🎫 کاربر <code>{user_id}</code> تیکت <code>#{tid}</code> را {'باز کرد' if reopen else 'بست'}.")
+            except Exception:
+                pass
+        # Re-render the thread so the buttons match the new state.
+        txt, kb = render_user_ticket_thread(tk)
+        edit_message(token, chat_id, msg_id, txt, reply_markup=kb)
+        return
+
     if data.startswith("usr_tk_reply:"):
         tid = data.split(":", 1)[1]
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
-        user_states[user_id] = {"step": "await_support"}
+        user_states[user_id] = {"step": "await_support", "ticket_id": tid}
         send_message(token, chat_id, f"↩️ پاسخ خود برای تیکت <code>#{html.escape(tid)}</code> را بنویسید:", env=env, user_id=user_id)
         return
 
@@ -8477,6 +8953,169 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         user_states[user_id] = {"step": "await_admin_setting", "key": key}
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         send_message(token, chat_id, f"✏️ مقدار جدید برای <b>{labels.get(key, key)}</b> را بفرستید:\n\n📌 مقدار فعلی: <code>{cur_shown}</code>", env=env, user_id=user_id)
+        return
+
+    if data == "adm_open_quotes" or data.startswith("adm_open_quotes:"):
+        if user_id not in get_admin_ids(env):
+            return
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        page = int(data.split(":", 1)[1]) if ":" in data else 0
+        quotes = _open_quotes()
+        per_page = 5
+        pages = max(1, (len(quotes) + per_page - 1) // per_page)
+        page = max(0, min(pages - 1, page))
+        if not quotes:
+            edit_message(token, chat_id, msg_id, "💳 هیچ فاکتور بازی (پرداخت‌نشده) وجود ندارد.", reply_markup={"inline_keyboard": [[{"text": "🔙 پنل ادمین", "callback_data": "adm_refresh"}]]})
+            return
+        kind_map = {"buy": "🛒 خرید", "topup": "👛 شارژ کیف", "traffic": "📦 ترافیک"}
+        lines = [f"💳 <b>فاکتورهای باز (پرداخت‌نشده) — {len(quotes)} مورد، صفحه {page + 1} از {pages}</b>\n"]
+        rows = []
+        for q in quotes[page * per_page:(page + 1) * per_page]:
+            qid = q["quote_id"]
+            amt = int(q.get("card_toman") or q.get("total_toman") or 0)
+            plan = "شارژ کیف پول" if q["kind"] == "topup" else f"{int(q.get('gb') or 0)} گیگ" + (f" / {fmt_order_duration(q.get('months'))}" if q.get("months") else "")
+            target = f" → <code>{html.escape(str(q.get('target_username') or ''))}</code>" if q.get("target_username") else ""
+            age = _fmt_jalali_dt(datetime.fromtimestamp(int(q.get("ts") or 0), timezone.utc) + timedelta(hours=3, minutes=30))
+            lines.append(f"• <code>#{qid[-8:]}</code> | {kind_map.get(q['kind'], q['kind'])} {q['method']} | کاربر <code>{q.get('user_id')}</code> | {plan}{target} | <b>{fmt_rial(amt)}</b> | {age}")
+            rows.append([{"text": f"🚫 لغو فاکتور #{qid[-8:]}", "callback_data": f"adm_quote_cancel:{qid}"}])
+        nav = []
+        if page > 0:
+            nav.append({"text": "◀️ قبلی", "callback_data": f"adm_open_quotes:{page - 1}"})
+        if page < pages - 1:
+            nav.append({"text": "بعدی ▶️", "callback_data": f"adm_open_quotes:{page + 1}"})
+        if nav:
+            rows.append(nav)
+        rows.append([{"text": "🔙 پنل ادمین", "callback_data": "adm_refresh"}])
+        edit_message(token, chat_id, msg_id, "\n".join(lines), reply_markup={"inline_keyboard": rows})
+        return
+
+    if data.startswith("adm_quote_cancel:"):
+        if user_id not in get_admin_ids(env):
+            return
+        qid = data.split(":", 1)[1]
+        open_q = [q for q in _open_quotes() if q["quote_id"] == qid]
+        if not open_q:
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "فاکتور باز یافت نشد", "show_alert": True})
+            return
+        update_invoice(qid, {"cancelled": True})
+        owner = int(open_q[0].get("user_id") or 0)
+        if owner:
+            try:
+                send_message(token, owner, f"🚫 فاکتور پرداخت <code>#{qid[-8:]}</code> توسط مدیریت لغو شد.\nدر صورت سوال به پشتیبانی پیام بدهید.", env=env, user_id=owner)
+            except Exception:
+                pass
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"فاکتور #{qid[-8:]} لغو شد"})
+        # Re-render the list (first page) so the cancelled quote is gone.
+        quotes = _open_quotes()
+        if not quotes:
+            edit_message(token, chat_id, msg_id, "💳 هیچ فاکتور بازی (پرداخت‌نشده) وجود ندارد.", reply_markup={"inline_keyboard": [[{"text": "🔙 پنل ادمین", "callback_data": "adm_refresh"}]]})
+            return
+        kind_map = {"buy": "🛒 خرید", "topup": "👛 شارژ کیف", "traffic": "📦 ترافیک"}
+        lines = [f"💳 <b>فاکتورهای باز (پرداخت‌نشده) — {len(quotes)} مورد</b>\n"]
+        rows = []
+        for q in quotes[:5]:
+            qid2 = q["quote_id"]
+            amt = int(q.get("card_toman") or q.get("total_toman") or 0)
+            plan = "شارژ کیف پول" if q["kind"] == "topup" else f"{int(q.get('gb') or 0)} گیگ" + (f" / {fmt_order_duration(q.get('months'))}" if q.get("months") else "")
+            target = f" → <code>{html.escape(str(q.get('target_username') or ''))}</code>" if q.get("target_username") else ""
+            age = _fmt_jalali_dt(datetime.fromtimestamp(int(q.get("ts") or 0), timezone.utc) + timedelta(hours=3, minutes=30))
+            lines.append(f"• <code>#{qid2[-8:]}</code> | {kind_map.get(q['kind'], q['kind'])} {q['method']} | کاربر <code>{q.get('user_id')}</code> | {plan}{target} | <b>{fmt_rial(amt)}</b> | {age}")
+            rows.append([{"text": f"🚫 لغو فاکتور #{qid2[-8:]}", "callback_data": f"adm_quote_cancel:{qid2}"}])
+        if len(quotes) > 5:
+            rows.append([{"text": "بعدی ▶️", "callback_data": "adm_open_quotes:1"}])
+        rows.append([{"text": "🔙 پنل ادمین", "callback_data": "adm_refresh"}])
+        edit_message(token, chat_id, msg_id, "\n".join(lines), reply_markup={"inline_keyboard": rows})
+        return
+
+    if data == "adm_pending_orders" or data.startswith("adm_pending_orders:"):
+        if user_id not in get_admin_ids(env):
+            return
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        page = int(data.split(":", 1)[1]) if ":" in data else 0
+        orders = load_json(ORDERS_PATH)
+        pend = sorted((o for o in orders.values() if o.get("status") == "pending"),
+                      key=lambda x: int(x.get("created_at") or 0), reverse=True)
+        per_page = 5
+        pages = max(1, (len(pend) + per_page - 1) // per_page)
+        page = max(0, min(pages - 1, page))
+        if not pend:
+            edit_message(token, chat_id, msg_id, "⏳ هیچ سفارش در انتظاری وجود ندارد.", reply_markup={"inline_keyboard": [[{"text": "🔙 پنل ادمین", "callback_data": "adm_refresh"}]]})
+            return
+        lines = [f"⏳ <b>سفارش‌های در انتظار — {len(pend)} مورد، صفحه {page + 1} از {pages}</b>\n"]
+        rows = []
+        for o in pend[page * per_page:(page + 1) * per_page]:
+            oid = o.get("id", "")
+            plan = "شارژ کیف پول" if o.get("type") == "topup" else f"{int(o.get('gb') or 0)} گیگ" + (f" / {fmt_order_duration(o.get('months'))}" if o.get("months") else "")
+            target = o.get("target_username") or o.get("panel_username") or ""
+            target_s = f" → <code>{html.escape(str(target))}</code>" if target else ""
+            dt = _fmt_jalali_dt(datetime.fromtimestamp(int(o.get("created_at") or 0), timezone.utc) + timedelta(hours=3, minutes=30))
+            lines.append(f"• <code>#{oid}</code> | {plan}{target_s} | کاربر <code>{o.get('user_id')}</code> | <b>{fmt_rial(int(o.get('total_toman') or 0))}</b> | {dt}")
+            rows.append([
+                {"text": f"✅ تایید #{oid}", "callback_data": f"adm_ok:{oid}"},
+                {"text": "❌ رد", "callback_data": f"adm_no:{oid}"},
+                {"text": "🚫 لغو", "callback_data": f"adm_cancel:{oid}"},
+            ])
+        nav = []
+        if page > 0:
+            nav.append({"text": "◀️ قبلی", "callback_data": f"adm_pending_orders:{page - 1}"})
+        if page < pages - 1:
+            nav.append({"text": "بعدی ▶️", "callback_data": f"adm_pending_orders:{page + 1}"})
+        if nav:
+            rows.append(nav)
+        rows.append([{"text": "🔙 پنل ادمین", "callback_data": "adm_refresh"}])
+        edit_message(token, chat_id, msg_id, "\n".join(lines), reply_markup={"inline_keyboard": rows})
+        return
+
+    if data == "adm_revert":
+        if user_id not in get_admin_ids(env):
+            return
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        user_states[user_id] = {"step": "await_revert_order"}
+        send_message(token, chat_id, "🚫 کد سفارش تاییدشده را بفرستید (مثلاً <code>E072B3AC</code>):", env=env, user_id=user_id)
+        return
+
+    if data.startswith("adm_revert_confirm:"):
+        if user_id not in get_admin_ids(env):
+            return
+        oid = data.split(":", 1)[1]
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "⏳ در حال برگشت سفارش..."})
+        ok_r, msg_r = revert_approved_order(env, oid, token=token)
+        if ok_r:
+            edit_message(token, chat_id, msg_id, f"✅ سفارش <code>#{oid}</code> برگشت خورد.\n{html.escape(msg_r)}", reply_markup={"inline_keyboard": [[{"text": "🔙 پنل ادمین", "callback_data": "adm_refresh"}]]})
+        else:
+            edit_message(token, chat_id, msg_id, f"❌ برگشت سفارش <code>#{oid}</code> انجام نشد:\n{html.escape(msg_r)}", reply_markup={"inline_keyboard": [[{"text": "🔙 پنل ادمین", "callback_data": "adm_refresh"}]]})
+        return
+
+    if data == "adm_activity":
+        if user_id not in get_admin_ids(env):
+            return
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        orders = load_json(ORDERS_PATH)
+        users = load_json(USERS_PATH)
+        recent = sorted(
+            (o for o in orders.values()
+             if o.get("admin_id") and o.get("pay_method") in ("admin_manual", "admin_miniapp")),
+            key=lambda o: int(o.get("created_at") or 0), reverse=True,
+        )
+        if not recent:
+            edit_message(token, chat_id, msg_id, "🧾 فعالیتی برای ادمین‌ها ثبت نشده است.", reply_markup={"inline_keyboard": [[{"text": "🔙 پنل ادمین", "callback_data": "adm_refresh"}]]})
+            return
+        by_admin: dict[str, list] = {}
+        for o in recent:
+            by_admin.setdefault(str(o.get("admin_id")), []).append(o)
+        owner_id = str(get_revenue_owner_uid(env))
+        lines = ["🧾 <b>فعالیت ثبت‌شدهٔ ادمین‌ها (شارژ دستی کیف پول)</b>\n"]
+        for admin_id, entries in by_admin.items():
+            role = "صاحب ربات" if admin_id == owner_id else "ادمین"
+            lines.append(f"<b>{role} · {admin_id}</b> — {len(entries)} شارژ دستی")
+            for o in entries[:8]:
+                dt = _fmt_jalali_dt(datetime.fromtimestamp(int(o.get("created_at") or 0), timezone.utc) + timedelta(hours=3, minutes=30))
+                lines.append(f"• #{o.get('id')} | کاربر <code>{o.get('user_id')}</code> | <b>{fmt_rial(int(o.get('total_toman') or 0))}</b> | {o.get('status')} | {dt}")
+            lines.append("")
+        txt = "\n".join(lines)
+        if len(txt) > 3800:
+            txt = txt[:3800] + "\n…"
+        edit_message(token, chat_id, msg_id, txt, reply_markup={"inline_keyboard": [[{"text": "🔙 پنل ادمین", "callback_data": "adm_refresh"}]]})
         return
 
     if data.startswith("adm_ok:") or data.startswith("adm_no:") or data.startswith("adm_cancel:"):
