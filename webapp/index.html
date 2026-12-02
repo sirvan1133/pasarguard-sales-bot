@@ -86,26 +86,25 @@
     .user-meta { flex: 1; min-width: 0; }
     .user-meta h1 { margin: 0; font-size: 16px; font-weight: 800; text-align: left; }
     .user-meta span { font-size: 11.5px; color: var(--muted); cursor: pointer; display: block; margin-top: 1px; }
+    /* Minimal topbar: the identity lines sit bare on the background —
+       no framed box, no divider. The copy-on-tap rows keep their tap
+       feedback, and the balance is plain text too. */
     .id-box {
       display: flex; flex-direction: column; gap: 2px;
       width: 100%;
-      padding: 6px 10px;
-      border: 1px solid var(--card-border); border-radius: 10px;
-      background: rgba(255,255,255,.03);
+      padding: 0;
     }
     .id-box .id-line {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      margin-top: 0; padding: 2px 4px; border-radius: 6px;
+      margin-top: 0; padding: 2px 0; border-radius: 6px;
       transition: transform .15s ease, background-color .15s ease;
     }
     .id-box .id-line:active { transform: scale(.97); background: rgba(251,191,36,.15); }
-    .id-box .id-sep { height: 1px; width: 100%; background: var(--card-border); }
     .id-box .copy-ico { flex: none; }
     #uUsernameHandle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
     .pill-bal {
       text-align: left; color: var(--text);
-      background: var(--card); border: 1px solid var(--card-border);
-      padding: 6px 10px; border-radius: 10px;
+      padding: 0;
       font-size: 12px; font-weight: 800; white-space: nowrap;
     }
     .pill-bal::before {
@@ -681,7 +680,6 @@
           <div class="id-box" dir="ltr">
             <h1 id="uName">در حال بارگذاری...</h1>
             <span id="uUsernameCopy" class="id-line" onclick="copyUsername()" hidden><bdi dir="ltr" id="uUsernameHandle">@...</bdi><span class="copy-ico">📋</span></span>
-            <span class="id-sep" aria-hidden="true"></span>
             <span id="uIdCopy" class="id-line" onclick="copyUid()"><span class="id-text">🆔 <bdi dir="ltr" id="uIdNum">...</bdi></span><span class="copy-ico">📋</span></span>
           </div>
         </div>

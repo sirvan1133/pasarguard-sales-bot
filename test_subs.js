@@ -141,9 +141,14 @@ check('home topbar shows the full name (first + last)',
   html.includes("document.getElementById('uName').innerText = fullName"));
 check('home topbar name is left-aligned',
   html.includes('.user-meta h1 { margin: 0; font-size: 16px; font-weight: 800; text-align: left; }'));
-check('home topbar has a small framed box for ID + username',
+check('home topbar identity is frameless: plain text lines, no box, no divider',
   html.includes('class="id-box"') && html.includes('id="uIdCopy"')
-  && html.includes('id="uUsernameCopy"') && html.includes('class="id-sep"'));
+  && html.includes('id="uUsernameCopy"') && !html.includes('id-sep')
+  && html.includes('no framed box, no divider'),
+  'the id-box must carry no border/background and the divider must be gone');
+check('home topbar balance is plain text too (no pill frame)',
+  html.includes('.pill-bal {') && !html.includes('.pill-bal {\n      text-align: left; color: var(--text);\n      background: var(--card);'),
+  'the balance pill must have no card background or border');
 check('home topbar box spans the meta width so name and box align',
   html.includes('.id-box {') && html.includes('width: 100%;'));
 check('home topbar box items copy on tap',
