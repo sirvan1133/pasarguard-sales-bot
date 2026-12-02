@@ -146,14 +146,16 @@ check('home topbar identity is frameless: plain text lines, no box, no divider',
   && html.includes('id="uUsernameCopy"') && !html.includes('id-sep')
   && html.includes('no framed box, no divider'),
   'the id-box must carry no border/background and the divider must be gone');
-check('home topbar balance is plain text too (no pill frame)',
-  html.includes('.pill-bal {') && !html.includes('.pill-bal {\n      text-align: left; color: var(--text);\n      background: var(--card);'),
-  'the balance pill must have no card background or border');
-check('balance sits next to the identity block, so it never floats far away',
-  html.includes('.pill-bal {\n      width: auto; flex: none;')
-  && html.includes('id="topBalAmt"') && html.includes("getElementById('topBalAmt').innerText = balStr;")
-  && html.includes('.pill-bal #topBalAmt { display: block; overflow: hidden; text-overflow: ellipsis; }'),
-  'the pill is auto-width next to the name/ID; it grows leftward into empty space, never pushing them');
+check('balance is a row inside the identity block (no separate pill column)',
+  !html.includes('.pill-bal') && !html.includes('class="pill-bal"')
+  && html.includes('<div class="bal-row" id="topBal"><span class="bal-tag">موجودی</span><span id="topBalAmt">')
+  && html.includes('.bal-row { display: flex; align-items: baseline; gap: 6px;'),
+  'one tidy stack — name, username, ID, balance — instead of a floating balance column');
+check('balance row keeps its amount wiring (JS fills it, colour loop targets it)',
+  html.includes('id="topBalAmt"') && html.includes("getElementById('topBalAmt').innerText = balStr;")
+  && html.includes("#topBalAmt { display: inline; margin-top: 0; cursor: default; color: inherit;")
+  && html.includes(".bal-row .bal-tag { font-size: .8em; font-weight: 700; color: var(--muted); }"),
+  'the amount still gets its text and colour from the same JS; the label stays muted like USER / ID');
 check('username and ID carry small ID / USER labels, 20% smaller than the value',
   html.includes('<span class="id-tag">USER</span>') && html.includes('<span class="id-tag">ID</span>')
   && !html.slice(html.indexOf('<div class="topbar">'), html.indexOf('id="blockedBanner"')).includes('🆔')
@@ -199,17 +201,18 @@ check('profile photo caption (name) sits on the left, filling the empty space',
   /\.profile-photo-caption \{[^}]*text-align: left;/.test(html));
 check('topbar avatar does not shift sideways between tabs',
   html.includes('html { scrollbar-gutter: stable; overflow-x: hidden; }'));
-check('home topbar identity block does not stretch, so the balance stays next to it',
+check('home topbar identity block does not stretch (one tidy unit)',
   html.includes('.topbar {\n      position: sticky; top: 0; z-index: 20; background: var(--bg);\n      display: flex; align-items: center; justify-content: flex-start; gap: 8px;')
   && html.includes('.brand { display: flex; align-items: stretch; gap: 8px; flex: none;')
   && html.includes('.user-meta { flex: none; min-width: 0; }')
   && html.includes('.id-box {\n      display: flex; flex-direction: column;'),
-  'space-between used to push the balance to the far edge no matter the sizing');
-check('home topbar stacks name, username and ID top to bottom in the box',
+  'the brand no longer stretches, so nothing is pushed to the far edge');
+check('home topbar stacks name, username, ID and balance top to bottom in the box',
   html.includes('.id-box {\n      display: flex; flex-direction: column;')
   && html.includes('<div class="id-box" dir="ltr">\n            <h1 id="uName">')
   && html.includes('class="id-line" onclick="copyUsername()"')
-  && html.includes('class="id-line" onclick="copyUid()"'));
+  && html.includes('class="id-line" onclick="copyUid()"')
+  && html.includes('class="bal-row" id="topBal"'));
 check('no copy icon in the topbar (tapping a row still copies)',
   !html.slice(html.indexOf('<div class="topbar">'), html.indexOf('id="blockedBanner"')).includes('copy-ico')
   && !html.slice(html.indexOf('<div class="topbar">'), html.indexOf('id="blockedBanner"')).includes('📋')

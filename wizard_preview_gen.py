@@ -26,8 +26,8 @@ home = home.replace('id="receiptRequestsButton" disabled', 'id="receiptRequestsB
 topbar = '''<div class="topbar"><div class="brand"><div class="avatar" id="uAvatar"><span>س</span></div>
 <div class="user-meta"><div class="id-box" dir="ltr"><h1 id="uName">Sirvan Ahmadi</h1>
 <span class="id-line" id="uUsernameCopy"><span class="id-text"><span class="id-tag">USER</span> <bdi id="uUsernameHandle">@ahmadisirvan1</bdi></span></span>
-<span class="id-line" id="uIdCopy"><span class="id-text"><span class="id-tag">ID</span> <bdi id="uIdNum">5842503635</bdi></span></span></div></div>
-<div class="pill-bal" id="topBal"><span id="topBalAmt">۱٬۲۵۰٬۰۰۰ تومان</span></div></div></div>'''
+<span class="id-line" id="uIdCopy"><span class="id-text"><span class="id-tag">ID</span> <bdi id="uIdNum">5842503635</bdi></span></span></div>
+<div class="bal-row" id="topBal"><span class="bal-tag">موجودی</span><span id="topBalAmt">۱٬۲۵۰٬۰۰۰ تومان</span></div></div></div></div>'''
 
 def wizard_state(title, step_no, body_html):
     """A static copy of the wizard modal in one step state."""
