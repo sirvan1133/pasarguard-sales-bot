@@ -330,5 +330,130 @@ check('S8 top-up ceiling is an admin setting in the form',
   && html.includes('سقف شارژ کیف پول (تومان)')
   && html.includes("'max_pending_orders','topup_max_toman','pending_alert_minutes'"));
 
+// --- 11. Guided "شروع کنید" wizard (MiniApp only) ----------------------
+// One question at a time; the customer only taps a choice. The wizard
+// never buys anything itself: it hands the collected choices to the
+// existing shop flow. The direct home buttons stay for returning users.
+check('home has a Start button (and the direct buttons stay)',
+  html.includes('onclick="openWizard()"') && html.includes('🚀 شروع کنید')
+  && html.includes("goTab('shop')") && html.includes('خرید سرویس')
+  && html.includes('تمدید سرویس') && html.includes('claimTrial()'));
+check('wizard modal exists with title, step counter, body and back button',
+  html.includes('id="wizardModal"') && html.includes('id="wzTitle"')
+  && html.includes('id="wzSteps"') && html.includes('id="wzBody"')
+  && html.includes('id="wzBackBtn"') && html.includes('onclick="wzBack()"'));
+check('wizard reuses the shop flow for checkout (no duplicate buy logic)',
+  html.includes('function wzCheckout(method)')
+  && html.includes('const { action, gb, months, renewTarget, renewLink } = wz;')
+  && html.includes('selectGb(gb); selectMonth(months);')
+  && html.includes('startRenew(renewTarget, renewLink)')
+  && html.includes("if (method === 'wallet') payWallet();")
+  && html.includes('else openPayBox(method)')
+  && html.includes('await calcPrice()'));
+check('wizard trial choice reuses claimTrial',
+  html.includes("if (action === 'trial') { closeWizard(); claimTrial(); return; }"));
+check('wizard has a back step and a close button',
+  html.includes('function wzBack()') && html.includes('onclick="closeWizard()"'));
+
+// Run the REAL wizard step flow against a fake DOM.
+const wzSrc = extract(html, "    // --- Guided \"شروع کنید\" wizard", '\n    async function claimTrial()', false);
+function mkWzEl() {
+  return { textContent: '', innerHTML: '', value: '', style: {}, classList: { add() {}, remove() {} } };
+}
+const wzEls = { wzTitle: mkWzEl(), wzSteps: mkWzEl(), wzBody: mkWzEl(), wzBackBtn: mkWzEl(), wizardModal: mkWzEl(), wzRenewLinkInput: mkWzEl() };
+const wzDocument = { getElementById(id) { return wzEls[id] || mkWzEl(); } };
+const wzState = { settings: { gb_options: [10, 30, 100] }, subs: [
+  { username: 'u1', alias: 'سرویس اصلی', limit_gb: 30, expire_text: '1405-10-01', status: 'active' },
+  { username: 'u2', alias: '', limit_gb: 100, expire_text: '1405-11-01', status: 'expired' },
+] };
+const wzCalls = [];
+const wzStubs = {
+  document: wzDocument, state: wzState,
+  ticketText: s => s,
+  showToast: msg => wzCalls.push(['toast', msg]),
+  claimTrial: () => wzCalls.push(['claimTrial']),
+  selectGb: g => wzCalls.push(['selectGb', g]),
+  selectMonth: m => wzCalls.push(['selectMonth', m]),
+  startRenew: (u, l) => wzCalls.push(['startRenew', u, l]),
+  clearRenewTarget: () => wzCalls.push(['clearRenewTarget']),
+  goTab: t => wzCalls.push(['goTab', t]),
+  calcPrice: async () => { wzCalls.push(['calcPrice']); },
+  payWallet: () => wzCalls.push(['payWallet']),
+  openPayBox: m => wzCalls.push(['openPayBox', m]),
+};
+const wzFn = new Function('document', 'state', 'ticketText', 'showToast', 'claimTrial',
+  'selectGb', 'selectMonth', 'startRenew', 'clearRenewTarget', 'goTab', 'calcPrice',
+  'payWallet', 'openPayBox',
+  wzSrc + '\nreturn { openWizard, closeWizard, wzGo, wzBack, wzPickAction, wzPickGb, wzPickMonths, wzPickRenewSub, wzSubmitRenewLink, wzCheckout, getWz: () => wz };');
+const WZ = wzFn(wzDocument, wzState, wzStubs.ticketText, wzStubs.showToast, wzStubs.claimTrial,
+  wzStubs.selectGb, wzStubs.selectMonth, wzStubs.startRenew, wzStubs.clearRenewTarget,
+  wzStubs.goTab, wzStubs.calcPrice, wzStubs.payWallet, wzStubs.openPayBox);
+
+WZ.openWizard();
+check('wizard opens on the action step (buy / renew / trial) with no back button',
+  wzEls.wzTitle.textContent.includes('چه کاری')
+  && wzEls.wzBody.innerHTML.includes('خرید سرویس جدید')
+  && wzEls.wzBody.innerHTML.includes('تمدید سرویس')
+  && wzEls.wzBody.innerHTML.includes('تست رایگان')
+  && wzEls.wzSteps.textContent.includes('۱')
+  && wzEls.wzBackBtn.style.display === 'none');
+WZ.wzPickAction('buy');
+check('buy path asks for GB (from the shop options)',
+  wzEls.wzTitle.textContent.includes('حجمی')
+  && wzEls.wzBody.innerHTML.includes('10 گیگ')
+  && wzEls.wzBody.innerHTML.includes('30 گیگ')
+  && wzEls.wzBody.innerHTML.includes('100 گیگ')
+  && wzEls.wzBackBtn.style.display !== 'none');
+WZ.wzPickGb(30);
+check('after GB it asks for the duration',
+  wzEls.wzTitle.textContent.includes('مدت اعتبار')
+  && wzEls.wzBody.innerHTML.includes('۱ ماهه')
+  && wzEls.wzBody.innerHTML.includes('۱۲ ماهه'));
+WZ.wzPickMonths(3);
+check('after the duration it asks how to pay',
+  wzEls.wzTitle.textContent.includes('پرداخت')
+  && wzEls.wzBody.innerHTML.includes('کیف پول')
+  && wzEls.wzBody.innerHTML.includes('کارت‌به‌کارت')
+  && wzEls.wzBody.innerHTML.includes('تتر'));
+WZ.wzBack();
+check('back returns to the duration step',
+  wzEls.wzTitle.textContent.includes('مدت اعتبار'));
+WZ.wzBack();
+check('back again returns to the GB step',
+  wzEls.wzTitle.textContent.includes('حجمی'));
+WZ.wzBack();
+check('back from GB returns to the action step',
+  wzEls.wzTitle.textContent.includes('چه کاری'));
+WZ.wzPickAction('renew');
+check('renew path lists the user services to pick',
+  wzEls.wzTitle.textContent.includes('کدام سرویس')
+  && wzEls.wzBody.innerHTML.includes('u1')
+  && wzEls.wzBody.innerHTML.includes('u2')
+  && wzEls.wzBody.innerHTML.includes('تمدید با لینک اشتراک'));
+WZ.wzPickRenewSub('u2');
+check('picking a service goes to the GB step',
+  wzEls.wzTitle.textContent.includes('حجمی'));
+WZ.wzPickGb(100); WZ.wzPickMonths(6);
+check('renew path also ends at the payment step',
+  wzEls.wzTitle.textContent.includes('پرداخت'));
+WZ.openWizard();
+WZ.wzPickAction('renew');
+WZ.wzGo('renew-link');
+check('link step asks for the subscription link',
+  wzEls.wzTitle.textContent.includes('لینک سابسکریپشن')
+  && wzEls.wzBody.innerHTML.includes('wzRenewLinkInput'));
+wzEls.wzRenewLinkInput.value = 'not-a-link';
+WZ.wzSubmitRenewLink();
+check('a bad link is refused with a toast, staying on the link step',
+  wzCalls.some(c => c[0] === 'toast') && wzEls.wzTitle.textContent.includes('لینک سابسکریپشن'));
+wzEls.wzRenewLinkInput.value = 'https://panel.example/sub/abc123';
+WZ.wzSubmitRenewLink();
+check('a good link goes to the GB step',
+  wzEls.wzTitle.textContent.includes('حجمی'));
+WZ.openWizard();
+WZ.wzPickAction('trial');
+check('trial choice hands off to claimTrial',
+  wzCalls.some(c => c[0] === 'claimTrial'));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

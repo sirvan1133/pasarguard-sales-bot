@@ -354,6 +354,31 @@
       background: var(--bg2); border: 1px solid var(--card-border); border-radius: 14px;
       padding: 16px; max-width: 340px; width: 100%; text-align: center; animation: fadeSlide .25s ease;
     }
+    /* Guided "شروع کنید" wizard (MiniApp only): one question at a time,
+       the customer only taps a choice. It never buys anything itself —
+       it hands the collected choices to the existing shop flow. */
+    .start-cta {
+      width: 100%; padding: 14px; font-size: 16px; font-weight: 800;
+      background: linear-gradient(135deg, #7c3aed, #4f46e5); border: none;
+      box-shadow: 0 6px 20px rgba(124, 58, 237, .35);
+    }
+    .start-cta:active { transform: scale(.98); }
+    .wizard-card { max-width: 400px; text-align: right; }
+    .wizard-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 2px; }
+    .wizard-title { font-size: 15px; font-weight: 800; }
+    .wizard-steps { font-size: 11px; margin-bottom: 12px; }
+    .wizard-body { display: grid; gap: 8px; }
+    .wz-opt {
+      width: 100%; text-align: right; padding: 12px 14px; font-size: 14px;
+      background: rgba(255,255,255,.05); border: 1px solid var(--card-border);
+      border-radius: 12px; color: var(--text); cursor: pointer;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    .wz-opt:active { transform: scale(.98); background: rgba(124, 58, 237, .18); }
+    .wz-opt .wz-sub { font-size: 11.5px; color: var(--muted); }
+    .wizard-foot { margin-top: 14px; display: flex; justify-content: flex-start; }
+    .wz-link-row { display: flex; gap: 8px; }
+    .wz-link-row input { flex: 1; min-width: 0; }
     .muted { color: var(--muted); font-size: 12px; }
     #page-admin > .admin-accordion-card {
       margin-bottom: 7px; padding: 0; border-radius: 12px;
@@ -598,6 +623,26 @@
       <img id="qrImg" alt="QR اشتراک" style="width:160px;max-width:100%;aspect-ratio:1;border-radius:14px;background:#fff;padding:6px" />
       <p id="qrSubDetails" class="stat-box" style="white-space:pre-line;text-align:start;font-size:12px;margin:8px 0"></p>
       <p id="qrSubUrl" dir="ltr" class="muted" style="word-break:break-all;margin:8px 0"></p>
+      <div class="btn-row" style="margin-top:10px">
+        <button class="btn" onclick="shareQrSubscription()">📤 اشتراک‌گذاری</button>
+        <button class="btn btn-primary" onclick="closeQr()">بستن</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="wizardModal" class="modal-bg" onclick="if(event.target===this) closeWizard()">
+    <div class="modal-card wizard-card">
+      <div class="wizard-head">
+        <span id="wzTitle" class="wizard-title"></span>
+        <button class="btn btn-sm" onclick="closeWizard()">✕</button>
+      </div>
+      <div id="wzSteps" class="wizard-steps muted"></div>
+      <div id="wzBody" class="wizard-body"></div>
+      <div class="wizard-foot">
+        <button id="wzBackBtn" class="btn btn-sm" onclick="wzBack()">‹ برگشت</button>
+      </div>
+    </div>
+  </div>
       <button type="button" class="btn btn-primary btn-sm" style="width:100%;margin-bottom:6px" onclick="shareQrSubscription()">ارسال در تلگرام</button>
       <div class="btn-row">
         <button class="btn btn-primary btn-sm" style="flex:1" onclick="copyText(document.getElementById('qrSubUrl').innerText)">📋 کپی لینک</button>
@@ -655,6 +700,9 @@
         </div>
       </div>
       <div id="noticeBanner" class="card notice-banner" style="display:none"></div>
+
+      <button type="button" class="btn btn-primary start-cta" onclick="openWizard()">🚀 شروع کنید</button>
+      <div class="muted" style="text-align:center;font-size:11px;margin:6px 0 2px">قدم‌به‌قدم راهنمایی می‌شوید؛ فقط انتخاب کنید</div>
 
       <div class="hero-tiles">
         <button type="button" class="hero-tile blue" onclick="goTab('shop')">
@@ -2460,6 +2508,127 @@
       } else {
         window.open(goUrl, '_blank');
       }
+    }
+
+    // --- Guided "شروع کنید" wizard (MiniApp only) ---
+    // One question at a time; the customer only taps a choice. The wizard
+    // never buys anything itself: it collects GB / months / payment (and,
+    // for renew, which sub or link) and hands them to the existing shop
+    // flow (selectGb / selectMonth / startRenew / payWallet / openPayBox).
+    // The direct home buttons stay untouched for returning users.
+    let wz = { history: [], step: '', action: '', gb: 0, months: 1, renewTarget: '', renewLink: '' };
+
+    function openWizard() {
+      wz = { history: [], step: '', action: '', gb: 0, months: 1, renewTarget: '', renewLink: '' };
+      wzGo('action');
+      document.getElementById('wizardModal').classList.add('show');
+    }
+    function closeWizard() {
+      document.getElementById('wizardModal').classList.remove('show');
+      wz = { history: [], step: '', action: '', gb: 0, months: 1, renewTarget: '', renewLink: '' };
+    }
+    function wzGo(step) {
+      if (wz.step) wz.history.push(wz.step);
+      wz.step = step;
+      wzRender();
+    }
+    function wzBack() {
+      const prev = wz.history.pop();
+      if (!prev) { closeWizard(); return; }
+      wz.step = prev;
+      wzRender();
+    }
+    function wzOpt(label, sub, onclick) {
+      return `<button type="button" class="wz-opt" onclick="${onclick}"><span>${label}</span>${sub ? `<span class="wz-sub">${sub}</span>` : ''}</button>`;
+    }
+    function wzRender() {
+      const title = document.getElementById('wzTitle');
+      const steps = document.getElementById('wzSteps');
+      const body = document.getElementById('wzBody');
+      const back = document.getElementById('wzBackBtn');
+      steps.textContent = 'قدم ' + (wz.history.length + 1).toLocaleString('fa-IR');
+      back.style.display = wz.history.length ? '' : 'none';
+      if (wz.step === 'action') {
+        title.textContent = 'چه کاری می‌خواهید انجام دهید؟';
+        body.innerHTML =
+          wzOpt('🛒 خرید سرویس جدید', 'سرویس تازه با حجم و مدت دلخواه', "wzPickAction('buy')") +
+          wzOpt('🔄 تمدید سرویس', 'تمدید سرویس فعلی یا با لینک', "wzPickAction('renew')") +
+          wzOpt('🎁 تست رایگان', 'یک گیگ، یک ساعت، رایگان', "wzPickAction('trial')");
+      } else if (wz.step === 'gb') {
+        title.textContent = 'چه حجمی می‌خواهید؟';
+        const opts = state.settings.gb_options || [10, 20, 30, 50, 100, 200];
+        body.innerHTML = opts.map(g => wzOpt(`${g} گیگ`, '', `wzPickGb(${g})`)).join('');
+      } else if (wz.step === 'months') {
+        title.textContent = 'مدت اعتبار چقدر باشد؟';
+        body.innerHTML = [1, 2, 3, 6, 12].map(m =>
+          wzOpt(`${m.toLocaleString('fa-IR')} ماهه`, '', `wzPickMonths(${m})`)).join('');
+      } else if (wz.step === 'pay') {
+        title.textContent = 'چطور پرداخت می‌کنید؟';
+        body.innerHTML =
+          wzOpt('👛 کیف پول', 'پرداخت آنی از موجودی', "wzCheckout('wallet')") +
+          wzOpt('💳 کارت‌به‌کارت', 'واریز و ارسال رسید', "wzCheckout('card')") +
+          wzOpt('🪙 تتر (BEP20)', 'پرداخت با USDT', "wzCheckout('usdt')");
+      } else if (wz.step === 'renew-pick') {
+        title.textContent = 'کدام سرویس را تمدید می‌کنید؟';
+        const subs = (state.subs || []).filter(s => s.username);
+        let html = '';
+        if (!subs.length) {
+          html += '<div class="muted" style="font-size:12.5px">هنوز سرویسی ندارید؛ می‌توانید با لینک تمدید کنید یا سرویس تازه بخرید.</div>';
+        }
+        html += subs.map(s => {
+          const name = ticketText(s.alias || s.username);
+          const sub = `📦 ${s.limit_gb || '∞'} گیگ · ⏳ ${s.expire_text || '-'}`;
+          return wzOpt(`🆔 ${name}`, sub, `wzPickRenewSub('${s.username}')`);
+        }).join('');
+        html += wzOpt('🔗 تمدید با لینک اشتراک', 'لینک را از برنامه کپی کنید', "wzGo('renew-link')");
+        if (!subs.length) {
+          html += wzOpt('🛒 خرید سرویس جدید', '', "wzPickAction('buy')");
+        }
+        body.innerHTML = html;
+      } else if (wz.step === 'renew-link') {
+        title.textContent = 'لینک سابسکریپشن را وارد کنید';
+        body.innerHTML = `<div class="muted" style="font-size:12.5px">لینک را از برنامه (Hiddify یا V2RayNG ← اشتراک‌ها ← کپی لینک) بگیرید و اینجا بچسبانید.</div>
+          <div class="wz-link-row"><input id="wzRenewLinkInput" type="url" dir="ltr" placeholder="https://.../sub/..." autocomplete="off" />
+          <button type="button" class="btn btn-primary" onclick="wzSubmitRenewLink()">ادامه</button></div>`;
+      }
+    }
+    function wzPickAction(action) {
+      wz.action = action;
+      if (action === 'trial') { closeWizard(); claimTrial(); return; }
+      wzGo(action === 'renew' ? 'renew-pick' : 'gb');
+    }
+    function wzPickGb(g) { wz.gb = g; wzGo('months'); }
+    function wzPickMonths(m) { wz.months = m; wzGo('pay'); }
+    function wzPickRenewSub(username) {
+      wz.renewTarget = username; wz.renewLink = '';
+      wzGo('gb');
+    }
+    function wzSubmitRenewLink() {
+      const value = (document.getElementById('wzRenewLinkInput')?.value || '').trim();
+      if (!/^https?:\/\//i.test(value)) { showToast('لینک کامل سابسکریپشن را وارد کنید.'); return; }
+      wz.renewTarget = 'تمدید با لینک اشتراک';
+      wz.renewLink = value;
+      wzGo('gb');
+    }
+    async function wzCheckout(method) {
+      // Capture the choices BEFORE closeWizard() resets wz.
+      const { action, gb, months, renewTarget, renewLink } = wz;
+      closeWizard();
+      try {
+        if (action === 'renew') {
+          selectGb(gb); selectMonth(months);
+          startRenew(renewTarget, renewLink);
+        } else {
+          if (state.renewTarget) clearRenewTarget();
+          selectGb(gb); selectMonth(months);
+          goTab('shop');
+        }
+        // Wait for the price (lastPrice + the wallet button) before the
+        // shop's own payWallet / openPayBox runs.
+        await calcPrice();
+        if (method === 'wallet') payWallet();
+        else openPayBox(method);
+      } catch (e) { showToast('❌ ' + e.message); }
     }
 
     async function claimTrial() {
