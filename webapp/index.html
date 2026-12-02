@@ -1974,13 +1974,13 @@
         document.getElementById('receiptNoteLbl').innerText = '🔗 هش (0x...) یا لینک تراکنش:';
         noteInp.placeholder = '0x... یا لینک تراکنش';
         photoWrap.style.display = 'none';
-        state.exactUsdt = quote.usdt_amount.toFixed(2);
+        state.exactUsdt = fmtUsdt(quote.usdt_amount);
         const rate = quote.usdt_rate;
         const w = state.payment.usdt_bep20 || 'ثبت نشده';
         info.innerHTML = `
           <div>مبلغ دقیق و یکتا: <strong dir="ltr">${state.exactUsdt} USDT</strong></div>
           <div class="muted" style="font-size:11px;margin:2px 0;color:#fbbf24">💵 نرخ لحظه‌ای تتر: <strong>${fmtRial(Number(rate))}</strong> (بروزرسانی خودکار)</div>
-          <div class="muted" style="font-size:11px;margin:0 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را واریز کنید.</div>
+          <div class="muted" style="font-size:11px;margin:0 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را واریز کنید (ارقام انتهایی رندوم برای شناسایی دقیق فاکتور اضافه شده است).</div>
           <div style="word-break:break-all">آدرس ولت BEP20:<br><strong dir="ltr" style="font-size:12px">${w}</strong></div>
           <div class="btn-row" style="margin-top:10px">
             <button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${state.exactUsdt}')">📋 کپی مبلغ</button>
@@ -2074,7 +2074,7 @@
         for (const quote of requests) {
           const amount = quote.method === 'card'
             ? fmtRialFa(quote.card_toman)
-            : Number(quote.usdt_amount).toFixed(2) + ' USDT';
+            : fmtUsdt(quote.usdt_amount) + ' USDT';
           const kind = quote.kind === 'topup' ? 'شارژ کیف پول' : quote.target_username ? 'تمدید سرویس' : 'خرید سرویس';
           const label = `${kind} · ${amount} · #${quote.quote_id.slice(-8)}`;
           const button = document.createElement('button');
@@ -2305,6 +2305,10 @@
     // Rial string; fmtRialFa is the same with Persian digits.
     const fmtRial = t => `${(Number(t || 0) * 10).toLocaleString()} ریال`;
     const fmtRialFa = t => `${(Number(t || 0) * 10).toLocaleString('fa-IR')} ریال`;
+    // USDT amounts carry a unique random suffix (up to 6 decimals), so show
+    // the full amount, trimming trailing zeros — toFixed(2) would hide the
+    // digits the user must actually pay.
+    const fmtUsdt = u => Number(u || 0).toFixed(6).replace(/\.?0+$/, '');
     // ONE date style for every wallet report (sales ledger + user ledger):
     // the full Jalali date+time "YYYY-MM-DD HH:MM" in Persian digits,
     // under the amount on every row. time_text always arrives as
@@ -3051,9 +3055,9 @@
         nLbl.innerText = '🔗 هش تراکنش (0x...):';
         nInp.placeholder = '0x...';
         const rate = quote.usdt_rate;
-        topupExactUsdt = quote.usdt_amount.toFixed(2);
+        topupExactUsdt = fmtUsdt(quote.usdt_amount);
         const w = state.payment.usdt_bep20 || 'ثبت نشده';
-        info.innerHTML = `<div>مبلغ دقیق و یکتا: <strong dir="ltr">${topupExactUsdt} USDT</strong></div><div class="muted" style="font-size:11px;margin:2px 0;color:#fbbf24">💵 نرخ لحظه‌ای تتر: <strong>${fmtRial(Number(rate))}</strong> (بروزرسانی خودکار)</div><div class="muted" style="font-size:11px;margin:0 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را واریز کنید.</div><div style="word-break:break-all">ولت BEP20: <strong dir="ltr" style="font-size:12px">${w}</strong></div><div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${topupExactUsdt}')">📋 کپی مبلغ دقیق</button><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${w}')">📋 کپی آدرس ولت</button></div>`;
+        info.innerHTML = `<div>مبلغ دقیق و یکتا: <strong dir="ltr">${topupExactUsdt} USDT</strong></div><div class="muted" style="font-size:11px;margin:2px 0;color:#fbbf24">💵 نرخ لحظه‌ای تتر: <strong>${fmtRial(Number(rate))}</strong> (بروزرسانی خودکار)</div><div class="muted" style="font-size:11px;margin:0 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را واریز کنید (ارقام انتهایی رندوم برای شناسایی دقیق فاکتور اضافه شده است).</div><div style="word-break:break-all">ولت BEP20: <strong dir="ltr" style="font-size:12px">${w}</strong></div><div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${topupExactUsdt}')">📋 کپی مبلغ دقیق</button><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${w}')">📋 کپی آدرس ولت</button></div>`;
       }
     }
     async function submitTopup() {
@@ -3340,7 +3344,7 @@
       qBox.innerHTML = quotes.length ? quotes.map(q => {
         const ageMin = Math.max(0, Math.floor((Date.now() / 1000 - (q.ts || 0)) / 60));
         const ageTxt = ageMin >= 1440 ? `${Math.floor(ageMin / 1440)} روز پیش` : ageMin >= 60 ? `${Math.floor(ageMin / 60)} ساعت پیش` : `${ageMin} دقیقه پیش`;
-        const amount = q.method === 'card' ? fmtRial(q.card_toman || q.total_toman || 0) : Number(q.usdt_amount || 0).toFixed(2) + ' USDT';
+        const amount = q.method === 'card' ? fmtRial(q.card_toman || q.total_toman || 0) : fmtUsdt(q.usdt_amount || 0) + ' USDT';
         const kind = q.kind === 'topup' ? 'شارژ کیف پول' : q.target_username ? 'تمدید سرویس' : 'خرید سرویس';
         return `
         <div class="stat-box" style="margin-bottom:8px">

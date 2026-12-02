@@ -250,13 +250,20 @@ def test_i3_panel_and_tg_errors():
         urllib.request.urlopen = orig_open
 
 
-# --------------------------------- C4 (revised): exact USDT amount, no randomisation
-# Instruction: the USDT amount must NOT be randomised. The exact invoice
-# amount and its recorded rate are preserved; under/over-payment is never
-# auto-approved, and one transaction is never credited twice.
+# --------------------------------- C4 (revised): unique USDT amount, exact verification
+# Instruction: the USDT amount shown to the user is made unique per invoice
+# (4 random digits in the 3rd-6th decimal place, e.g. 0.5 -> 0.503154), so
+# one tx hash can only ever match one invoice. calc_price itself stays
+# deterministic (same total+rate -> same base amount); the unique suffix is
+# fixed once at invoice/quote creation. Verification still requires an exact
+# on-chain match; under/over-payment is never auto-approved, and one
+# transaction is never credited twice.
 def test_c4_exact_usdt():
-    check("C4 no randomised USDT amount helper exists",
-          not hasattr(bot, "unique_usdt_amount"))
+    check("C4 a unique-USDT-amount helper exists",
+          hasattr(bot, "unique_usdt_amount"))
+    check("C4 unique_usdt_amount gives a different amount each time (same base)",
+          bot.unique_usdt_amount(0.5) != bot.unique_usdt_amount(0.5)
+          and 0.500000 < bot.unique_usdt_amount(0.5) < 0.510000)
     orig_rate = bot.get_usdt_toman_rate
     bot.get_usdt_toman_rate = lambda: 100000
     try:

@@ -752,6 +752,23 @@ def rial_to_toman(rial) -> int:
 RIAL_SETTING_KEYS = ("base_price_per_gb", "reseller_price_per_gb")
 
 
+def unique_usdt_amount(base_usdt) -> float:
+    """Make a USDT invoice amount unique by appending 4 random digits
+    (the 3rd-6th decimal place), e.g. 0.5 -> 0.503154. Two invoices for
+    the same package then have different amounts, so one tx hash can only
+    ever match one invoice — the same idea as the card flow's unique
+    amount. The suffix is fixed ONCE, when the invoice/quote is created,
+    and stored with it; it is never recomputed, so the user always pays
+    exactly the amount they were shown, and verification (which requires
+    an exact on-chain match) works against that stored amount."""
+    try:
+        base = Decimal(str(base_usdt))
+    except Exception:
+        return float(base_usdt or 0)
+    suffix = secrets.randbelow(9000) + 1000
+    return float(base + Decimal(suffix) / Decimal(10**6))
+
+
 def calc_price(
     gb: int,
     months: int,
@@ -810,10 +827,12 @@ def calc_price(
         usdt_rate = get_usdt_toman_rate()
     except Exception:
         usdt_rate = None
-    # Exact invoice amount, never randomised: the same total + recorded rate
-    # always gives the same USDT amount, and verification requires an exact
-    # match (see verify_bsc_usdt_tx). Two invoices for the same package are
-    # told apart by invoice id / tx hash, not by jittering the amount.
+    # Base invoice amount (2 decimals). The amount the user actually pays
+    # is made unique per invoice by unique_usdt_amount() at invoice/quote
+    # creation (4 random digits in the 3rd-6th decimal place), so two
+    # invoices for the same package never share an amount and one tx hash
+    # can only ever match one invoice. Verification still requires an
+    # exact on-chain match (see verify_bsc_usdt_tx).
     usdt_amount = round(total_toman / usdt_rate, 2) if usdt_rate else None
     return {
         "gb": gb,
@@ -1159,10 +1178,10 @@ def verify_bsc_usdt_tx(
         return False, "انتقال USDT به آدرس ولت شما در این تراکنش پیدا نشد", 0.0
     units_per_usdt = 10**18
     matched_amount = matched_units / units_per_usdt
-    # Exact match only: the invoice amount is exact (never randomised), so
-    # an under- or over-payment is never auto-approved. A mismatch still
-    # goes to admin review (the caller must not cancel the invoice: the
-    # money did arrive).
+    # Exact match only: the invoice amount is unique (4 random digits were
+    # appended once at invoice creation), so an under- or over-payment is
+    # never auto-approved. A mismatch still goes to admin review (the caller
+    # must not cancel the invoice: the money did arrive).
     numerator, denominator = Decimal(str(min_usdt)).as_integer_ratio()
     if matched_units * denominator != numerator * units_per_usdt:
         exact_paid = f"{matched_units // units_per_usdt}.{matched_units % units_per_usdt:018d}".rstrip("0").rstrip(".")
@@ -4145,7 +4164,10 @@ def show_invoice(
     if not inv_id:
         proof = chat_renew_link_proofs.get(chat_id)
         link_proof = proof[1] if proof and proof[0] == target_username and proof[2] > time.monotonic() else ""
-        quoted_usdt = max(0.01, float(p["usdt_amount"])) if p["usdt_amount"] is not None else None
+        # The payable USDT amount is made unique once, here, and stored on
+        # the invoice — the pay handler reuses this stored amount, never a
+        # fresh calc_price value, so the user pays exactly what they see.
+        quoted_usdt = unique_usdt_amount(max(0.01, float(p["usdt_amount"]))) if p["usdt_amount"] is not None else None
         inv_id = save_invoice({
             "gb": gb,
             "user_id": chat_id,
@@ -4161,7 +4183,11 @@ def show_invoice(
         inv_old = get_invoice(inv_id) or {}
         quoted_usdt = inv_old.get("usdt_amount")
         if quoted_usdt is None and p["usdt_amount"] is not None:
-            quoted_usdt = max(0.01, float(p["usdt_amount"]))
+            # Old invoice created before the unique amount existed (or the
+            # rate was down then): fix a unique amount now and store it so
+            # the pay handler and the invoice text agree.
+            quoted_usdt = unique_usdt_amount(max(0.01, float(p["usdt_amount"])))
+            update_invoice(inv_id, {"usdt_amount": quoted_usdt})
     p["usdt_amount"] = quoted_usdt
     invoice = get_invoice(inv_id) or {}
     default_alias = get_default_purchase_alias(chat_id) if not is_renew else ""
@@ -6562,7 +6588,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         if method == "usdt" and rate is None:
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "نرخ لحظه‌ای تتر در دسترس نیست؛ لطفاً دقایقی دیگر تلاش کنید", "show_alert": True})
             return
-        usdt_amt = round(amt / rate, 2) if rate else 0
+        usdt_amt = unique_usdt_amount(round(amt / rate, 2)) if rate else 0
         cfg = get_settings(env)
         if method == "card" and str(cfg["card_number"]).strip("0") == "":
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "شماره کارت هنوز توسط مدیریت تنظیم نشده است", "show_alert": True})
@@ -6598,7 +6624,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             txt = (
                 "🪙 <b>شارژ کیف پول (تتر BEP20 — تایید خودکار)</b>\n\n"
                 f"آدرس ولت BEP20:\n<code>{html.escape(str(cfg['usdt_bep20']))}</code>\n\n"
-                f"مبلغ دقیق: <code>{usdt_amt}</code> USDT\n\n"
+                f"مبلغ دقیق: <code>{usdt_amt:.6f}</code> USDT\n"
+                "<i>(چند رقم رندوم برای شناسایی خودکار واریز شما به مبلغ اضافه شده است؛ دقیقاً همین مبلغ را واریز کنید)</i>\n\n"
                 "⚡ پس از انتقال، <b>هش تراکنش (0x...)</b> را بفرستید تا بلافاصله کیف پولتان شارژ شود:"
             )
         edit_message(token, chat_id, msg_id, txt, reply_markup={"inline_keyboard": [[
@@ -6888,7 +6915,12 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         if method == "usdt" and str(cfg["usdt_bep20"]).lower().startswith("0x000000000"):
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "آدرس تتر هنوز توسط مدیریت تنظیم نشده است", "show_alert": True})
             return
-        usdt_amt = max(0.01, float(p["usdt_amount"]))
+        # The payable USDT amount is the invoice's stored unique amount
+        # (fixed in show_invoice), not a fresh calc_price value — the user
+        # pays exactly what the invoice showed. Fall back to a fresh unique
+        # amount only if the invoice somehow has none.
+        stored_usdt = inv.get("usdt_amount")
+        usdt_amt = max(0.01, float(stored_usdt)) if stored_usdt else unique_usdt_amount(max(0.01, float(p["usdt_amount"])))
         receipt_state = {
             "gb": gb,
             "months": months,
@@ -6924,7 +6956,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             txt = (
                 "🪙 <b>پرداخت تتر (شبکه BEP20 / BSC — تایید خودکار)</b>\n\n"
                 f"آدرس ولت BEP20:\n<code>{html.escape(str(cfg['usdt_bep20']))}</code>\n\n"
-                f"مبلغ دقیق: <code>{usdt_amt:.2f}</code> USDT\n"
+                f"مبلغ دقیق: <code>{usdt_amt:.6f}</code> USDT\n"
+                "<i>(چند رقم رندوم برای شناسایی خودکار واریز شما به مبلغ اضافه شده است؛ دقیقاً همین مبلغ را واریز کنید)</i>\n"
                 "<i>(در صورت واریز کمتر یا بیشتر، به پشتیبانی پیام بدهید)</i>\n"
                 f"(معادل {fmt_rial(p['total_toman'])} با نرخ {p['usdt_rate']:,})\n\n"
                 "⚡ پس از انتقال، <b>فقط هش تراکنش (0x...) یا لینک تراکنش</b> را بفرستید تا بلافاصله تایید شود:"

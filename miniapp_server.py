@@ -2530,7 +2530,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 extra = {}
             quote_id, invoice = bot.save_payment_quote({
                 **extra, "kind": kind, "user_id": uid, "method": method,
-                "total_toman": amount, "usdt_amount": round(amount / rate, 2) if rate else 0,
+                # The payable USDT amount is made unique once, here (4 random
+                # digits in the 3rd-6th decimal place), and stored on the
+                # quote — submit_receipt verifies against this stored amount,
+                # so the user always pays exactly what the pay box showed.
+                "total_toman": amount, "usdt_amount": bot.unique_usdt_amount(round(amount / rate, 2)) if rate else 0,
                 "usdt_rate": rate,
             }, card_base=amount if method == "card" else None)
             return self._send_json(200, {"quote_id": quote_id, "card_toman": invoice.get("card_toman"),

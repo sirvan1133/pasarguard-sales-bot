@@ -396,6 +396,22 @@ check('admin wallet adjust sends Toman (Rial input divided by 10)',
   html.includes('Math.round(parseNumInput(document.getElementById(\'admWalDelta\')) / 10)'),
   'admWalletAdjust must divide the Rial delta by 10');
 
+// --- Unique USDT amount: the pay box shows the full 6-decimal amount ------
+check('fmtUsdt helper shows the full USDT amount (up to 6 decimals, no trailing zeros)',
+  html.includes('const fmtUsdt = u =>') && html.includes('.toFixed(6)'),
+  'fmtUsdt must exist so the random suffix is visible');
+check('pay box exact USDT amount uses fmtUsdt, not toFixed(2)',
+  html.includes('state.exactUsdt = fmtUsdt(quote.usdt_amount)')
+  && html.includes('topupExactUsdt = fmtUsdt(quote.usdt_amount)')
+  && !html.includes('quote.usdt_amount.toFixed(2)'),
+  'toFixed(2) would hide the random digits the user must actually pay');
+check('pay box explains the random digits on the USDT amount',
+  html.includes('ارقام انتهایی رندوم برای شناسایی دقیق فاکتور اضافه شده است'),
+  'the user must know why the amount has extra digits');
+check('open-quote lists show the full USDT amount too',
+  html.includes('fmtUsdt(quote.usdt_amount)') && html.includes('fmtUsdt(q.usdt_amount || 0)'),
+  'the receipt and admin quote lists must not truncate the amount to 2 decimals');
+
 // --- 11. Guided "شروع کنید" wizard (MiniApp only) ----------------------
 // One question at a time; the customer only taps a choice. The wizard
 // never buys anything itself: it hands the collected choices to the

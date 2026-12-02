@@ -1447,5 +1447,26 @@ check("no Toman label survives in bot.py display strings",
 check("top-up minimum error message is in Rial",
       "۱۰۰٬۰۰۰ ریال" in open("miniapp_server.py", encoding="utf-8").read(), "")
 
+# --- Unique USDT amount: 4 random digits so one tx hash matches one invoice ---
+print("-- Unique USDT amount: 4 random digits, exact verification")
+from decimal import Decimal as _Dec
+_u1 = bot.unique_usdt_amount(0.5)
+_u2 = bot.unique_usdt_amount(0.5)
+_u3 = bot.unique_usdt_amount(5.25)
+check("unique_usdt_amount appends 4 random digits to the base amount",
+      0.500000 < _u1 < 0.510000 and 0.500000 < _u2 < 0.510000 and 5.250000 < _u3 < 5.260000
+      and _u1 != _u2, f"{_u1} {_u2} {_u3}")
+check("unique USDT amount survives the exact-match arithmetic used by verification",
+      all((lambda amt: (lambda m: m * _Dec(str(amt)).as_integer_ratio()[1] == _Dec(str(amt)).as_integer_ratio()[0] * 10**18)(int(_Dec(str(amt)) * 10**18)))(a) for a in (_u1, _u2, _u3)), "")
+check("calc_price still returns the plain 2-decimal base (uniqueness is added at invoice creation)",
+      (lambda _p: _p["usdt_amount"] is None or round(_p["usdt_amount"], 2) == _p["usdt_amount"])(bot.calc_price(30, 1, env={}, is_renew=False, coupon_pct=0.0, user_id=999)), "")
+check("Telegram pay message shows the full 6-decimal USDT amount",
+      "{usdt_amt:.6f}" in open("bot.py", encoding="utf-8").read()
+      and "{usdt_amt:.2f}" not in open("bot.py", encoding="utf-8").read(), "")
+check("MiniApp payment_quote makes the quote amount unique",
+      "bot.unique_usdt_amount(round(amount / rate, 2))" in open("miniapp_server.py", encoding="utf-8").read(), "")
+check("Telegram pay handler reuses the invoice's stored unique amount",
+      'stored_usdt = inv.get("usdt_amount")' in open("bot.py", encoding="utf-8").read(), "")
+
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL SERVER-FIX TESTS PASSED")
 sys.exit(1 if FAILED else 0)
