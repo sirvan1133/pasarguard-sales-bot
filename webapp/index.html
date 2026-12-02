@@ -2603,6 +2603,7 @@
           else if (act === 'alias') editSubscriptionAlias(idx);
           else if (act === 'revoke') revokeSub(uname);
           else if (act === 'delete-reseller') deleteResellerSub(uname);
+          else if (act === 'autorenew') toggleAutoRenew(uname);
           else if (act === 'import') importSub(btn.dataset.subApp || '', btn.dataset.subUrl || '');
         });
       }
@@ -2645,6 +2646,7 @@
               <button class="btn btn-sm" data-sub-act="revoke" data-sub-user="${safeUserAttr}">🔑 تغییر ساب</button>
               ${state.isReseller && Number(s.used_gb || 0) <= 1 && !s.is_trial ? `<button class="btn btn-danger btn-sm" data-sub-act="delete-reseller" data-sub-user="${safeUserAttr}">🗑 حذف و برگشت وجه</button>` : ''}
             </div>
+            ${s.status === 'active' && !s.is_trial ? `<div style="margin-top:6px"><button class="btn btn-sm" style="width:100%" data-sub-act="autorenew" data-sub-user="${safeUserAttr}">${s.auto_renew ? '🔄 تمدید خودکار از کیف پول: ✅ فعال' : '🔄 تمدید خودکار از کیف پول: ❌ غیرفعال'}</button></div>` : ''}
             ${s.sub_url ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
               <button class="btn btn-sm" style="width:100%;font-size:11.5px;gap:6px" data-sub-act="import" data-sub-app="hiddify" data-sub-url="${safeUrlAttr}">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><rect width="24" height="24" rx="5" fill="#fff"/><path d="M4 13.5l4.2-2.4V19H4v-5.5zm0 2.5h6.5v1.6H4V16zm5.8-6l4.2-2.4V19H9.8V10zm6.2-3.5l4-2.3V8.2h-4V6.5zm0 3.3h4V19h-4V9.8z" fill="#3b5bfd"/></svg> Hiddify
@@ -2668,6 +2670,16 @@
         const res = await api('sub_revoke', 'POST', { username: uname });
         showToast(res.message);
         await loadBootstrap();
+      } catch (e) { showToast('❌ ' + e.message); }
+    }
+    async function toggleAutoRenew(uname) {
+      const sub = state.subs.find(s => s.username === uname);
+      const next = !(sub && sub.auto_renew);
+      try {
+        const res = await api('auto_renew', 'POST', { username: uname, enabled: next });
+        if (sub) sub.auto_renew = !!res.enabled;
+        renderSubs();
+        showToast(next ? '✅ تمدید خودکار فعال شد — ۲۴ ساعت پیش از انقضا از کیف پول تمدید می‌شود' : 'تمدید خودکار غیرفعال شد');
       } catch (e) { showToast('❌ ' + e.message); }
     }
     async function deleteResellerSub(uname) {

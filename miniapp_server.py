@@ -705,6 +705,7 @@ def _fetch_user_subs_uncached(env: dict[str, str], user_id: int) -> list[dict]:
             "is_trial": o.get("type") == "trial" or (not o.get("type") and str(un).startswith("trial")),
             "sub_url": sub_u,
             "renewed_by_link": bool(o.get("renewed_by_link")),
+            "auto_renew": bool(bot.get_auto_renew(un).get("enabled")),
             "limit_gb": int(o.get("gb", 0)),
             "used_gb": 0.0,
             "rem_gb": float(o.get("gb", 0)),
@@ -2128,7 +2129,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             return self._send_json(404, {"error": "Not found"})
 
         if is_demo and path in ("/vpnapp/api/payment_quote", "/vpnapp/api/buy_wallet", "/vpnapp/api/buy_traffic_wallet", "/vpnapp/api/submit_receipt", "/vpnapp/api/trial", "/vpnapp/api/transfer", "/vpnapp/api/topup_submit",
-                               "/vpnapp/api/create_order", "/vpnapp/api/sub_revoke",
+                               "/vpnapp/api/create_order", "/vpnapp/api/sub_revoke", "/vpnapp/api/auto_renew",
                                "/vpnapp/api/subscription_alias", "/vpnapp/api/default_purchase_alias",
                                "/vpnapp/api/tickets", "/vpnapp/api/tickets/reply",
                                "/vpnapp/api/tickets/close", "/vpnapp/api/tickets/reopen"):
@@ -3265,6 +3266,23 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(400, {"error": msg_del})
             invalidate_user_subs(uid)
             return self._send_json(200, {"ok": True, "refund": refund_amt, "balance": new_bal, "message": msg_del})
+
+        if path == "/vpnapp/api/auto_renew":
+            uname = str(body.get("username") or "").strip()
+            if not uname:
+                return self._send_json(400, {"error": "نام کاربری سرویس نامعتبر است"})
+            enabled = bool(body.get("enabled"))
+            orders = bot.load_json(bot.ORDERS_PATH)
+            # Only the sub's owner may toggle it (403); trials are
+            # rejected by set_auto_renew itself (400).
+            latest = bot.latest_approved_order_for_sub(uname, uid)
+            if latest is None:
+                return self._send_json(403, {"error": "دسترسی به این سرویس ندارید"})
+            ok, err = bot.set_auto_renew(uname, uid, enabled)
+            if not ok:
+                return self._send_json(400, {"error": err})
+            invalidate_user_subs(uid)
+            return self._send_json(200, {"ok": True, "enabled": bool(enabled)})
 
         if path == "/vpnapp/api/sub_revoke":
             uname = str(body.get("username") or "").strip()

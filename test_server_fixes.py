@@ -2245,5 +2245,168 @@ bot.send_message = _parity_orig_send
 bot.edit_message = _parity_orig_edit
 bot.tg_api = _parity_orig_tg
 
+print("-- auto-renew from wallet: per-sub toggle + 24h window")
+_ar_now = int(time.time())
+_ar_users = bot.load_json(bot.USERS_PATH)
+_ar_users.update({
+    "2001": {"username": "ar_owner", "trial_used": True, "balance_toman": 1000000},
+    "2002": {"username": "ar_other", "trial_used": True, "balance_toman": 1000000},
+    "2003": {"username": "ar_poor", "trial_used": True, "balance_toman": 1000},
+    "2004": {"username": "ar_gift_owner", "trial_used": True, "balance_toman": 500000},
+})
+bot.save_json(bot.USERS_PATH, _ar_users)
+_ar_orders = bot.load_json(bot.ORDERS_PATH)
+_ar_orders.update({
+    "AR1": {"id": "AR1", "user_id": 2001, "type": "buy", "gb": 30, "months": 1, "status": "approved", "panel_username": "ar_u1", "created_at": _ar_now - 20 * 86400},
+    "AR2": {"id": "AR2", "user_id": 2001, "type": "trial", "gb": 1, "months": 0, "status": "approved", "panel_username": "ar_trial", "created_at": _ar_now - 3600},
+    "AR3": {"id": "AR3", "user_id": 2004, "type": "gift", "gb": 10, "months": 1, "status": "approved", "panel_username": "ar_gift", "created_at": _ar_now - 20 * 86400},
+    "AR4": {"id": "AR4", "user_id": 2003, "type": "buy", "gb": 30, "months": 1, "status": "approved", "panel_username": "ar_poor", "created_at": _ar_now - 20 * 86400},
+    "AR5": {"id": "AR5", "user_id": 2001, "type": "buy", "gb": 30, "months": 1, "status": "approved", "panel_username": "ar_far", "created_at": _ar_now - 20 * 86400},
+    "AR6": {"id": "AR6", "user_id": 2001, "type": "buy", "gb": 30, "months": 1, "status": "approved", "panel_username": "ar_expired", "created_at": _ar_now - 40 * 86400},
+})
+bot.save_json(bot.ORDERS_PATH, _ar_orders)
+check("auto-renew: owner can enable the toggle",
+      bot.set_auto_renew("ar_u1", 2001, True) == (True, "")
+      and bot.get_auto_renew("ar_u1").get("enabled") is True
+      and bot.get_auto_renew("ar_u1").get("user_id") == 2001, "")
+check("auto-renew: a non-owner cannot toggle it",
+      bot.set_auto_renew("ar_u1", 2002, True)[0] is False, "")
+check("auto-renew: a trial can never be toggled on",
+      bot.set_auto_renew("ar_trial", 2001, True)[0] is False
+      and "تست رایگان" in bot.set_auto_renew("ar_trial", 2001, True)[1], "")
+check("auto-renew: a gift sub can be toggled on",
+      bot.set_auto_renew("ar_gift", 2004, True)[0] is True, "")
+check("auto-renew: a gift sub is renewable (can_renew) but gets no renew discount",
+      bot.can_renew_subscription({}, 2004, "ar_gift") is True
+      and bot.calc_price(10, 1, env={}, is_renew=True, user_id=2004, renew_username="ar_gift")["discount_pct"] == 0, "")
+check("auto-renew: owner can turn the toggle off again",
+      bot.set_auto_renew("ar_u1", 2001, False)[0] is True
+      and bot.get_auto_renew("ar_u1").get("enabled") is False, "")
+_ar_kb_on = bot.build_sub_card_keyboard("ar_u1", False, True)
+_ar_kb_off = bot.build_sub_card_keyboard("ar_u1", False, False)
+_ar_kb_tr = bot.build_sub_card_keyboard("ar_trial", True, False)
+check("auto-renew: chat sub card shows the toggle with its state",
+      any(b.get("callback_data") == "sub_autorenew:ar_u1" and "✅ فعال" in b.get("text", "")
+          for row in _ar_kb_on["inline_keyboard"] for b in row)
+      and any(b.get("callback_data") == "sub_autorenew:ar_u1" and "❌ غیرفعال" in b.get("text", "")
+              for row in _ar_kb_off["inline_keyboard"] for b in row), "")
+check("auto-renew: a trial sub card has no toggle button",
+      not any(b.get("callback_data", "").startswith("sub_autorenew:")
+              for row in _ar_kb_tr["inline_keyboard"] for b in row), "")
+# Chat callback flips the toggle and re-renders the card.
+_parity_sent.clear(); _parity_edits.clear()
+bot.send_message = lambda token, chat_id, text, **kw: _parity_sent.append((chat_id, text, kw))
+bot.edit_message = lambda token, chat_id, msg_id, text, **kw: _parity_edits.append((chat_id, msg_id, text, kw))
+bot.tg_api = lambda token, method, payload=None, timeout=35: {"ok": True}
+bot.handle_callback("<redacted>", {}, _cb(2001, "sub_autorenew:ar_u1"))
+check("auto-renew: chat callback turns the toggle ON and edits the card",
+      bot.get_auto_renew("ar_u1").get("enabled") is True and len(_parity_edits) == 1
+      and "✅ فعال" in _parity_edits[0][2], str(_parity_edits))
+bot.handle_callback("<redacted>", {}, _cb(2001, "sub_autorenew:ar_u1"))
+check("auto-renew: chat callback turns the toggle OFF again",
+      bot.get_auto_renew("ar_u1").get("enabled") is False, "")
+bot.handle_callback("<redacted>", {}, _cb(2002, "sub_autorenew:ar_u1"))
+check("auto-renew: chat callback refuses a non-owner",
+      bot.get_auto_renew("ar_u1").get("enabled") is False, "")
+# MiniApp endpoint: owner ok, non-owner 403, trial 400.
+_st, _r = post_as("/vpnapp/api/auto_renew", {"username": "ar_u1", "enabled": True}, "real-token-123", 2001)
+check("auto-renew: MiniApp endpoint enables the toggle",
+      _st == 200 and _r.get("enabled") is True, f"{_st} {_r}")
+_st, _r = post_as("/vpnapp/api/auto_renew", {"username": "ar_u1", "enabled": True}, "real-token-123", 2002)
+check("auto-renew: MiniApp endpoint refuses a non-owner (403)",
+      _st == 403, f"{_st} {_r}")
+_st, _r = post_as("/vpnapp/api/auto_renew", {"username": "ar_trial", "enabled": True}, "real-token-123", 2001)
+check("auto-renew: MiniApp endpoint refuses a trial (400)",
+      _st == 400, f"{_st} {_r}")
+# Bootstrap carries the per-sub auto-renew state to the frontend.
+_ar_panel_expire = {"ar_u1": _ar_now + 12 * 3600, "ar_trial": _ar_now + 3600,
+                    "ar_gift": _ar_now + 12 * 3600, "ar_poor": _ar_now + 12 * 3600,
+                    "ar_far": _ar_now + 30 * 86400, "ar_expired": _ar_now - 3600}
+def _fake_panel_ar(env, path, method="GET", body=None):
+    if path.endswith("/reset") and method == "POST":
+        return {}
+    if path.startswith("/api/user/"):
+        un = urllib.parse.unquote(path.split("/api/user/")[1].split("/")[0])
+        exp = _ar_panel_expire.get(un, _ar_now + 12 * 3600)
+        if method == "PUT":
+            return {"username": un, "status": "active", "data_limit": 30 * 1024**3,
+                    "used_traffic": 0, "expire": _ar_now + 30 * 86400,
+                    "subscription_url": "https://panel.example/sub/" + un}
+        return {"username": un, "status": "active", "data_limit": 30 * 1024**3,
+                "used_traffic": 10 * 1024**3, "expire": exp,
+                "subscription_url": "https://panel.example/sub/" + un}
+    raise RuntimeError("unexpected panel call " + path)
+_ar_orig_panel = bot.panel_request
+bot.panel_request = _fake_panel_ar
+ms.invalidate_user_subs(2001)
+_bst, _body = _bootstrap_as(2001)
+_ar_boot = [s for s in _body.get("subs", []) if s.get("username") == "ar_u1"]
+check("auto-renew: bootstrap sends the toggle state for each sub",
+      _bst == 200 and len(_ar_boot) == 1 and _ar_boot[0].get("auto_renew") is True, f"{_bst} {_ar_boot}")
+# Background renewal: in-window sub with enough balance renews once.
+_ar_qr = []
+_ar_orig_qr = bot.send_qr_with_sub
+bot.send_qr_with_sub = lambda token, chat_id, sub_url, caption, env, user_id: _ar_qr.append((chat_id, caption))
+_parity_sent.clear()
+bot.maybe_auto_renew_subs("<redacted>", {"ADMIN_IDS": "111"})
+_ar_renewed = [o for o in bot.load_json(bot.ORDERS_PATH).values()
+               if o.get("type") == "renew" and o.get("panel_username") == "ar_u1" and o.get("auto_renew")]
+check("auto-renew: in-window sub renews from the wallet (30GB/1m, first renewal = 450,000 T)",
+      len(_ar_renewed) == 1 and _ar_renewed[0].get("total_toman") == 450000
+      and _ar_renewed[0].get("status") == "approved"
+      and bot.get_wallet_balance(2001) == 1000000 - 450000, str(_ar_renewed))
+check("auto-renew: the user is notified of the automatic renewal",
+      any("تمدید خودکار انجام شد" in t for _, t, _ in _parity_sent), str(_parity_sent[-1:]))
+check("auto-renew: the attempt is recorded (last_attempt_at)",
+      int(bot.get_auto_renew("ar_u1").get("last_attempt_at") or 0) >= _ar_now, "")
+_n_orders_before = len(bot.load_json(bot.ORDERS_PATH))
+_bal_before = bot.get_wallet_balance(2001)
+bot.maybe_auto_renew_subs("<redacted>", {"ADMIN_IDS": "111"})
+check("auto-renew: a second run does not renew or charge again (24h guard)",
+      len(bot.load_json(bot.ORDERS_PATH)) == _n_orders_before
+      and bot.get_wallet_balance(2001) == _bal_before, "")
+# Insufficient balance: one notice, no order, no deduction, no repeat.
+bot.set_auto_renew("ar_poor", 2003, True)
+_parity_sent.clear()
+bot.maybe_auto_renew_subs("<redacted>", {"ADMIN_IDS": "111"})
+_ar_poor_orders = [o for o in bot.load_json(bot.ORDERS_PATH).values()
+                   if o.get("panel_username") == "ar_poor" and o.get("type") == "renew"]
+check("auto-renew: low balance blocks the renewal and notifies once",
+      len(_ar_poor_orders) == 0 and bot.get_wallet_balance(2003) == 1000
+      and sum(1 for _, t, _ in _parity_sent if "موجودی کیف پول شما کافی نیست" in t) == 1,
+      str(_parity_sent))
+_n_notices = len(_parity_sent)
+bot.maybe_auto_renew_subs("<redacted>", {"ADMIN_IDS": "111"})
+check("auto-renew: the low-balance notice is not repeated",
+      len(_parity_sent) == _n_notices, "")
+# Outside the 24h window and already expired: skipped silently.
+bot.set_auto_renew("ar_far", 2001, True)
+bot.set_auto_renew("ar_expired", 2001, True)
+_n_before2 = len(bot.load_json(bot.ORDERS_PATH))
+bot.maybe_auto_renew_subs("<redacted>", {"ADMIN_IDS": "111"})
+check("auto-renew: a sub expiring in 30 days and an expired sub are both skipped",
+      len(bot.load_json(bot.ORDERS_PATH)) == _n_before2, "")
+# Gift sub auto-renews at full price (no renew discount).
+bot.maybe_auto_renew_subs("<redacted>", {"ADMIN_IDS": "111"})
+_ar_gift_orders = [o for o in bot.load_json(bot.ORDERS_PATH).values()
+                   if o.get("type") == "renew" and o.get("panel_username") == "ar_gift" and o.get("auto_renew")]
+check("auto-renew: a gift sub renews at full price (10GB/1m = 150,000 T, no discount)",
+      len(_ar_gift_orders) == 1 and _ar_gift_orders[0].get("total_toman") == 150000
+      and bot.get_wallet_balance(2004) == 500000 - 150000, str(_ar_gift_orders))
+# A trial entry forced on directly (bypassing the toggle validation) is
+# still never renewed by the worker.
+_ar_all = bot.load_json(bot.AUTO_RENEW_PATH)
+_ar_all["ar_trial"] = {"user_id": 2001, "enabled": True, "last_attempt_at": 0}
+bot.save_json(bot.AUTO_RENEW_PATH, _ar_all)
+_n_before3 = len(bot.load_json(bot.ORDERS_PATH))
+bot.maybe_auto_renew_subs("<redacted>", {"ADMIN_IDS": "111"})
+check("auto-renew: a trial is never renewed, even with a forced-on entry",
+      len(bot.load_json(bot.ORDERS_PATH)) == _n_before3, "")
+bot.panel_request = _ar_orig_panel
+bot.send_qr_with_sub = _ar_orig_qr
+bot.send_message = _parity_orig_send
+bot.edit_message = _parity_orig_edit
+bot.tg_api = _parity_orig_tg
+
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL SERVER-FIX TESTS PASSED")
 sys.exit(1 if FAILED else 0)

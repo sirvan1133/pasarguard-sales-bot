@@ -63,6 +63,11 @@ SETTINGS_PATH = DATA_DIR / "settings.json"
 COUPONS_PATH = DATA_DIR / "coupons.json"
 INVOICES_PATH = DATA_DIR / "invoices.json"
 REMINDERS_PATH = DATA_DIR / "reminders.json"
+AUTO_RENEW_PATH = DATA_DIR / "auto_renew.json"
+# Auto-renew window: a sub with the toggle on is renewed from the wallet
+# only within the last 24h before its expiry (never after expiry, never
+# earlier). This is a fixed constant, not an admin setting.
+AUTO_RENEW_WINDOW_SECONDS = 86400
 META_PATH = DATA_DIR / "meta.json"
 RESELLERS_PATH = DATA_DIR / "resellers.json"
 LEDGER_PATH = DATA_DIR / "ledger.json"
@@ -1576,6 +1581,46 @@ def count_sub_renewals(orders: dict, user_id: int, username: str) -> int:
     )
 
 
+def latest_approved_order_for_sub(username: str, user_id: int | None = None) -> dict | None:
+    """The newest approved order carrying this panel username (optionally
+    restricted to one user). Its gb/months are the sub's current size and
+    duration — what an auto-renewal repeats."""
+    orders = load_json(ORDERS_PATH)
+    cands = [
+        o for o in orders.values()
+        if o.get("status") == "approved" and o.get("panel_username") == username
+        and (user_id is None or str(o.get("user_id")) == str(user_id))
+    ]
+    if not cands:
+        return None
+    return max(cands, key=lambda o: int(o.get("created_at") or 0))
+
+
+def get_auto_renew(username: str) -> dict:
+    """Auto-renew record for one sub ({} when the toggle was never set)."""
+    return dict(load_json(AUTO_RENEW_PATH).get(username) or {})
+
+
+def set_auto_renew(username: str, user_id: int, enabled: bool) -> tuple[bool, str]:
+    """Enable/disable auto-renew from the wallet for one subscription.
+    Only the sub's owner may toggle it, and never for a free trial.
+    Gift subs may be toggled (they renew at full price: owns_subscription
+    still excludes gifts, so no renew discount ever applies to them)."""
+    orders = load_json(ORDERS_PATH)
+    latest = latest_approved_order_for_sub(username, user_id)
+    if latest is None:
+        return False, "دسترسی به این سرویس ندارید"
+    if latest.get("type") == "trial" or (not latest.get("type") and str(username).startswith("trial")):
+        return False, "تمدید خودکار برای تست رایگان فعال نمی‌شود"
+    rec = get_auto_renew(username)
+    rec.update({"user_id": int(user_id), "enabled": bool(enabled),
+                "last_attempt_at": int(rec.get("last_attempt_at") or 0)})
+    all_rec = load_json(AUTO_RENEW_PATH)
+    all_rec[username] = rec
+    save_json(AUTO_RENEW_PATH, all_rec)
+    return True, ""
+
+
 def normalize_subscription_alias(alias: str) -> str:
     alias = " ".join(alias.split())
     if len(alias) > 48 or any(ord(char) < 32 or char in "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069" for char in alias):
@@ -1709,6 +1754,13 @@ def validate_renewal_link(env: dict, link: str) -> tuple[dict, str]:
 def can_renew_subscription(env: dict, uid: int, username: str, link_proof: str = "") -> bool:
     orders = load_json(ORDERS_PATH)
     if is_demo_mode(env) or owns_subscription(orders, uid, username):
+        return True
+    # A gift sub's recipient may renew it too (at full price:
+    # owns_subscription still excludes gifts, so the renew discount
+    # never applies to them — only the eligibility is widened).
+    if any(str(o.get("user_id")) == str(uid) and o.get("status") == "approved"
+           and o.get("type") == "gift" and o.get("panel_username") == username
+           for o in orders.values()):
         return True
     if not link_proof:
         link_proof = next((
@@ -3939,7 +3991,7 @@ def send_backup_zip(token: str, env: dict[str, str], targets: set[int] | None = 
             targets = {int(raw_cid)}
         else:
             targets = get_admin_ids(env)
-    files = [ORDERS_PATH, USERS_PATH, SETTINGS_PATH, COUPONS_PATH, REMINDERS_PATH, META_PATH, RESELLERS_PATH, LEDGER_PATH, TICKETS_PATH, INVOICES_PATH, DATA_DIR / "reseller-user-controls.json", DATA_DIR / "idempotency.json"]
+    files = [ORDERS_PATH, USERS_PATH, SETTINGS_PATH, COUPONS_PATH, REMINDERS_PATH, AUTO_RENEW_PATH, META_PATH, RESELLERS_PATH, LEDGER_PATH, TICKETS_PATH, INVOICES_PATH, DATA_DIR / "reseller-user-controls.json", DATA_DIR / "idempotency.json"]
     # .env files are NEVER included in a backup: they hold the bot token,
     # the panel password and every tenant token in plain text.
     with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
@@ -5488,6 +5540,26 @@ def show_receipt_requests(token: str, chat_id: int, user_id: int, page: int = 0,
                  reply_markup={"inline_keyboard": rows})
 
 
+def build_sub_card_keyboard(uname: str, is_trial: bool, auto_renew: bool = False) -> dict:
+    """Inline keyboard for one of the user's own subs (chat subs list).
+    Trials never get the auto-renew toggle row."""
+    rows = [
+        [
+            {"text": "📊 وضعیت لحظه‌ای", "callback_data": f"sub_status:{uname}"},
+            {"text": "📱 QR و لینک", "callback_data": f"sub_qr:{uname}"},
+        ],
+        [
+            {"text": "🔄 تمدید", "callback_data": f"ren_pick:{uname}"},
+            {"text": "🔑 تغییر لینک ساب", "callback_data": f"sub_revoke:{uname}"},
+        ],
+        [{"text": "✏️ نام دلخواه", "callback_data": f"sub_alias:{uname}"}],
+    ]
+    if not is_trial:
+        state = "✅ فعال" if auto_renew else "❌ غیرفعال"
+        rows.append([{"text": f"🔄 تمدید خودکار: {state}", "callback_data": f"sub_autorenew:{uname}"}])
+    return {"inline_keyboard": rows}
+
+
 def handle_text(token: str, env: dict[str, str], m: dict) -> None:
     chat_id = m["chat"]["id"]
     user_id = (m.get("from") or {}).get("id")
@@ -5865,19 +5937,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             uname = o["panel_username"]
             is_tr = o.get("type") == "trial" or (not o.get("type") and str(uname).startswith("trial"))
             sub = normalize_sub_url(env, o.get("sub_url", ""), is_trial=is_tr)
-            kb = {
-                "inline_keyboard": [
-                    [
-                        {"text": "📊 وضعیت لحظه‌ای", "callback_data": f"sub_status:{uname}"},
-                        {"text": "📱 QR و لینک", "callback_data": f"sub_qr:{uname}"},
-                    ],
-                    [
-                        {"text": "🔄 تمدید", "callback_data": f"ren_pick:{uname}"},
-                        {"text": "🔑 تغییر لینک ساب", "callback_data": f"sub_revoke:{uname}"},
-                    ],
-                    [{"text": "✏️ نام دلخواه", "callback_data": f"sub_alias:{uname}"}],
-                ]
-            }
+            kb = build_sub_card_keyboard(uname, is_tr, bool(get_auto_renew(uname).get("enabled")))
             alias = aliases.get(uname)
             heading = f"🏷 <b>{html.escape(alias)}</b>\n" if alias else ""
             send_message(
@@ -7669,6 +7729,35 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                      reply_markup={"inline_keyboard": [[{"text": "بازگشت به منو", "callback_data": "home_back"}]]})
         return
 
+    if data.startswith("sub_autorenew:"):
+        uname = data.split(":", 1)[1]
+        if is_demo_mode(env):
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "در حالت نمایشی در دسترس نیست", "show_alert": True})
+            return
+        cur = bool(get_auto_renew(uname).get("enabled"))
+        ok, err = set_auto_renew(uname, user_id, not cur)
+        if not ok:
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": err, "show_alert": True})
+            return
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id,
+               "text": "✅ تمدید خودکار فعال شد" if not cur else "تمدید خودکار غیرفعال شد"})
+        latest = latest_approved_order_for_sub(uname, user_id)
+        if latest is not None:
+            is_tr = latest.get("type") == "trial" or (not latest.get("type") and str(uname).startswith("trial"))
+            sub = normalize_sub_url(env, latest.get("sub_url", ""), is_trial=is_tr)
+            aliases = subscription_display_names(user_id, load_json(ORDERS_PATH))
+            alias = aliases.get(uname)
+            heading = f"🏷 <b>{html.escape(alias)}</b>\n" if alias else ""
+            state_line = ("\n🔄 تمدید خودکار از کیف پول: <b>✅ فعال</b> — ۲۴ ساعت پیش از انقضا با همین حجم و مدت تمدید می‌شود"
+                          if not cur else "\n🔄 تمدید خودکار از کیف پول: <b>❌ غیرفعال</b>")
+            try:
+                edit_message(token, chat_id, msg_id,
+                             f"{heading}🆔 <code>{html.escape(uname)}</code> ({latest['gb']}GB / {latest['months']} ماه)\n<code>{html.escape(sub)}</code>{state_line}",
+                             reply_markup=build_sub_card_keyboard(uname, is_tr, not cur))
+            except Exception:
+                pass
+        return
+
     if data.startswith("sub_status:") or data.startswith("sub_qr:") or data.startswith("sub_revoke:"):
         action, uname = data.split(":", 1)
         orders = load_json(ORDERS_PATH)
@@ -9265,6 +9354,151 @@ def expiry_reminder_loop(token: str, env: dict[str, str]) -> None:
         time.sleep(6 * 3600)
 
 
+def _panel_expire_ts(exp_raw) -> int | None:
+    """Panel expire value (unix seconds or ISO string) -> unix seconds."""
+    if isinstance(exp_raw, (int, float)) and exp_raw > 0:
+        return int(exp_raw)
+    if isinstance(exp_raw, str) and exp_raw.strip():
+        try:
+            return int(datetime.fromisoformat(exp_raw.replace("Z", "+00:00")).timestamp())
+        except ValueError:
+            return None
+    return None
+
+
+def maybe_auto_renew_subs(token: str, env: dict[str, str]) -> None:
+    """Auto-renew subs whose owner turned the toggle on: when a sub is
+    within the last 24h before expiry, renew it from the owner's wallet
+    with the same GB/months as its latest approved order (the renew
+    discount applies exactly as for a manual wallet renewal; gift subs
+    renew at full price). Never touches trials or already-expired subs.
+    One attempt per sub per 24h (last_attempt_at guard) so a low balance
+    notifies once instead of spamming, and the idempotent operation_id
+    prevents a double charge if two runs overlap. Runs from
+    backup_and_report_loop (every 10 min)."""
+    if is_demo_mode(env):
+        return
+    try:
+        entries = load_json(AUTO_RENEW_PATH)
+    except Exception:
+        return
+    if not entries:
+        return
+    now = int(time.time())
+    for uname, rec in list(entries.items()):
+        if not isinstance(rec, dict) or not rec.get("enabled"):
+            continue
+        uid = int(rec.get("user_id") or 0)
+        if not uid:
+            continue
+        if now - int(rec.get("last_attempt_at") or 0) < AUTO_RENEW_WINDOW_SECONDS:
+            continue
+        latest = latest_approved_order_for_sub(uname, uid)
+        if latest is None or latest.get("type") == "trial":
+            continue
+        gb = int(latest.get("gb") or 0)
+        months = latest.get("months") or 1
+        if gb <= 0:
+            continue
+        try:
+            u = panel_request(env, f"/api/user/{urllib.parse.quote(uname)}")
+        except Exception:
+            continue
+        if str(u.get("status") or "").lower() != "active":
+            continue
+        exp_ts = _panel_expire_ts(u.get("expire"))
+        if not exp_ts or exp_ts <= now or exp_ts - now > AUTO_RENEW_WINDOW_SECONDS:
+            continue
+        # In the window: record the attempt now, so a concurrent run or
+        # the next loop pass cannot retry or double-charge this sub.
+        entries[uname] = {**rec, "last_attempt_at": now}
+        save_json(AUTO_RENEW_PATH, entries)
+        try:
+            p = calc_price(gb, months, env=env, is_renew=True, user_id=uid, renew_username=uname)
+        except Exception as e:
+            log.warning("Auto-renew price failed for %s: %s", uname, e)
+            continue
+        total = int(p["total_toman"])
+        if get_wallet_balance(uid) < total:
+            try:
+                send_message(
+                    token, uid,
+                    f"⚠️ <b>تمدید خودکار اشتراک <code>{html.escape(uname)}</code> انجام نشد</b>\n\n"
+                    f"💰 مبلغ لازم: <b>{fmt_rial(total)}</b>\n"
+                    f"💳 موجودی کیف پول شما کافی نیست. لطفاً کیف پول را شارژ کنید تا در تمدید بعدی انجام شود.",
+                    env=env, user_id=uid,
+                )
+            except Exception:
+                pass
+            continue
+        order_id = secrets.token_hex(4).upper()
+        users = load_json(USERS_PATH)
+        tg_username = str((users.get(str(uid)) or {}).get("username") or "-")
+        ok_bal, new_bal = adjust_wallet_balance(
+            uid, -total, note=f"تمدید خودکار {uname} ({gb}GB/{months}M)",
+            order_shares={order_id: total}, operation_id=f"auto_renew:{uname}:{int(exp_ts)}")
+        if not ok_bal:
+            continue
+        order = {
+            "id": order_id, "type": "renew", "start_fresh": True,
+            "subscription_alias": "", "target_username": uname,
+            "renew_link_proof": "", "user_id": uid, "tg_username": tg_username,
+            "gb": gb, "months": months, "pay_method": "wallet",
+            "coupon_code": "", "coupon_ref": order_id, "coupon_pct": 0.0,
+            "tx_key": f"wallet:{order_id}", "total_toman": total,
+            "usdt_amount": p["usdt_amount"], "usdt_rate": p["usdt_rate"],
+            "status": "processing", "created_at": now,
+            "panel_username": uname, "sub_url": "", "auto_renew": True,
+        }
+        with orders_lock:
+            orders = load_json(ORDERS_PATH)
+            orders[order_id] = order
+            save_json(ORDERS_PATH, orders)
+        try:
+            fulfill_approved_order(token, env, order_id, order)
+        except FreshRenewalNeedsReview as e:
+            log.exception("Auto-renew %s needs panel reconciliation", order_id)
+            try:
+                send_message(
+                    token, uid,
+                    f"⚠️ تمدید خودکار اشتراک <code>{html.escape(uname)}</code> نیازمند بررسی دستی پنل است؛ مبلغ از کیف پول کسر شده و دوباره تلاش نمی‌شود.\n{html.escape(str(e))}",
+                    env=env, user_id=uid,
+                )
+            except Exception:
+                pass
+            continue
+        except Exception:
+            log.exception("Auto-renew order %s failed", order_id)
+            with orders_lock:
+                orders = load_json(ORDERS_PATH)
+                if orders.get(order_id, {}).get("status") == "processing":
+                    orders[order_id]["status"] = "refunded"
+                    save_json(ORDERS_PATH, orders)
+            adjust_wallet_balance(
+                uid, total, note=f"برگشت خطای تمدید خودکار #{order_id}",
+                refund_shares={order_id: total}, operation_id=f"order-refund:{order_id}")
+            try:
+                send_message(
+                    token, uid,
+                    f"❌ تمدید خودکار اشتراک <code>{html.escape(uname)}</code> با خطا مواجه شد؛ مبلغ به کیف پول برگشت خورد.",
+                    env=env, user_id=uid,
+                )
+            except Exception:
+                pass
+            continue
+        try:
+            send_message(
+                token, uid,
+                f"🔄 <b>تمدید خودکار انجام شد</b>\n\n"
+                f"🆔 اشتراک: <code>{html.escape(uname)}</code>\n"
+                f"📦 حجم: <b>{gb} گیگابایت</b> | ⏳ مدت: <b>{fmt_order_duration(months)}</b>\n"
+                f"💰 مبلغ کسرشده از کیف پول: <b>{fmt_rial(total)}</b> (موجودی: <b>{fmt_rial(new_bal)}</b>)",
+                env=env, user_id=uid,
+            )
+        except Exception:
+            pass
+
+
 def _flag_card_manual_review(uid: str) -> None:
     """Require manual review of later card receipts after a rejection."""
     with users_file_lock(USERS_PATH):
@@ -9498,6 +9732,14 @@ def backup_and_report_loop(token: str, env: dict[str, str]) -> None:
     time.sleep(90)
     while True:
         try:
+            # Auto-renew from wallet (every pass, ~10 min): subs whose
+            # owner turned the toggle on and which expire within 24h.
+            # Guarded inside maybe_auto_renew_subs; a failure here must
+            # never skip the backup/report work below.
+            try:
+                maybe_auto_renew_subs(token, env)
+            except Exception:
+                log.exception("Auto-renew check failed")
             now_utc = datetime.now(timezone.utc)
             tehran_now = now_utc + timedelta(hours=3, minutes=30)
             today_str = tehran_now.strftime("%Y-%m-%d")
