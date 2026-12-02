@@ -665,6 +665,73 @@ try:
           st == 400 and r.get("error"), f"{st} {r}")
 finally:
     bot.validate_renewal_link = _orig_validate
+# --- Leave / re-join notifications (my_chat_member) ---
+print("-- leave / re-join notifications")
+_env = {"BOT_TOKEN": "real-token-123", "ADMIN_IDS": "111"}
+_sent = []
+_orig_send = bot.send_message
+bot.send_message = lambda token, chat_id, text, **kw: _sent.append((chat_id, text))
+def _mcm(uid, old, new, username="leaver"):
+    return {"chat": {"id": uid, "type": "private"},
+            "from": {"id": uid, "username": username},
+            "old_chat_member": {"status": old, "user": {"id": uid}},
+            "new_chat_member": {"status": new, "user": {"id": uid}}}
+def _user_rec(uid):
+    return bot.load_json(TMP / "users.json").get(str(uid)) or {}
+try:
+    # Seed a user (no env -> no new-user notice).
+    bot.track_user({"id": 222, "username": "leaver"})
+    check("seeded user has no left flag", not _user_rec(222).get("left_bot"))
+    # Leave: kicked -> flag set + admin notified.
+    bot.handle_my_chat_member("real-token-123", _env, _mcm(222, "member", "kicked"))
+    check("leave marks the user left and notifies the admin",
+          _user_rec(222).get("left_bot") is True
+          and len(_sent) == 1 and _sent[0][0] == 111 and "ترک کرد" in _sent[0][1]
+          and "222" in _sent[0][1], str(_sent))
+    # Duplicate kicked -> no second notification.
+    bot.handle_my_chat_member("real-token-123", _env, _mcm(222, "member", "kicked"))
+    check("a repeated leave does not notify again", len(_sent) == 1, str(_sent))
+    # Re-join via my_chat_member: member after kicked -> flag cleared + notified.
+    bot.handle_my_chat_member("real-token-123", _env, _mcm(222, "kicked", "member"))
+    check("re-join clears the flag and notifies the admin",
+          _user_rec(222).get("left_bot") is False
+          and len(_sent) == 2 and "برگشت" in _sent[1][1], str(_sent))
+    # First join via my_chat_member (left -> member) is NOT announced here
+    # (track_user's new-user notice already covers it).
+    bot.track_user({"id": 333, "username": "fresh"})
+    _sent.clear()
+    bot.handle_my_chat_member("real-token-123", _env, _mcm(333, "left", "member", "fresh"))
+    check("first join via my_chat_member is not announced (track_user covers it)",
+          len(_sent) == 0, str(_sent))
+    # Re-join spotted by track_user when the user messages again (the
+    # my_chat_member unblock update is missed): mark left, then message.
+    bot.handle_my_chat_member("real-token-123", _env, _mcm(222, "member", "kicked"))
+    _sent.clear()
+    bot.track_user({"id": 222, "username": "leaver"}, env=_env)
+    check("track_user announces the re-join when the left user messages again",
+          _user_rec(222).get("left_bot") is False
+          and len(_sent) == 1 and "برگشت" in _sent[0][1], str(_sent))
+    # ... and a second message from the same user does not re-announce.
+    _sent.clear()
+    bot.track_user({"id": 222, "username": "leaver"}, env=_env)
+    check("a second message after the re-join does not announce again",
+          len(_sent) == 0, str(_sent))
+    # Non-private chat and a no-change update are ignored.
+    _sent.clear()
+    bot.handle_my_chat_member("real-token-123", _env,
+        {"chat": {"id": -100, "type": "group"}, "from": {"id": 222},
+         "old_chat_member": {"status": "member"}, "new_chat_member": {"status": "kicked"}})
+    bot.handle_my_chat_member("real-token-123", _env, _mcm(222, "member", "member"))
+    check("group chats and no-change updates are ignored", len(_sent) == 0, str(_sent))
+    # handle_update routes my_chat_member updates to the handler.
+    _sent.clear()
+    bot.handle_update("real-token-123", _env,
+                      {"update_id": 999, "my_chat_member": _mcm(222, "member", "kicked")}, 1000)
+    check("handle_update dispatches my_chat_member (leave notified)",
+          _user_rec(222).get("left_bot") is True
+          and len(_sent) == 1 and "ترک کرد" in _sent[0][1], str(_sent))
+finally:
+    bot.send_message = _orig_send
 ms_src = (HERE / "miniapp_server.py").read_text(encoding="utf-8")
 check("admin bootstrap serves pending_quotes",
       '"pending_quotes": quote_list' in ms_src)

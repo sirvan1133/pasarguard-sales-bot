@@ -463,6 +463,7 @@ def track_user(user: dict, referred_by: int | None = None, *, env: dict | None =
             users = load_json(USERS_PATH)
             existing = users.get(uid)
         is_new = existing is None
+        rejoined = False
         if is_new:
             rec = {
                 "first_seen": now,
@@ -478,6 +479,14 @@ def track_user(user: dict, referred_by: int | None = None, *, env: dict | None =
             rec["last_seen"] = now
             if user.get("username"):
                 rec["username"] = user["username"]
+            # Re-join: the user was marked left (they blocked the bot) and
+            # is messaging again, so they came back. Clear the flag and
+            # announce it (deduped against the my_chat_member handler,
+            # which flips the same flag when the unblock update arrives).
+            rejoined = bool(rec.get("left_bot"))
+            if rejoined:
+                rec["left_bot"] = False
+                rec["left_at"] = 0
         if store is not None:
             store.upsert_entry(USERS_PATH, uid, rec)
         else:
@@ -497,6 +506,101 @@ def track_user(user: dict, referred_by: int | None = None, *, env: dict | None =
                 send_message(require_bot_token(env), admin_id, notice)
             except Exception:
                 log.exception("New user notification failed for admin %s", admin_id)
+
+    if rejoined and env and not is_demo_mode(env):
+        username = str(user.get("username") or "").strip().lstrip("@")
+        username_label = f"<code>@{html.escape(username)}</code>" if username else "ندارد"
+        notice = (
+            "👋 <b>کاربر دوباره به ربات برگشت</b>\n"
+            f"آیدی تلگرام <code>{html.escape(uid)}</code>\n"
+            f"یوزرنیم {username_label}"
+        )
+        for admin_id in get_admin_ids(env) - {int(uid)}:
+            try:
+                send_message(require_bot_token(env), admin_id, notice)
+            except Exception:
+                log.exception("Re-join notification failed for admin %s", admin_id)
+
+
+def _set_user_left_bot(uid: str, left: bool) -> bool:
+    """Set a user's left_bot flag. Returns True only when the flag changed.
+
+    Used to dedup leave/re-join announcements: Telegram can deliver the
+    same my_chat_member transition twice, and the re-join is also spotted
+    by track_user when the user messages again — the first one to flip
+    the flag wins, the other sees no change and stays quiet. A missing
+    record (never a user) is not a leave: it returns False.
+    """
+    now = int(time.time())
+    with users_file_lock(USERS_PATH):
+        if store is not None:
+            rec = store.get_entry(USERS_PATH, uid)
+        else:
+            users = load_json(USERS_PATH)
+            rec = users.get(uid)
+        if rec is None:
+            return False
+        if bool(rec.get("left_bot")) == left:
+            return False
+        rec["left_bot"] = left
+        rec["left_at"] = now if left else 0
+        if store is not None:
+            store.upsert_entry(USERS_PATH, uid, rec)
+        else:
+            users[uid] = rec
+            save_json(USERS_PATH, users)
+        return True
+
+
+def handle_my_chat_member(token: str, env: dict[str, str], mcm: dict) -> None:
+    """Announce when a user blocks (leaves) or unblocks (re-joins) the bot.
+
+    Telegram sends my_chat_member when a user's status with the bot
+    changes. In a private chat the member is the user themselves:
+    "kicked" = they blocked the bot (left), "member" = they unblocked
+    or started it (joined). First joins are already announced by
+    track_user's new-user notice, so this only announces leaves and
+    re-joins (member after kicked). The left_bot flag dedups the
+    re-join against track_user, which spots the same return when the
+    user messages again.
+    """
+    chat = mcm.get("chat") or {}
+    if chat.get("type") != "private":
+        return
+    user = mcm.get("from") or {}
+    uid = user.get("id")
+    if not uid:
+        return
+    old = (mcm.get("old_chat_member") or {}).get("status") or ""
+    new = (mcm.get("new_chat_member") or {}).get("status") or ""
+    if old == new or is_demo_mode(env):
+        return
+    username = str(user.get("username") or "").strip().lstrip("@")
+    username_label = f"<code>@{html.escape(username)}</code>" if username else "ندارد"
+    uid_s = str(uid)
+    if new == "kicked":
+        if not _set_user_left_bot(uid_s, True):
+            return
+        notice = (
+            "🚪 <b>کاربر ربات را ترک کرد (بلاک کرد)</b>\n"
+            f"آیدی تلگرام <code>{html.escape(uid_s)}</code>\n"
+            f"یوزرنیم {username_label}"
+        )
+    elif new == "member" and old == "kicked":
+        if not _set_user_left_bot(uid_s, False):
+            return
+        notice = (
+            "👋 <b>کاربر دوباره به ربات برگشت (آنبلاک کرد)</b>\n"
+            f"آیدی تلگرام <code>{html.escape(uid_s)}</code>\n"
+            f"یوزرنیم {username_label}"
+        )
+    else:
+        return
+    for admin_id in get_admin_ids(env) - {int(uid)}:
+        try:
+            send_message(require_bot_token(env), admin_id, notice)
+        except Exception:
+            log.exception("Leave/join notification failed for admin %s", admin_id)
 
 
 def get_usdt_toman_rate() -> int:
@@ -8115,6 +8219,11 @@ def handle_update(token: str, env: dict[str, str], upd: dict, offset: int) -> No
     elif "callback_query" in upd:
         track_user(upd["callback_query"].get("from", {}), env=env)
         handle_callback(token, env, upd["callback_query"])
+    elif "my_chat_member" in upd:
+        # Block / unblock: the user left or re-joined the bot. These
+        # updates already arrive via the default getUpdates set (no
+        # allowed_updates is passed); they were just ignored until now.
+        handle_my_chat_member(token, env, upd["my_chat_member"])
 
 
 def main() -> None:
