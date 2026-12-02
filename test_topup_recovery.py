@@ -478,6 +478,39 @@ def test_t7b_non_order_debit_does_not_block():
     check("revert returns True despite manual debit", ok, msg)
 
 
+# ---------------------------------------------------------------- T8
+def test_t8_spent_manual_topup_reverses_like_card():
+    print("T8: manual admin top-up 500k, 150k spent on a wallet order -> reversal works")
+    data = make_data_dir(
+        users={str(UID): user_rec(350000), str(ADMIN): user_rec(0, sales_balance_toman=500000)},
+        ledger={str(UID): [
+            ledger_entry(500000, 500000, "شارژ کیف پول #TOP1", operation_id="topup-credit:TOP1"),
+            ledger_entry(-150000, 350000, "پرداخت فاکتور 30GB/1M", order_shares={"ORD1": 150000}),
+        ]},
+        orders={
+            "TOP1": order("TOP1", "topup", 500000, pay_method="admin_miniapp", gb=0, months=0,
+                          created_at=NOW - 90, credited_at=NOW - 90, credited_revenue_owner=ADMIN),
+            "ORD1": order("ORD1", "buy", 150000, gb=30, months=1, username="user_a",
+                          created_at=NOW - 50, upstream_rates=[]),
+        })
+    bot = load_bot(data)
+    panel = FakePanel({"user_a": {"status": "active", "data_limit": 30 * GB,
+                                  "used_traffic": 0, "expire": NOW + 30 * 86400}})
+    bot.panel_request = panel.request
+    ok, msg = bot.revert_approved_order(base_env(data), "TOP1", token="")
+    check("revert returns True (no manual-review block)", ok, msg)
+    users = read_json(data / "users.json")
+    orders = read_json(data / "orders.json")
+    check("user balance is 0 (unspent 350k taken back, spent order reversed)",
+          users[str(UID)]["balance_toman"] == 0, f"got {users[str(UID)]['balance_toman']}")
+    check("revenue deducted 500000 (top-up credit unwound)",
+          users[str(ADMIN)]["sales_balance_toman"] == 0,
+          f"got {users[str(ADMIN)]['sales_balance_toman']}")
+    check("sub disabled on panel", panel.users["user_a"]["status"] == "disabled")
+    check("order reverted", orders["ORD1"]["status"] == "reverted")
+    check("topup reverted", orders["TOP1"]["status"] == "reverted")
+
+
 def main():
     tests = [test_plan_math, test_t1_550k_300k_fake_refunds_250k,
              test_t2_cut_response_then_restart_settles_once,
@@ -487,7 +520,8 @@ def main():
              test_t5_reseller_upstream_and_metrics_reversed_once,
              test_t6_stale_snapshot_replans_instead_of_locking,
              test_t7_same_second_orders_ordered_by_ledger,
-             test_t7b_non_order_debit_does_not_block]
+             test_t7b_non_order_debit_does_not_block,
+             test_t8_spent_manual_topup_reverses_like_card]
     failed = 0
     for test in tests:
         try:

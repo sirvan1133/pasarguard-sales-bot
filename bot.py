@@ -3160,8 +3160,10 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
             running = dict(running, status="disabled")
         panel_state[username] = running
     owner = topup.get("credited_revenue_owner", get_revenue_owner_uid(env))
-    if topup.get("pay_method") in ("admin_manual", "admin_miniapp"):
-        raise ValueError("بررسی دستی: لغو شارژ دستیِ خرج‌شده نیاز به بررسی حساب درآمد دارد")
+    # Manual top-ups reverse like any other top-up: the settlement deducts
+    # the full top-up from the revenue owner's sales balance, which unwinds
+    # the credit the fulfilment recorded — the same as the unspent path
+    # already does in revert_approved_order (reverse_revenue).
     plan["revenue_owner"] = str(owner) if owner and str(owner) != str(topup["user_id"]) else ""
     plan["wallet_balance_before"] = balance
     plan["wallet_entries_before"] = entry_count
