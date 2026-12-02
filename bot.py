@@ -3153,9 +3153,9 @@ def cleanup_expired_trials(env: dict[str, str], token: str = "", *, now: int | N
 def run_daily_gift_draw(token: str, env: dict[str, str], *, manual: bool = False) -> tuple[bool, str, list[int]]:
     """Daily free-config giveaway: pick N random regular users, gift each a config.
 
-    Pool: regular users only (resellers excluded), real members
-    (trial_used), not blocked (left_bot), and not a winner within
-    gift_cooldown_days. Each winner gets a panel sub (gift_gb GB,
+    Pool: regular users only (resellers excluded, admins excluded — the
+    people who run the draw never win it), real members (trial_used),
+    not blocked (left_bot), and not a winner within gift_cooldown_days. Each winner gets a panel sub (gift_gb GB,
     gift_days days), an approved "gift" order (so it shows in their
     services list), and a Telegram message with the sub link + QR.
     Upstream volume is charged per winner (like trials); a panel
@@ -3173,6 +3173,7 @@ def run_daily_gift_draw(token: str, env: dict[str, str], *, manual: bool = False
     with users_file_lock(USERS_PATH):
         users = load_json(USERS_PATH)
     resellers = load_json(RESELLERS_PATH)
+    admins = set(get_admin_ids(env))
     pool = []
     for uid_s, rec in users.items():
         try:
@@ -3181,6 +3182,8 @@ def run_daily_gift_draw(token: str, env: dict[str, str], *, manual: bool = False
             continue
         if uid <= 0:
             continue
+        if uid in admins:
+            continue  # admins run the draw; they never win it themselves
         rrec = resellers.get(str(uid))
         if rrec and rrec.get("active"):
             continue  # resellers (regular or dedicated) never win

@@ -1577,6 +1577,32 @@ finally:
     bot.panel_request = _gift_orig_panel
     bot.send_qr_with_sub = _gift_orig_qr
 
+# --- admins never win the draw ---
+# The admin runs the draw; he must never be in the pool himself
+# (2026-12-02: the admin won his own manual draw because admins
+# were not excluded from the pool).
+print("-- admins excluded from the gift pool")
+(TMP / "users.json").write_text(json.dumps({
+    "111": {"username": "admin", "trial_used": True, "balance_toman": 0},
+}), encoding="utf-8")
+import_fixtures("users.json")
+(TMP / "resellers.json").write_text("{}", encoding="utf-8")
+import_fixtures("resellers.json")
+(TMP / "orders.json").write_text("{}", encoding="utf-8")
+import_fixtures("orders.json")
+_gift_sent.clear(); _gift_created.clear(); _gift_qr.clear()
+bot.send_message = lambda token, chat_id, text, **kw: _gift_sent.append((chat_id, text))
+bot.panel_request = _fake_panel_gift
+bot.send_qr_with_sub = lambda token, chat_id, sub_url, caption, env, user_id: _gift_qr.append((chat_id, sub_url, caption))
+try:
+    ok_a, msg_a, w_a = bot.run_daily_gift_draw("tok", {"ADMIN_IDS": "111"}, manual=True)
+    check("an admin alone in the pool means no eligible users",
+          not ok_a and w_a == [] and "واجد شرایط" in msg_a, f"{ok_a} {msg_a} {w_a}")
+finally:
+    bot.send_message = _gift_orig_send
+    bot.panel_request = _gift_orig_panel
+    bot.send_qr_with_sub = _gift_orig_qr
+
 # --- gift winners list (home tab): who won, what, when ---
 print("-- _recent_gift_winners")
 (TMP / "orders.json").write_text(json.dumps({
