@@ -537,6 +537,19 @@ check('loadBootstrap fills the winners list from the bootstrap payload',
   && html.includes('function renderGiftWinners()')
   && html.includes('renderGiftWinners();'),
   'renderGiftWinners shows name + prize + Jalali date per winner');
+check('winner rows are clean: LTR-isolated username, prize on its own line, spaced rows',
+  html.includes('class="gift-win-row"')
+  && html.includes('<bdi dir="ltr">${ticketText(w.name')
+  && html.includes('class="gift-win-prize"')
+  && html.includes('class="gift-win-date"')
+  && html.includes('.gift-win-row { display: flex;'),
+  'the Latin handle cannot reorder against the Persian prize text, and rows have real padding + dividers');
+check('winners list never clutters the home tab: latest 5 by default, toggle for the rest',
+  html.includes('wins.slice(0, 5)')
+  && html.includes('giftWinnersShowAll')
+  && html.includes('نمایش همهٔ برندگان')
+  && html.includes('نمایش کمتر'),
+  'with 10 winners only 5 rows show until the user expands the list');
 check('shop GB pills below the minimum are hidden, custom GB clamps to it',
   html.includes('const minGb = Math.max(1, parseInt(state.settings.min_gb) || 1);')
   && html.includes('.filter(g => g >= minGb)')
