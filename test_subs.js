@@ -354,6 +354,9 @@ check('wizard trial choice reuses claimTrial',
   html.includes("if (action === 'trial') { closeWizard(); claimTrial(); return; }"));
 check('wizard has a back step and a close button',
   html.includes('function wzBack()') && html.includes('onclick="closeWizard()"'));
+check('wizard choice buttons use the same font as the rest (Vazirmatn via inherit)',
+  html.includes('.wz-opt {') && html.includes('font-family: inherit; background: rgba(255,255,255,.05)'),
+  'the .wz-opt buttons had no font-family: inherit, so the browser default font showed instead of Vazirmatn');
 
 // Run the REAL wizard step flow against a fake DOM.
 const wzSrc = extract(html, "    // --- Guided \"شروع کنید\" wizard", '\n    async function claimTrial()', false);
