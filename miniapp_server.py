@@ -5,6 +5,7 @@ import hmac
 import html
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -198,6 +199,8 @@ def _parse_months(body: dict) -> float:
     try:
         value = float(body.get("months") or 1)
     except (TypeError, ValueError):
+        value = 1.0
+    if not math.isfinite(value):
         value = 1.0
     return max(1.0, min(24.0, value))
 
@@ -1876,6 +1879,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 ok_g, msg_g, winners = bot.run_daily_gift_draw(token, env, manual=True)
                 if not ok_g:
                     return self._send_json(400, {"error": msg_g})
+                for w_uid in winners:
+                    invalidate_user_subs(int(w_uid))
                 return self._send_json(200, {"ok": True, "message": msg_g, "winners": winners})
             if path == "/vpnapp/api/admin/revert_order":
                 oid = str(body.get("order_id") or "").strip()
@@ -3074,7 +3079,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             f"💵 مبلغ: <b>{bot.fmt_rial(p['total_toman'])}</b>\n"
                             f"❗ علت: {html.escape(cur_reason)}"
                         )
-                        rev_kb = {"inline_keyboard": [[{"text": "🚫 فیش جعلی (قطع اکانت)", "callback_data": f"adm_audit_fake:{oid}"}]]}
+                        rev_kb = {"inline_keyboard": [[
+                            {"text": "✅ واریز تایید شد", "callback_data": f"adm_audit_ok:{oid}"},
+                            {"text": "🚫 فیش جعلی (قطع اکانت)", "callback_data": f"adm_audit_fake:{oid}"},
+                        ]]}
                         tmp_p = _decode_b64_tmp_photo(photo_b64)
                         try:
                             for adm_id in bot.get_admin_ids(env):

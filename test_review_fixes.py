@@ -676,6 +676,172 @@ def test_s7_to_s23_backend():
     ts_txt = ms.fmt_ts(1700000000)
     check("S8 fmt_ts renders valid Jalali string", isinstance(ts_txt, str) and len(ts_txt) >= 15 and ":" in ts_txt, ts_txt)
 
+    # S12: adm_audit_fake on buy refunds upstream_rates + decrements reseller stats
+    _init_base_state()
+    up_dir = TMP_ROOT / "upstream-s12"
+    up_dir.mkdir(exist_ok=True)
+    up_users_path = up_dir / "users.json"
+    bot.save_json(up_users_path, {"888": {"user_id": 888, "balance_toman": 10000}})
+    bot.save_json(bot.USERS_PATH, {
+        "101": {"user_id": 101, "username": "alice", "balance_toman": 0, "sales_balance_toman": 50000, "first_seen": 1000, "last_seen": 1000},
+        "999": {"user_id": 999, "username": "owner", "balance_toman": 0, "sales_balance_toman": 200000, "first_seen": 1000, "last_seen": 1000},
+    })
+    bot.save_json(bot.RESELLERS_PATH, {"101": {"user_id": 101, "active": True, "accounts_created": 1, "total_gb_sold": 20}})
+    bot.save_json(bot.ORDERS_PATH, {
+        "BUYFAKE": {"id": "BUYFAKE", "user_id": 101, "type": "buy", "status": "approved", "audit_status": "pending_review",
+                    "pay_method": "card_miniapp", "gb": 20, "months": 1, "total_toman": 200000,
+                    "panel_username": "sub_bf", "credited_revenue_owner": 999,
+                    "upstream_rates": [{"wallet": str(up_users_path), "owner": 888, "ppg": 2000}], "created_at": 1000}
+    })
+    orig_tg = bot.tg_api
+    tg_fake_calls = []
+    bot.tg_api = lambda tok, mth, pl=None, timeout=35: tg_fake_calls.append((mth, pl or {})) or {"ok": True, "result": {}}
+    try:
+        bot.panel_request = lambda e, path, method="GET", body=None: {"username": "sub_bf", "status": "disabled"}
+        bot.handle_callback("tok", env, {
+            "id": "cb_fake1", "from": {"id": 999, "username": "owner"},
+            "message": {"chat": {"id": 999}, "message_id": 55},
+            "data": "adm_audit_fake:BUYFAKE",
+        })
+        bf_ord = bot.load_json(bot.ORDERS_PATH)["BUYFAKE"]
+        bf_res = bot.load_json(bot.RESELLERS_PATH)["101"]
+        up_bal_after = int(bot.load_json(up_users_path)["888"]["balance_toman"])
+        check("S12 adm_audit_fake buy marks rejected/fake, refunds upstream & decrements reseller",
+              bf_ord.get("status") == "rejected" and bf_ord.get("audit_status") == "fake"
+              and bot.get_sales_wallet_balance(999) == 0 and up_bal_after == 50000
+              and bf_res.get("accounts_created") == 0 and bf_res.get("total_gb_sold") == 0,
+              f"ord={bf_ord} bal999={bot.get_sales_wallet_balance(999)} up={up_bal_after} res={bf_res}")
+    finally:
+        bot.panel_request = orig_panel
+        bot.tg_api = orig_tg
+
+    # S13 & S19: invalidate_user_subs & can_renew_subscription for expired link-renewed sub
+    _init_base_state()
+    p_v2_ext = bot._renewal_link_signature(env, "ext_link_u")
+    bot.save_json(bot.ORDERS_PATH, {
+        "LR1": {"id": "LR1", "user_id": 101, "type": "renew", "status": "approved",
+                "panel_username": "ext_link_u", "renew_link_proof": p_v2_ext, "renewed_by_link": True,
+                "gb": 10, "months": 1, "total_toman": 100000, "created_at": 1000}
+    })
+    ms._SUBS_CACHE[101] = (time.time() + 300, [{"username": "stale"}])
+    orig_apply_ren = bot._apply_panel_renewal
+    try:
+        bot._apply_panel_renewal = lambda e, un, gb, m: {"username": un, "status": "active", "data_limit": gb * 1024**3, "subscription_url": "https://p.test/sub/ext"}
+        bot.panel_request = lambda e, path, method="GET", body=None: (
+            {"username": "ext_link_u", "status": "active", "data_limit": 10 * 1024**3, "expire": int(time.time()) + 86400}
+            if method == "GET" else {"username": "ext_link_u", "status": "active", "data_limit": 20 * 1024**3, "subscription_url": "https://p.test/sub/ext"}
+        )
+        # On Windows fcntl is None, so bypass flock in renew_panel_user while still exercising _apply_panel_renewal
+        orig_renew_fn = bot.renew_panel_user
+        bot.renew_panel_user = lambda e, un, gb, m, actor="": bot._apply_panel_renewal(e, un, gb, m)
+        with _MiniAppServerCtx(env, uid=101) as srv:
+            st_lr, rlr = srv.req("/vpnapp/api/buy_wallet", "POST", {
+                "gb": 10, "months": 1, "target_username": "ext_link_u"
+            })
+            check("S19 buy_wallet allows link-renewed sub via can_renew_subscription", st_lr == 200, f"{st_lr} {rlr}")
+            check("S13 buy_wallet invalidates _SUBS_CACHE", 101 not in ms._SUBS_CACHE)
+            ms._SUBS_CACHE[101] = (time.time() + 300, [{"username": "stale"}])
+            st_tlr, rtlr = srv.req("/vpnapp/api/buy_traffic_wallet", "POST", {
+                "gb": 10, "target_username": "ext_link_u"
+            })
+            check("S19 buy_traffic_wallet allows link-renewed sub via can_renew_subscription", st_tlr == 200, f"{st_tlr} {rtlr}")
+            check("S13 buy_traffic_wallet invalidates _SUBS_CACHE", 101 not in ms._SUBS_CACHE)
+    finally:
+        bot.renew_panel_user = orig_renew_fn
+        bot._apply_panel_renewal = orig_apply_ren
+        bot.panel_request = orig_panel
+
+    # S17: res_m FreshRenewalNeedsReview marks renewal_review without refunding wallet
+    _init_base_state()
+    bot.save_json(bot.RESELLERS_PATH, {"101": {"user_id": 101, "active": True, "price_per_gb": 5000}})
+    bot.save_json(bot.ORDERS_PATH, {
+        "RES0": {"id": "RES0", "user_id": 101, "type": "reseller_buy", "status": "approved",
+                 "panel_username": "res_u1", "gb": 10, "months": 1, "created_at": 1000}
+    })
+    orig_tg = bot.tg_api
+    bot.tg_api = lambda tok, mth, pl=None, timeout=35: {"ok": True, "result": {}}
+    orig_renew_fn2 = bot.renew_panel_user
+    try:
+        def fail_put_panel(e, path, method="GET", body=None):
+            if path.endswith("/reset") and method == "POST":
+                return {}
+            if method == "PUT":
+                raise RuntimeError("PUT failed after reset")
+            return {"username": "res_u1", "status": "active", "data_limit": 10 * 1024**3}
+        bot.panel_request = fail_put_panel
+        bot.renew_panel_user = lambda e, un, gb, m, actor="": bot._apply_panel_renewal(e, un, gb, m)
+        bot.handle_callback("tok", env, {
+            "id": "cb_resm", "from": {"id": 101, "username": "alice"},
+            "message": {"chat": {"id": 101}, "message_id": 10},
+            "data": "res_m:10:1:res_u1",
+        })
+        rev_orders = [o for o in bot.load_json(bot.ORDERS_PATH).values() if o.get("status") == "renewal_review"]
+        check("S17 res_m FreshRenewalNeedsReview records renewal_review & does not refund",
+              len(rev_orders) == 1 and bot.get_wallet_balance(101) == 450000,
+              f"rev={rev_orders} bal={bot.get_wallet_balance(101)}")
+    finally:
+        bot.renew_panel_user = orig_renew_fn2
+        bot.panel_request = orig_panel
+        bot.tg_api = orig_tg
+
+    # S18: chat trial records order in orders.json
+    _init_base_state()
+    orig_tg = bot.tg_api
+    bot.tg_api = lambda tok, mth, pl=None, timeout=35: {"ok": True, "result": {}}
+    orig_qr = bot.send_qr_with_sub
+    bot.send_qr_with_sub = lambda *a, **kw: None
+    try:
+        tr_env = {**env, "PANEL_URL": "https://p.test", "PANEL_USER": "adm", "PANEL_PASS": "pw"}
+        bot.panel_request = lambda e, path, method="GET", body=None: {
+            "username": "trial_101_x",
+            "status": "active",
+            "expire": int(time.time()) + 86400,
+            "subscription_url": "https://p.test/sub/tr101",
+        }
+        bot.handle_text("tok", tr_env, {"from": {"id": 101, "username": "alice"}, "chat": {"id": 101}, "text": bot.BTN_TRIAL})
+        tr_orders = [o for o in bot.load_json(bot.ORDERS_PATH).values() if o.get("type") == "trial" and o.get("user_id") == 101]
+        check("S18 chat trial writes order to orders.json", len(tr_orders) == 1 and tr_orders[0].get("panel_username") == "trial_101_x", str(tr_orders))
+    finally:
+        bot.send_qr_with_sub = orig_qr
+        bot.panel_request = orig_panel
+        bot.tg_api = orig_tg
+
+    # S22 & S23: _finalize_rejected_topup formatting, store sentinel stamp, _parse_months nan, show_invoice qty>1, pay: paid check
+    _init_base_state()
+    bot.save_json(bot.ORDERS_PATH, {"XYZ9": {"id": "XYZ9", "user_id": 101, "type": "topup", "status": "reverting"}})
+    ok_fin, msg_fin = bot._finalize_rejected_topup("XYZ9", bot.load_json(bot.ORDERS_PATH))
+    check("S22 _finalize_rejected_topup interpolates order_id", ok_fin and "#XYZ9" in msg_fin and "{order_id}" not in msg_fin, msg_fin)
+
+    # Store sentinel stamp (0, -1) when JSON file was absent during save_json
+    st_sent_dir = TMP_ROOT / "sentinel-stamp"
+    st_sent_dir.mkdir(exist_ok=True)
+    st_sent = store_mod.get_store(st_sent_dir)
+    st_sent.save_json(st_sent_dir / "settings.json", {"fresh": 42})
+    (st_sent_dir / "settings.json").write_text('{"fresh": 1}', encoding="utf-8")
+    check("S22 sentinel stamp ignores late stale JSON file", st_sent.load_json(st_sent_dir / "settings.json") == {"fresh": 42})
+
+    # _parse_months nan guard
+    check("S23 _parse_months handles NaN safely", ms._parse_months({"months": "nan"}) == 1.0)
+
+    # show_invoice qty > 1 has home_back & pay: rejects already-paid invoice
+    inv_paid_id = bot.save_invoice({"user_id": 101, "gb": 10, "months": 1, "paid": True})
+    orig_tg = bot.tg_api
+    inv_kbs = []
+    bot.tg_api = lambda tok, mth, pl=None, timeout=35: inv_kbs.append((mth, pl or {})) or {"ok": True, "result": {}}
+    try:
+        inv_bulk_id = bot.save_invoice({"user_id": 101, "gb": 10, "months": 1, "qty": 2, "subscription_alias": ""})
+        bot.show_invoice("tok", 101, 10, 1, env=env, inv_id=inv_bulk_id)
+        check("S23 show_invoice qty>1 preserves home_back navigation",
+              any("home_back" in json.dumps(pl.get("reply_markup", {})) for m, pl in inv_kbs if m == "sendMessage"),
+              str(inv_kbs))
+        inv_kbs.clear()
+        bot.handle_callback("tok", env, {"id": "cb_paid", "from": {"id": 101}, "message": {"chat": {"id": 101}, "message_id": 9}, "data": f"pay:card:{inv_paid_id}"})
+        check("S23 pay:card rejects already-paid invoice",
+              any(m == "answerCallbackQuery" and "پرداخت" in pl.get("text", "") for m, pl in inv_kbs),
+              str(inv_kbs))
+    finally:
+        bot.tg_api = orig_tg
+
 
 # ------------------------------------------------------------------ S6, S9, S15, S23: Frontend JS checks via Node
 def test_frontend_js_fixes():
@@ -780,6 +946,293 @@ console.log('NODE_REVIEW_OK');
           f"rc={res.returncode} out={res.stdout} err={res.stderr}")
 
 
+# ------------------------------------------------------------------ Challenger Bug 1: renewal_review audit buttons
+def test_challenger_bug1_renewal_review_audit():
+    print("-- Challenger Bug 1: adm_audit_fake & adm_audit_ok on instant_card renewal_review orders")
+    _init_base_state()
+    env = {"BOT_TOKEN": "tok", "ADMIN_IDS": "999"}
+    up_parent = TMP_ROOT / "up-bug1"
+    up_parent.mkdir(exist_ok=True)
+    bot.save_json(up_parent / "users.json", {"888": {"user_id": 888, "balance_toman": 100000}})
+    bot.save_json(up_parent / "resellers.json", {"888": {"user_id": 888, "active": True, "price_per_gb": 2000}})
+    (DATA / ".env").write_text(f"PARENT_DIR={up_parent}\nTENANT_OWNER_ID=888\n", encoding="utf-8")
+
+    now_ts = int(time.time())
+    bot.save_json(bot.USERS_PATH, {
+        "101": {"user_id": 101, "username": "alice", "balance_toman": 0, "first_seen": 1000, "last_seen": 1000},
+        "102": {"user_id": 102, "username": "bob", "balance_toman": 0, "first_seen": 1000, "last_seen": 1000},
+        "999": {"user_id": 999, "username": "owner", "balance_toman": 0, "sales_balance_toman": 250000, "first_seen": 1000, "last_seen": 1000},
+    })
+    bot.save_json(bot.ORDERS_PATH, {
+        "ORD0": {"id": "ORD0", "user_id": 101, "type": "buy", "status": "approved",
+                 "panel_username": "sub_rr", "gb": 10, "months": 1, "total_toman": 100000, "created_at": now_ts - 1000},
+        "ORD_OK0": {"id": "ORD_OK0", "user_id": 102, "type": "buy", "status": "approved",
+                    "panel_username": "sub_rr_ok", "gb": 10, "months": 1, "total_toman": 100000, "created_at": now_ts - 1000},
+    })
+    panel_users = {
+        "sub_rr": {"username": "sub_rr", "status": "active", "data_limit": 10 * 1024**3,
+                   "used_traffic": 0, "expire": now_ts + 86400, "subscription_url": "https://p/sub/rr"},
+        "sub_rr_ok": {"username": "sub_rr_ok", "status": "active", "data_limit": 10 * 1024**3,
+                      "used_traffic": 0, "expire": now_ts + 86400, "subscription_url": "https://p/sub/rrok"},
+    }
+    orig_panel = bot.panel_request
+    orig_renew = bot.renew_panel_user
+    orig_tg = bot.tg_api
+    tiny_jpg = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0" + b"\x00" * 32).decode()
+    cb_calls = []
+
+    def fake_panel(e, path, method="GET", body=None):
+        un = path.split("/api/user/")[-1].split("/")[0]
+        if method == "GET":
+            return dict(panel_users[un])
+        if method == "PUT":
+            panel_users[un].update(body or {})
+            return dict(panel_users[un])
+        raise RuntimeError("unexpected")
+
+    def failing_renew(e, un, gb, m, actor=""):
+        # Simulate FreshRenewalNeedsReview leaving panel /reset wiped
+        panel_users[un]["used_traffic"] = 0
+        raise bot.FreshRenewalNeedsReview("panel PUT failed after reset")
+
+    try:
+        bot.panel_request = fake_panel
+        bot.renew_panel_user = failing_renew
+        # 1A: MiniApp instant_card renewal -> renewal_review -> adm_audit_fake
+        with _MiniAppServerCtx(env, uid=101) as srv:
+            st_q, q = srv.req("/vpnapp/api/payment_quote", "POST", {
+                "kind": "buy", "method": "card", "gb": 20, "months": 1.5, "target_username": "sub_rr"
+            })
+            check("Bug1 payment_quote renew returns 200", st_q == 200, f"{st_q} {q}")
+            st_r, rr = srv.req("/vpnapp/api/submit_receipt", "POST", {
+                "kind": "buy", "method": "card", "gb": 20, "months": 1.5,
+                "target_username": "sub_rr", "photo_b64": tiny_jpg, "quote_id": q["quote_id"]
+            })
+            check("Bug1 instant_card renewal hitting FreshRenewalNeedsReview returns 503", st_r == 503, f"{st_r} {rr}")
+            rr_oid = [k for k in bot.load_json(bot.ORDERS_PATH) if k != "ORD0" and k != "ORD_OK0"][0]
+            rr_ord = bot.load_json(bot.ORDERS_PATH)[rr_oid]
+            check("Bug1 order persisted as renewal_review + pending_review",
+                  rr_ord.get("status") == "renewal_review" and rr_ord.get("audit_status") == "pending_review",
+                  str(rr_ord))
+            check("Bug1 admin alert includes both adm_audit_fake and adm_audit_ok",
+                  any(f"adm_audit_fake:{rr_oid}" in json.dumps(c[1].get("reply_markup", {}))
+                      and f"adm_audit_ok:{rr_oid}" in json.dumps(c[1].get("reply_markup", {}))
+                      for c in srv.tg_calls),
+                  str(srv.tg_calls))
+            up_mid = int(bot.load_json(up_parent / "users.json")["888"]["balance_toman"])
+            check("Bug1 upstream was debited 40k (20GB * 2000) before FreshRenewalNeedsReview",
+                  up_mid == 60000, f"up_mid={up_mid}")
+
+        # Now invoke adm_audit_fake callback on rr_oid
+        bot.tg_api = lambda tok, mth, pl=None, timeout=35: cb_calls.append((mth, pl or {})) or {"ok": True, "result": {}}
+        bot.handle_callback("tok", env, {
+            "id": "cb_rr_fake", "from": {"id": 999, "username": "owner"},
+            "message": {"chat": {"id": 999}, "message_id": 77},
+            "data": f"adm_audit_fake:{rr_oid}",
+        })
+        rr_after = bot.load_json(bot.ORDERS_PATH)[rr_oid]
+        up_after = int(bot.load_json(up_parent / "users.json")["888"]["balance_toman"])
+        u101_after = bot.load_json(bot.USERS_PATH)["101"]
+        check("Bug1 adm_audit_fake marks renewal_review order rejected/fake",
+              rr_after.get("status") == "rejected" and rr_after.get("audit_status") == "fake",
+              str(rr_after))
+        check("Bug1 adm_audit_fake disables panel subscription",
+              panel_users["sub_rr"]["status"] == "disabled", str(panel_users["sub_rr"]))
+        check("Bug1 adm_audit_fake refunds upstream_rates without debiting uncredited sales_balance_toman",
+              up_after == 100000 and bot.get_sales_wallet_balance(999) == 250000,
+              f"up_after={up_after} sales_999={bot.get_sales_wallet_balance(999)}")
+        check("Bug1 adm_audit_fake flags user for card manual review",
+              u101_after.get("card_manual_review") is True, str(u101_after))
+        check("Bug1 adm_audit_fake callback alert succeeded (show_alert=False)",
+              any(m == "answerCallbackQuery" and not pl.get("show_alert") for m, pl in cb_calls),
+              str(cb_calls))
+
+        # 1B: Even if start_fresh=False on a renewal_review order, rejected_renewal=True disables panel user
+        # and adm_audit_ok cleanly marks audit_status=verified while keeping status=renewal_review
+        cb_calls.clear()
+        bot.save_json(bot.ORDERS_PATH, {
+            **bot.load_json(bot.ORDERS_PATH),
+            "RR_OK": {"id": "RR_OK", "user_id": 102, "type": "renew", "status": "renewal_review",
+                      "audit_status": "pending_review", "pay_method": "card", "target_username": "sub_rr_ok",
+                      "start_fresh": False, "gb": 10, "months": 1, "total_toman": 100000,
+                      "upstream_rates": [], "created_at": now_ts},
+        })
+        # First verify revert_approved_order(rejected_renewal=False) still rejects renewal_review
+        ok_plain, _ = bot.revert_approved_order(env, "RR_OK", rejected_renewal=False)
+        check("Bug1 plain revert_approved_order rejects renewal_review when rejected_renewal=False", not ok_plain)
+
+        bot.handle_callback("tok", env, {
+            "id": "cb_rr_ok", "from": {"id": 999, "username": "owner"},
+            "message": {"chat": {"id": 999}, "message_id": 78},
+            "data": "adm_audit_ok:RR_OK",
+        })
+        ok_ord = bot.load_json(bot.ORDERS_PATH)["RR_OK"]
+        check("Bug1 adm_audit_ok marks audit_status=verified and preserves status=renewal_review",
+              ok_ord.get("audit_status") == "verified" and ok_ord.get("status") == "renewal_review",
+              str(ok_ord))
+        # Subsequent adm_audit_fake after adm_audit_ok must be rejected
+        cb_calls.clear()
+        bot.handle_callback("tok", env, {
+            "id": "cb_rr_after_ok", "from": {"id": 999, "username": "owner"},
+            "message": {"chat": {"id": 999}, "message_id": 78},
+            "data": "adm_audit_fake:RR_OK",
+        })
+        check("Bug1 adm_audit_fake rejected after adm_audit_ok already verified",
+              bot.load_json(bot.ORDERS_PATH)["RR_OK"].get("status") == "renewal_review"
+              and any(m == "answerCallbackQuery" and pl.get("show_alert") for m, pl in cb_calls),
+              str(cb_calls))
+
+        # 1C: Direct revert_approved_order(..., rejected_renewal=True) on renewal_review with start_fresh=False disables panel user
+        bot.save_json(bot.ORDERS_PATH, {
+            **bot.load_json(bot.ORDERS_PATH),
+            "RR_NOFRESH": {"id": "RR_NOFRESH", "user_id": 102, "type": "renew", "status": "renewal_review",
+                           "audit_status": "pending_review", "pay_method": "card", "target_username": "sub_rr_ok",
+                           "start_fresh": False, "gb": 10, "months": 1, "total_toman": 100000,
+                           "upstream_rates": [], "created_at": now_ts + 5},
+        })
+        ok_nf, msg_nf = bot.revert_approved_order(env, "RR_NOFRESH", token="tok", rejected_renewal=True)
+        nf_ord = bot.load_json(bot.ORDERS_PATH)["RR_NOFRESH"]
+        check("Bug1 direct rejected_renewal=True on renewal_review (start_fresh=False) disables sub & flags user",
+              ok_nf and nf_ord.get("status") == "rejected" and nf_ord.get("audit_status") == "fake"
+              and panel_users["sub_rr_ok"]["status"] == "disabled"
+              and bot.load_json(bot.USERS_PATH)["102"].get("card_manual_review") is True,
+              f"ok={ok_nf} msg={msg_nf} ord={nf_ord} panel={panel_users['sub_rr_ok']}")
+    finally:
+        bot.panel_request = orig_panel
+        bot.renew_panel_user = orig_renew
+        bot.tg_api = orig_tg
+        (DATA / ".env").unlink(missing_ok=True)
+
+
+# ------------------------------------------------------------------ Challenger Bug 2: buy + traffic same sub from same topup & manual-review prefix
+def test_challenger_bug2_buy_plus_traffic_and_manual_prefix():
+    print("-- Challenger Bug 2: queue_spent_topup_reversal buy+traffic same sub & manual-review prefix")
+    env = {"BOT_TOKEN": "tok", "ADMIN_IDS": "999"}
+    now_ts = int(time.time())
+    orig_panel = bot.panel_request
+    try:
+        # 2A: Fake top-up TOP1 (200k) funds BUY1 (50GB, 150k) + TRF1 (+10GB, 50k) on sub_combo (60GB)
+        _init_base_state()
+        up_dir = TMP_ROOT / "up-bug2"
+        up_dir.mkdir(exist_ok=True)
+        up_users = up_dir / "users.json"
+        bot.save_json(up_users, {"888": {"user_id": 888, "balance_toman": 0}})
+        bot.save_json(bot.USERS_PATH, {
+            "101": {"user_id": 101, "username": "alice", "balance_toman": 0, "first_seen": 1000, "last_seen": 1000},
+            "999": {"user_id": 999, "username": "owner", "balance_toman": 0, "sales_balance_toman": 200000, "first_seen": 1000, "last_seen": 1000},
+        })
+        bot.save_json(bot.ORDERS_PATH, {
+            "TOP1": {"id": "TOP1", "user_id": 101, "type": "topup", "status": "approved", "total_toman": 200000,
+                     "pay_method": "card", "audit_status": "pending_review", "credited_revenue_owner": 999,
+                     "created_at": now_ts - 300, "credited_at": now_ts - 300},
+            "BUY1": {"id": "BUY1", "user_id": 101, "type": "buy", "status": "approved", "total_toman": 150000,
+                     "gb": 50, "months": 1, "panel_username": "sub_combo", "pay_method": "wallet",
+                     "upstream_rates": [{"wallet": str(up_users), "owner": 888, "ppg": 1000}], "created_at": now_ts - 200},
+            "TRF1": {"id": "TRF1", "user_id": 101, "type": "traffic", "status": "approved", "total_toman": 50000,
+                     "gb": 10, "months": 0, "target_username": "sub_combo", "pay_method": "wallet",
+                     "upstream_rates": [{"wallet": str(up_users), "owner": 888, "ppg": 1000}], "created_at": now_ts - 100},
+        })
+        bot.save_json(bot.LEDGER_PATH, {"101": [
+            {"delta": 200000, "balance": 200000, "ts": now_ts - 300, "note": "شارژ کیف پول #TOP1", "operation_id": "topup-credit:TOP1"},
+            {"delta": -150000, "balance": 50000, "ts": now_ts - 200, "note": "خرید #BUY1", "order_shares": {"BUY1": 150000}},
+            {"delta": -50000, "balance": 0, "ts": now_ts - 100, "note": "خرید ترافیک #TRF1", "order_shares": {"TRF1": 50000}},
+        ]})
+        panel_db = {
+            "sub_combo": {"username": "sub_combo", "status": "active", "data_limit": 60 * 1024**3,
+                          "used_traffic": 0, "expire": now_ts + 30 * 86400}
+        }
+        bot.panel_request = lambda e, path, method="GET", body=None: (
+            dict(panel_db[path.split("/api/user/")[-1]]) if method == "GET"
+            else (panel_db[path.split("/api/user/")[-1]].update(body or {}) or dict(panel_db[path.split("/api/user/")[-1]]))
+        )
+        with bot.orders_lock:
+            ords = bot.load_json(bot.ORDERS_PATH)
+            done_2a, msg_2a = bot.reverse_rejected_topup(env, "TOP1", ords, "tok")
+        ords_2a = bot.load_json(bot.ORDERS_PATH)
+        check("Bug2a buy+traffic on same sub from same fake topup completes cleanly", done_2a, msg_2a)
+        check("Bug2a TOP1 rejected/fake, BUY1 & TRF1 reverted, sub_combo disabled",
+              ords_2a["TOP1"].get("status") == "rejected" and ords_2a["TOP1"].get("audit_status") == "fake"
+              and ords_2a["BUY1"].get("status") == "reverted" and ords_2a["TRF1"].get("status") == "reverted"
+              and panel_db["sub_combo"]["status"] == "disabled",
+              f"ords={ords_2a} panel={panel_db['sub_combo']}")
+        check("Bug2a upstream refunded 60k & sales_balance_toman debited 200k",
+              int(bot.load_json(up_users)["888"]["balance_toman"]) == 60000
+              and bot.get_sales_wallet_balance(999) == 0,
+              f"up={bot.load_json(up_users)['888']} sales={bot.get_sales_wallet_balance(999)}")
+
+        # 2B: Same buy+traffic from fake TOP1 when used_traffic=55GB (> 50GB) on unshared sub -> still disables cleanly!
+        _init_base_state()
+        bot.save_json(bot.USERS_PATH, {
+            "101": {"user_id": 101, "username": "alice", "balance_toman": 0, "first_seen": 1000, "last_seen": 1000},
+            "999": {"user_id": 999, "username": "owner", "balance_toman": 0, "sales_balance_toman": 200000, "first_seen": 1000, "last_seen": 1000},
+        })
+        bot.save_json(bot.ORDERS_PATH, {
+            "TOP1": {"id": "TOP1", "user_id": 101, "type": "topup", "status": "approved", "total_toman": 200000,
+                     "pay_method": "card", "audit_status": "pending_review", "credited_revenue_owner": 999,
+                     "created_at": now_ts - 300, "credited_at": now_ts - 300},
+            "BUY1": {"id": "BUY1", "user_id": 101, "type": "buy", "status": "approved", "total_toman": 150000,
+                     "gb": 50, "months": 1, "panel_username": "sub_heavy", "pay_method": "wallet",
+                     "upstream_rates": [], "created_at": now_ts - 200},
+            "TRF1": {"id": "TRF1", "user_id": 101, "type": "traffic", "status": "approved", "total_toman": 50000,
+                     "gb": 10, "months": 0, "target_username": "sub_heavy", "pay_method": "wallet",
+                     "upstream_rates": [], "created_at": now_ts - 100},
+        })
+        bot.save_json(bot.LEDGER_PATH, {"101": [
+            {"delta": 200000, "balance": 200000, "ts": now_ts - 300, "note": "شارژ کیف پول #TOP1", "operation_id": "topup-credit:TOP1"},
+            {"delta": -150000, "balance": 50000, "ts": now_ts - 200, "note": "خرید #BUY1", "order_shares": {"BUY1": 150000}},
+            {"delta": -50000, "balance": 0, "ts": now_ts - 100, "note": "خرید ترافیک #TRF1", "order_shares": {"TRF1": 50000}},
+        ]})
+        panel_db = {
+            "sub_heavy": {"username": "sub_heavy", "status": "active", "data_limit": 60 * 1024**3,
+                          "used_traffic": 55 * 1024**3, "expire": now_ts + 30 * 86400}
+        }
+        with bot.orders_lock:
+            ords = bot.load_json(bot.ORDERS_PATH)
+            done_2b, msg_2b = bot.reverse_rejected_topup(env, "TOP1", ords, "tok")
+        check("Bug2b unshared buy+traffic with heavy used_traffic=55GB disables cleanly",
+              done_2b and panel_db["sub_heavy"]["status"] == "disabled",
+              f"done={done_2b} msg={msg_2b} panel={panel_db['sub_heavy']}")
+
+        # 2C: Genuine shared-sub shortfall (remaining <= 0 or < used_traffic) surfaces "بررسی دستی:" and stops loop
+        _init_base_state()
+        bot.save_json(bot.USERS_PATH, {
+            "101": {"user_id": 101, "username": "alice", "balance_toman": 0, "first_seen": 1000, "last_seen": 1000},
+            "999": {"user_id": 999, "username": "owner", "balance_toman": 0, "sales_balance_toman": 150000, "first_seen": 1000, "last_seen": 1000},
+        })
+        bot.save_json(bot.ORDERS_PATH, {
+            "TOP1": {"id": "TOP1", "user_id": 101, "type": "topup", "status": "approved", "total_toman": 150000,
+                     "pay_method": "card", "audit_status": "pending_review", "credited_revenue_owner": 999,
+                     "created_at": now_ts - 300, "credited_at": now_ts - 300},
+            "BUY1": {"id": "BUY1", "user_id": 101, "type": "buy", "status": "approved", "total_toman": 150000,
+                     "gb": 50, "months": 1, "panel_username": "sub_shared", "pay_method": "wallet",
+                     "upstream_rates": [], "created_at": now_ts - 200},
+            "TRF_LEGIT": {"id": "TRF_LEGIT", "user_id": 101, "type": "traffic", "status": "approved", "total_toman": 50000,
+                          "gb": 10, "months": 0, "target_username": "sub_shared", "pay_method": "card",
+                          "upstream_rates": [], "created_at": now_ts - 100},
+        })
+        bot.save_json(bot.LEDGER_PATH, {"101": [
+            {"delta": 150000, "balance": 150000, "ts": now_ts - 300, "note": "شارژ کیف پول #TOP1", "operation_id": "topup-credit:TOP1"},
+            {"delta": -150000, "balance": 0, "ts": now_ts - 200, "note": "خرید #BUY1", "order_shares": {"BUY1": 150000}},
+        ]})
+        # 50GB data_limit on shared sub -> BUY1 reduce (50GB) gives remaining=0 -> must record spent_topup_review_reason
+        panel_db = {
+            "sub_shared": {"username": "sub_shared", "status": "active", "data_limit": 50 * 1024**3,
+                           "used_traffic": 20 * 1024**3, "expire": now_ts + 30 * 86400}
+        }
+        with bot.orders_lock:
+            ords = bot.load_json(bot.ORDERS_PATH)
+            done_2c, msg_2c = bot.reverse_rejected_topup(env, "TOP1", ords, "tok")
+        ord_top_2c = bot.load_json(bot.ORDERS_PATH)["TOP1"]
+        check("Bug2c shared-sub remaining<=0 surfaces 'بررسی دستی:' & records spent_topup_review_reason",
+              not done_2c and msg_2c.startswith("بررسی دستی:")
+              and str(ord_top_2c.get("spent_topup_review_reason", "")).startswith("بررسی دستی:")
+              and ord_top_2c.get("audit_status") == "rejecting_topup"
+              and panel_db["sub_shared"]["status"] == "active",
+              f"done={done_2c} msg={msg_2c} ord={ord_top_2c}")
+    finally:
+        bot.panel_request = orig_panel
+
+
 def main():
     try:
         test_s1_traffic_receipts_and_quotes()
@@ -789,6 +1242,8 @@ def main():
         test_s5_demo_mode_isolation()
         test_s7_to_s23_backend()
         test_frontend_js_fixes()
+        test_challenger_bug1_renewal_review_audit()
+        test_challenger_bug2_buy_plus_traffic_and_manual_prefix()
     finally:
         try:
             _reset_data(DATA)

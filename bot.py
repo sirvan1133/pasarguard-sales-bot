@@ -2665,7 +2665,7 @@ def resume_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
         if child.get("type", "").startswith("reseller_") or get_reseller(child_uid):
             record_reseller_sale(
                 child_uid, -int(item["removed_gb"]),
-                count=-1 if item["action"] == "disable" else 0)
+                count=-1 if (item["action"] == "disable" and child.get("type") in ("buy", "reseller_buy")) else 0)
         item["reseller_metrics_reversed"] = True
         save_json(ORDERS_PATH, orders)
     marker = f"تسویه لغو شارژ #{order_id}"
@@ -2805,7 +2805,9 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
     # Running panel state per subscription, so several changes on one shared
     # subscription chain on each other's expected state instead of comparing
     # every item against the same queue-time snapshot.
-    panel_state: dict[str, dict] = {}
+    planned_oids = {str(item.get("order_id") or "") for item in plan["changes"]}
+    disabled_usernames: set[str] = set()
+    item_usernames: list[str] = []
     for item in plan["changes"]:
         child = orders[item["order_id"]]
         username = child.get("panel_username") or child.get("target_username")
@@ -2818,6 +2820,7 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
                 or type(rate.get("ppg")) is not int or rate["ppg"] <= 0 for rate in rates))):
             raise ValueError("بررسی دستی: نرخ عمدهٔ بالادست در زمان خرید ثبت نشده است")
         item["upstream_rates"] = rates or []
+        item_usernames.append(username)
         is_traffic = item["action"] == "reverse_traffic"
         renewal = item["action"] == "reverse_renewal"
         if renewal and child.get("start_fresh") is True:
@@ -2825,10 +2828,12 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
         elif not renewal and not is_traffic:
             # Other live orders on the same subscription, in this bot or in
             # another tenant bot, make it shared: only this order's own
-            # volume is taken back, the subscription stays active.
+            # volume is taken back, the subscription stays active. Sibling
+            # orders already being reverted in this same plan are excluded.
             others = [
                 (other_id, other) for other_id, other in orders.items()
                 if other_id != item["order_id"]
+                and other_id not in planned_oids
                 and other.get("status") in ("approved", "processing", "reverting")
                 and username == (other.get("panel_username") or other.get("target_username"))]
             try:
@@ -2845,6 +2850,10 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
                     if other_id not in seq_by_order and int(other.get("created_at") or 0) == int(child.get("created_at") or 0):
                         raise ValueError("بررسی دستی: دو سفارش هم‌زمان روی یک اشتراک ثبت شده‌اند؛ ترتیب برداشت آن‌ها مشخص نیست")
                 item["action"] = "reduce"
+        if item["action"] == "disable":
+            disabled_usernames.add(username)
+    panel_state: dict[str, dict] = {}
+    for item, username in zip(plan["changes"], item_usernames):
         item["path"] = f"/api/user/{urllib.parse.quote(username, safe='')}"
         running = panel_state.get(username)
         if running is None:
@@ -2853,46 +2862,58 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
                        "status": current.get("status"), "used_traffic": current.get("used_traffic")}
         if item["action"] == "reverse_renewal":
             limit, expiry = running["data_limit"], running["expire"]
-            if not isinstance(limit, int) or not isinstance(expiry, int):
-                raise ValueError("حجم یا تاریخ انقضا قابل تطبیق نیست")
-            remaining = limit - item["removed_gb"] * 1024**3
-            if remaining <= 0 or remaining < int(running.get("used_traffic") or 0):
-                raise ValueError("مصرف اشتراک اجازهٔ بازگردانی خودکار حجم را نمی‌دهد")
-            new_exp = int(round(float(expiry) - float(item["removed_months"]) * 86400 * 30))
-            item["before"] = {"data_limit": limit, "expire": expiry}
-            item["expected"] = {"data_limit": remaining, "expire": new_exp}
-            running = {"data_limit": remaining, "expire": new_exp,
-                       "status": running["status"], "used_traffic": running["used_traffic"]}
+            if (username in disabled_usernames and (
+                    not isinstance(limit, int) or not isinstance(expiry, int)
+                    or limit - item["removed_gb"] * 1024**3 <= 0
+                    or limit - item["removed_gb"] * 1024**3 < int(running.get("used_traffic") or 0))):
+                item["action"] = "disable"
+            else:
+                if not isinstance(limit, int) or not isinstance(expiry, int):
+                    raise ValueError("بررسی دستی: حجم یا تاریخ انقضا قابل تطبیق نیست")
+                remaining = limit - item["removed_gb"] * 1024**3
+                if remaining <= 0 or remaining < int(running.get("used_traffic") or 0):
+                    raise ValueError("بررسی دستی: مصرف اشتراک اجازهٔ بازگردانی خودکار حجم را نمی‌دهد")
+                new_exp = int(round(float(expiry) - float(item["removed_months"]) * 86400 * 30))
+                item["before"] = {"data_limit": limit, "expire": expiry}
+                item["expected"] = {"data_limit": remaining, "expire": new_exp}
+                running = {"data_limit": remaining, "expire": new_exp,
+                           "status": running["status"], "used_traffic": running["used_traffic"]}
         elif item["action"] == "reduce":
             limit, expiry = running["data_limit"], running["expire"]
             if not isinstance(limit, int) or not isinstance(expiry, int):
-                raise ValueError("حجم یا تاریخ انقضا قابل تطبیق نیست")
+                raise ValueError("بررسی دستی: حجم یا تاریخ انقضا قابل تطبیق نیست")
             remaining = limit - item["removed_gb"] * 1024**3
             if remaining <= 0 or remaining < int(running.get("used_traffic") or 0):
-                raise ValueError("مصرف اشتراک اجازهٔ بازگردانی خودکار حجم را نمی‌دهد")
+                raise ValueError("بررسی دستی: مصرف اشتراک اجازهٔ بازگردانی خودکار حجم را نمی‌دهد")
             item["before"] = {"data_limit": limit, "expire": expiry}
             item["expected"] = {"data_limit": remaining, "expire": expiry}
             running = {"data_limit": remaining, "expire": expiry,
                        "status": running["status"], "used_traffic": running["used_traffic"]}
         elif item["action"] == "reverse_traffic":
             limit = running["data_limit"]
-            if not isinstance(limit, int):
-                raise ValueError("حجم اشتراک قابل تطبیق نیست")
-            remaining = limit - item["removed_gb"] * 1024**3
-            if remaining <= 0 or remaining < int(running.get("used_traffic") or 0):
-                raise ValueError("مصرف اشتراک اجازهٔ بازگردانی خودکار حجم را نمی‌دهد")
-            item["before"] = {"data_limit": limit}
-            item["expected"] = {"data_limit": remaining}
-            running = {"data_limit": remaining, "expire": running["expire"],
-                       "status": running["status"], "used_traffic": running["used_traffic"]}
-        else:
+            if (username in disabled_usernames and (
+                    not isinstance(limit, int)
+                    or limit - item["removed_gb"] * 1024**3 <= 0
+                    or limit - item["removed_gb"] * 1024**3 < int(running.get("used_traffic") or 0))):
+                item["action"] = "disable"
+            else:
+                if not isinstance(limit, int):
+                    raise ValueError("بررسی دستی: حجم اشتراک قابل تطبیق نیست")
+                remaining = limit - item["removed_gb"] * 1024**3
+                if remaining <= 0 or remaining < int(running.get("used_traffic") or 0):
+                    raise ValueError("بررسی دستی: مصرف اشتراک اجازهٔ بازگردانی خودکار حجم را نمی‌دهد")
+                item["before"] = {"data_limit": limit}
+                item["expected"] = {"data_limit": remaining}
+                running = {"data_limit": remaining, "expire": running["expire"],
+                           "status": running["status"], "used_traffic": running["used_traffic"]}
+        if item["action"] == "disable":
             item["before"] = {"status": running["status"]}
             item["expected"] = {"status": "disabled"}
             running = dict(running, status="disabled")
         panel_state[username] = running
     owner = topup.get("credited_revenue_owner", get_revenue_owner_uid(env))
     if topup.get("pay_method") in ("admin_manual", "admin_miniapp"):
-        raise ValueError("لغو شارژ دستیِ خرج‌شده نیاز به بررسی حساب درآمد دارد")
+        raise ValueError("بررسی دستی: لغو شارژ دستیِ خرج‌شده نیاز به بررسی حساب درآمد دارد")
     plan["revenue_owner"] = str(owner) if owner and str(owner) != str(topup["user_id"]) else ""
     plan["wallet_balance_before"] = balance
     plan["wallet_entries_before"] = entry_count
@@ -2932,7 +2953,13 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
     with orders_lock:
         orders = load_json(ORDERS_PATH)
         order = orders.get(order_id)
-        if not order or order.get("status") != "approved":
+        orig_status = str(order.get("status") or "") if order else ""
+        is_pending_renewal_review = (
+            rejected_renewal
+            and orig_status == "renewal_review"
+            and order.get("audit_status") == "pending_review"
+        )
+        if not order or (orig_status != "approved" and not is_pending_renewal_review):
             return False, "سفارش تاییدشده با این کد پیدا نشد"
         order = dict(order)
         otype = str(order.get("type") or "buy")
@@ -2958,7 +2985,7 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
         uname = str(order.get("panel_username") or order.get("target_username") or "")
         if otype != "topup" and not uname:
             return False, "نام کاربری اشتراک در سفارش ثبت نشده است؛ لغو نیاز به بررسی دستی دارد"
-        disable_fresh = rejected_renewal and is_renewal and order.get("start_fresh") is True
+        disable_fresh = rejected_renewal and is_renewal and (order.get("start_fresh") is True or orig_status == "renewal_review")
         if uname and otype not in ("topup", "traffic") and not disable_fresh:
             try:
                 shared = has_related_order_in_other_bot(env, uname)
@@ -3007,8 +3034,14 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
     if manual_credit and not order.get("credited_revenue_owner") and order.get("admin_id") and not is_tenant_bot(env):
         rev_owner = int(order["admin_id"])
     direct_payment = pm in ("card", "usdt", "card_miniapp", "usdt_miniapp")
+    revenue_credited = (
+        orig_status != "renewal_review"
+        or order.get("revenue_done") is True
+        or int(order.get("credited_revenue_owner") or 0) > 0
+    )
     reverse_revenue = (
-        amt > 0 and rev_owner
+        revenue_credited
+        and amt > 0 and rev_owner
         and (direct_payment or otype == "topup")
         and (manual_credit or target_uid != rev_owner)
     )
@@ -3044,7 +3077,7 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
                         raise RuntimeError("حجم فعلی اشتراک اجازهٔ لغو خودکار این خرید ترافیک را نمی‌دهد")
                     side_effect_started = True
                     panel_request(env, user_path, method="PUT", body={"data_limit": new_limit})
-                elif is_renewal and order.get("start_fresh") is not True:
+                elif is_renewal and order.get("start_fresh") is not True and not (rejected_renewal and orig_status == "renewal_review"):
                     pu = panel_request(env, user_path)
                     new_limit = int(pu.get("data_limit") or 0) - gb * 1024**3
                     expire = pu.get("expire")
@@ -3074,8 +3107,10 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
             if gb > 0 and otype != "trial":
                 side_effect_started = True
                 refund_upstream_chain(DATA_DIR, gb, note=f"بازگردانی سفارش #{order_id}", rates=order.get("upstream_rates"))
-                if otype.startswith("reseller_") or get_reseller(target_uid):
+                if orig_status != "renewal_review" and (otype.startswith("reseller_") or get_reseller(target_uid)):
                     record_reseller_sale(target_uid, -gb, count=0 if (is_renewal or otype == "traffic") else -1)
+            if is_pending_renewal_review and order.get("coupon_code") and target_uid > 0:
+                finish_coupon(str(order.get("coupon_code") or ""), target_uid, str(order.get("coupon_ref") or order_id), used=False)
         if reverse_revenue:
             with users_file_lock(USERS_PATH):
                 users = load_json(USERS_PATH)
@@ -3086,16 +3121,18 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
 
         with orders_lock:
             orders = load_json(ORDERS_PATH)
-            orders[order_id]["status"] = "reverted"
+            orders[order_id]["status"] = "rejected" if rejected_renewal else "reverted"
             if rejected_renewal:
                 orders[order_id]["audit_status"] = "fake"
             orders[order_id]["reverted_at"] = int(time.time())
             save_json(ORDERS_PATH, orders)
+        if rejected_renewal and target_uid > 0:
+            _flag_card_manual_review(str(target_uid))
     except Exception:
         if not side_effect_started:
             with orders_lock:
                 orders = load_json(ORDERS_PATH)
-                orders[order_id]["status"] = "approved"
+                orders[order_id]["status"] = orig_status
                 save_json(ORDERS_PATH, orders)
             log.exception("Order %s reversal stopped before applying changes", order_id)
             return False, f"لغو سفارش #{order_id} اعمال نشد؛ سفارش هنوز تاییدشده است و می‌توانید دوباره بررسی کنید"
@@ -3115,7 +3152,7 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
             if otype == "traffic" and uname:
                 sub_line = (f"ترافیک اضافه‌شده به اشتراک <code>{html.escape(uname)}</code> لغو شد؛ "
                             f"{gb:,} گیگابایت از حجم آن کم شد.\n")
-            elif is_renewal and order.get("start_fresh") is not True and uname:
+            elif is_renewal and order.get("start_fresh") is not True and not (rejected_renewal and orig_status == "renewal_review") and uname:
                 sub_line = (f"تمدید اشتراک <code>{html.escape(uname)}</code> لغو شد؛ "
                             f"{gb:,} گیگابایت و {months:g} ماه از آن کم شد.\n")
             elif otype not in ("topup", "trial") and uname:
@@ -3141,13 +3178,19 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
     elif pm in ("wallet", "wallet_miniapp", "reseller_wallet", "reseller_miniapp"):
         money_line = f"مبلغ {fmt_rial(amt)} به کیف پول کاربر برگشت خورد."
     elif direct_payment:
-        money_line = (f"درآمد {fmt_rial(amt)} از کیف فروش کسر شد؛ "
-                      "وجه پرداختی کاربر به‌صورت خودکار برنمی‌گردد، برای برگشت به کارت/تتر با پشتیبانی هماهنگ کنید.")
+        if reverse_revenue:
+            money_line = (f"درآمد {fmt_rial(amt)} از کیف فروش کسر شد؛ "
+                          "وجه پرداختی کاربر به‌صورت خودکار برنمی‌گردد، برای برگشت به کارت/تتر با پشتیبانی هماهنگ کنید.")
+        else:
+            money_line = (
+                "درآمدی به کیف فروش واریز نشده بود؛ "
+                "وجه پرداختی کاربر به‌صورت خودکار برنمی‌گردد، برای برگشت به کارت/تتر با پشتیبانی هماهنگ کنید."
+            )
     else:
         money_line = f"مبلغ سفارش {fmt_rial(amt)} بود."
     if otype == "traffic" and uname:
         sub_line = f"ترافیک اضافه‌شده به اشتراک {uname} لغو شد؛ {gb:,} گیگابایت از حجم آن کم شد."
-    elif is_renewal and order.get("start_fresh") is not True and uname:
+    elif is_renewal and order.get("start_fresh") is not True and not (rejected_renewal and orig_status == "renewal_review") and uname:
         sub_line = f"تمدید اشتراک {uname} لغو شد؛ {gb:,} گیگابایت و {months:g} ماه از اشتراک کم شد."
     elif otype not in ("topup", "trial") and uname:
         sub_line = f"اشتراک {uname} در پنل غیرفعال شد."
@@ -7092,7 +7135,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     user_id,
                 )
                 return
-            u = panel_request(env, f"/api/user/{urllib.parse.quote(uname)}")
+            u = panel_request(env, f"/api/user/{urllib.parse.quote(uname, safe='')}")
             if action == "sub_status":
                 used_gb = round((u.get("used_traffic") or 0) / (1024**3), 2)
                 limit_gb = round((u.get("data_limit") or 0) / (1024**3), 2)
@@ -7786,10 +7829,21 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         with orders_lock:
             orders = load_json(ORDERS_PATH)
             order = orders.get(order_id)
-            if not order or order.get("status") != "approved" or (
-                order.get("audit_status") != "pending_review"
-                and not (act == "adm_audit_fake" and order.get("audit_status") == "rejecting_topup")
-            ):
+            valid_order_status = (
+                bool(order)
+                and (
+                    order.get("status") == "approved"
+                    or (act == "adm_audit_ok" and order.get("status") == "renewal_review")
+                )
+            )
+            valid_audit_status = (
+                bool(order)
+                and (
+                    order.get("audit_status") == "pending_review"
+                    or (act == "adm_audit_fake" and order.get("audit_status") == "rejecting_topup")
+                )
+            )
+            if not valid_order_status or not valid_audit_status:
                 tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "این سفارش در انتظار بررسی رسید نیست", "show_alert": True})
                 return
             if act == "adm_audit_ok":

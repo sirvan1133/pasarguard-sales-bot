@@ -142,11 +142,24 @@ class Store:
                 self.data_dir.mkdir(parents=True, exist_ok=True)
                 conn = sqlite3.connect(str(self.db_path), timeout=BUSY_TIMEOUT_MS / 1000.0)
                 conn.isolation_level = None  # autocommit; we BEGIN/COMMIT explicitly
-                conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
-                conn.execute("PRAGMA journal_mode = WAL")
-                conn.execute("PRAGMA synchronous = FULL")
-                conn.execute("PRAGMA foreign_keys = OFF")
-                conn.executescript(_SCHEMA)
+                try:
+                    for attempt in range(40):
+                        try:
+                            conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+                            conn.execute("PRAGMA journal_mode = WAL")
+                            conn.execute("PRAGMA synchronous = FULL")
+                            conn.execute("PRAGMA foreign_keys = OFF")
+                            conn.executescript(_SCHEMA)
+                            break
+                        except sqlite3.OperationalError as exc:
+                            msg = str(exc).lower()
+                            if attempt < 39 and ("locked" in msg or "busy" in msg):
+                                time.sleep(0.05)
+                                continue
+                            raise
+                except BaseException:
+                    conn.close()
+                    raise
                 self._local.conn = conn
         return conn
 
