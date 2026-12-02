@@ -420,6 +420,7 @@
     .wz-custom { margin-top: 4px; border-top: 1px solid var(--card-border); padding-top: 10px; }
     .wz-custom label { display: block; font-size: 12.5px; margin-bottom: 6px; }
     .muted { color: var(--muted); font-size: 12px; }
+    .adm-help { color: var(--muted); font-size: 10.5px; line-height: 1.6; margin-top: 2px; }
     #page-admin > .admin-accordion-card {
       margin-bottom: 7px; padding: 0; border-radius: 12px;
       background: rgba(18,25,43,.72); box-shadow: none;
@@ -1102,7 +1103,6 @@
         <div id="trustedMinWrap" style="display:none;margin-top:6px">
           <label>🏅 حداقل خرید موفق قبلی برای مشتری قدیمی:</label>
           <input id="adm_trusted_min_orders" type="number" min="1" placeholder="مثلاً 2" />
-          <div class="muted" style="font-size:11px;margin-top:3px">تعداد سفارش تاییدشده‌ای که کاربر باید قبلاً داشته باشد تا فیش کارت‌به‌کارتش فوری تایید شود.</div>
         </div>
         <label>🎛 حالت منوی ربات:</label>
         <input type="hidden" id="adm_menu_mode" value="inline" />
@@ -1113,12 +1113,11 @@
         </div>
 
         <div class="btn-row">
-          <div style="flex:1"><label>⏳ سقف معلق:</label><input id="adm_max_pending_orders" type="number" /><div class="muted" style="font-size:10.5px;margin-top:2px">حداکثر سفارش بررسی‌نشده همزمان هر کاربر</div></div>
-          <div style="flex:1"><label>هشدار معوق (دقیقه):</label><input id="adm_pending_alert_minutes" type="number" /><div class="muted" style="font-size:10.5px;margin-top:2px">ارسال یادآور به ادمین پس از این مدت</div></div>
+          <div style="flex:1"><label>⏳ سقف معلق:</label><input id="adm_max_pending_orders" type="number" /></div>
+          <div style="flex:1"><label>هشدار معوق (دقیقه):</label><input id="adm_pending_alert_minutes" type="number" /></div>
         </div>
         <label>💰 سقف شارژ کیف پول (تومان):</label>
         <input id="adm_topup_max_toman" type="number" />
-        <div class="muted" style="font-size:11px;margin-top:2px">حداکثر مبلغ هر شارژ کیف پول از مینی‌اپ؛ بیشتر از این رد می‌شود (پیش‌فرض ۱۰٬۰۰۰٬۰۰۰).</div>
 
         <div class="btn-row">
           <div style="flex:1"><label>💼 قیمت گیگ نماینده:</label><input id="adm_reseller_price_per_gb" type="text" inputmode="numeric" dir="ltr" oninput="formatPriceInput(this)" /></div>
@@ -1135,8 +1134,6 @@
         <div class="btn-row">
           <div style="flex:1"><label>📦 بسته‌های نماینده اختصاصی — با کاما جدا کنید:</label><input id="adm_gb_options_reseller_dedicated" placeholder="5,10,20,50" /></div>
         </div>
-        <div class="muted" style="font-size:11px;margin-top:2px">بسته‌های حجم (گیگ) هر گروه: کاربران ربات مادر، نماینده عادی و نماینده اختصاصی (نماینده‌ای که ربات اختصاصی خودش را دارد). کوچک‌ترین عدد هر لیست، حداقل حجم خرید آن گروه است.</div>
-        <div class="muted" style="font-size:11px;margin-top:2px">حداکثر حجم (0 = نامحدود) و حداکثر مدت اعتبار به ماه برای نماینده (0 = ۱۲ ماه).</div>
 
         <div class="btn-row">
           <div style="flex:1"><label>🛠 حالت تعمیر:</label><input type="hidden" id="adm_maintenance_mode" value="0" /><div class="seg-group" data-seg="adm_maintenance_mode"><div class="seg-btn active" data-val="0" onclick="setSeg('adm_maintenance_mode','0')">خاموش</div><div class="seg-btn" data-val="1" onclick="setSeg('adm_maintenance_mode','1')">روشن</div></div></div>
@@ -1148,7 +1145,6 @@
         </div>
         <label>🤖 توکن ربات بکاپ (اختیاری):</label>
         <input id="adm_backup_bot_token" dir="ltr" placeholder="123456:ABC..." />
-        <div class="muted" style="font-size:11px;margin-top:2px">برای تغییر، توکن جدید وارد کنید؛ خالی بگذارید تا مقدار فعلی حفظ شود.</div>
         <div data-master-only>
         <label>🌐 آدرس پنل (PasarGuard):</label>
         <input id="adm_panel_url" dir="ltr" placeholder="https://..." />
@@ -1156,10 +1152,8 @@
           <div style="flex:1"><label>👤 یوزر پنل:</label><input id="adm_panel_user" dir="ltr" /></div>
           <div style="flex:1"><label>🔑 رمز پنل:</label><input id="adm_panel_pass" type="password" dir="ltr" /></div>
         </div>
-        <div class="muted" style="font-size:11px;margin-top:2px">رمز پنل برای تغییر وارد می‌شود؛ خالی بگذارید تا رمز فعلی حفظ شود.</div>
         <label>👥 آیدی گروه پنل:</label>
         <input id="adm_group_id" type="number" dir="ltr" />
-        <div class="muted" style="font-size:11px;margin-top:2px">آیدی گروه پیش‌فرض در پنل PasarGuard که کاربران جدید در آن ساخته می‌شوند (معمولاً 1).</div>
         </div>
         <label>📝 متن پیام تعمیر:</label>
         <input id="adm_maintenance_msg" />
@@ -3792,6 +3786,71 @@
         await loadBootstrap();
       } catch (e) { showToast('❌ ' + e.message); }
     }
+
+    // --- Admin settings help: one short line under every setting, so a new
+    // installer understands what it does (with a small example). Keys match
+    // the adm_<key> input ids; renderAdminHelp() inserts them on load.
+    const ADMIN_HELP = {
+      base_price_per_gb: "قیمت پایهٔ هر گیگابایت به تومان، قبل از سود ماهانه و تخفیف‌ها. مثال: ۱۵٬۰۰۰ یعنی ۳۰ گیگ یک‌ماهه ۴۵۰٬۰۰۰ تومان می‌شود.",
+      pct_under_threshold: "سود ماهانه (٪) برای خریدهای کوچک‌تر از «آستانه عمده»؛ برای هر ماه اضافه به قیمت هر گیگ اضافه می‌شود. مثال: ۱٪ یعنی ۳۰ گیگ سه‌ماهه، هر گیگ ۲٪ گران‌تر می‌شود.",
+      pct_over_threshold: "سود ماهانه (٪) برای خریدهای برابر یا بزرگ‌تر از «آستانه عمده». مثال: ۰٫۵٪ یعنی خرید عمده سود ماهانهٔ کمتری دارد.",
+      bulk_threshold_gb: "مرز بین خرید معمولی و خرید عمده (به گیگ). مثال: ۱۰۰ یعنی خرید ۱۰۰ گیگ به بالا، سود «بالای سقف» می‌خورد.",
+      renew_discount_pct: "تخفیفی که فقط موقع تمدید سرویس‌هایی داده می‌شود که همین کاربر در همین ربات ساخته است. مثال: ۱۰٪ یعنی تمدید ۱۰٪ ارزان‌تر از خرید تازه است.",
+      global_discount_pct: "تخفیف همگانی (کمپین) روی همهٔ خریدها. مثال: ۵ یعنی همهٔ قیمت‌ها ۵٪ کمتر می‌شوند؛ ۰ یعنی تخفیف همگانی خاموش است.",
+      referral_reward_pct: "پاداش معرف: درصدی از خرید مشتری جدید که به کیف پول معرفش اضافه می‌شود. مثال: ۲۰٪ یعنی اگر دوستت ۱۰۰٬۰۰۰ تومان بخرد، ۲۰٬۰۰۰ تومان به تو می‌رسد.",
+      trial_enabled: "تست رایگان روشن باشد یا نه. اگر خاموش شود، دکمهٔ تست در خانهٔ مینی‌اپ «غیرفعال است» نشان می‌دهد.",
+      trial_gb: "حجم تست رایگان به گیگ. مثال: ۱ یعنی هر کاربر ۱ گیگ تست می‌گیرد.",
+      trial_hours: "مدت تست رایگان به ساعت. مثال: ۱ یعنی تست بعد از یک ساعت تمام می‌شود.",
+      trial_cooldown_days: "فاصلهٔ بین دو تست رایگان برای یک کاربر (به روز). مثال: ۷ یعنی هر کاربر فقط هر ۷ روز یک‌بار می‌تواند تست بگیرد.",
+      trial_sub_domain: "دامنه‌ای که لینک تست رایگان با آن ساخته می‌شود. اگر خالی باشد، دامنهٔ پیش‌فرض پنل استفاده می‌شود. مثال: https://demo.freenetwork.ir",
+      force_join_enabled: "قفل کانال: اگر روشن شود، کاربر قبل از خرید باید عضو کانال شود.",
+      force_join_channel: "آیدی کانالی که کاربر باید عضوش شود تا بتواند خرید کند. مثال: @my_channel",
+      reminder_days: "چند روز مانده به انقضا، یادآور تمدید برای کاربر فرستاده شود. مثال: ۳ یعنی ۳ روز قبل از انقضا یادآوری می‌آید.",
+      reminder_pct: "اگر حجم باقی‌ماندهٔ سرویس کمتر از این درصد شد، یادآور فرستاده شود. مثال: ۱۰ یعنی وقتی ۱۰٪ حجم ماند، یادآوری می‌آید.",
+      card_number: "شماره کارتی که مشتری‌ها پول را به آن کارت‌به‌کارت می‌کنند. مثال: 6037991234567890",
+      card_owner: "نام صاحب کارت که کنار شماره کارت به مشتری نشان داده می‌شود. مثال: علی رضایی",
+      usdt_bep20: "آدرس ولت تتر (شبکهٔ BEP20) برای پرداخت با تتر. مثال: 0xAbC… (آدرس ولت خودت را بگذار)",
+      card_instant_mode: "تایید فیش کارت‌به‌کارت: «فوری همه» یعنی همهٔ فیش‌ها خودکار تایید می‌شوند؛ «مشتری قدیمی» یعنی فقط مشتری‌هایی که به‌اندازهٔ کافی خرید موفق داشته‌اند؛ «تایید دستی» یعنی همهٔ فیش‌ها را خودت تایید می‌کنی.",
+      trusted_min_orders: "تعداد سفارش تاییدشده‌ای که کاربر باید قبلاً داشته باشد تا فیش کارت‌به‌کارتش فوری تایید شود. مثال: ۲ یعنی بعد از ۲ خرید موفق، فیشش خودکار تایید می‌شود.",
+      menu_mode: "شکل منوی ربات در تلگرام: «فقط شیشه‌ای» یعنی دکمه‌های زیر پیام؛ «فقط کیبوردی» یعنی کیبورد پایین صفحه؛ «هر دو» یعنی هر دو با هم.",
+      max_pending_orders: "حداکثر سفارش بررسی‌نشدهٔ همزمان هر کاربر. مثال: ۳ یعنی کاربر نمی‌تواند بیشتر از ۳ سفارش باز داشته باشد.",
+      pending_alert_minutes: "اگر سفارشی این‌قدر دقیقه بررسی نشد، به ادمین یادآوری فرستاده می‌شود. مثال: ۳۰ یعنی بعد از نیم ساعت.",
+      topup_max_toman: "حداکثر مبلغ هر شارژ کیف پول از مینی‌اپ؛ بیشتر از این رد می‌شود. مثال: ۱۰٬۰۰۰٬۰۰۰ یعنی هر شارژ حداکثر ۱۰ میلیون تومان است.",
+      reseller_price_per_gb: "قیمت هر گیگ برای نماینده‌ها (به تومان)؛ نماینده با این قیمت از تو می‌خرد. مثال: ۵٬۰۰۰ یعنی هر گیگ برای نماینده ۵٬۰۰۰ تومان است.",
+      reseller_min_gb: "حداقل گیگی که کسی باید بخرد تا نماینده شود (شارژ اولیهٔ نمایندگی). مثال: ۵۰۰ یعنی برای نماینده شدن باید حداقل ۵۰۰ گیگ بخرد.",
+      reseller_max_gb_per_acc: "حداکثر حجم هر تک‌اکانت نماینده (به گیگ). مثال: ۲۰۰ یعنی نماینده نمی‌تواند اکانتی بیشتر از ۲۰۰ گیگ بسازد؛ ۰ یعنی نامحدود.",
+      reseller_max_months: "حداکثر مدت اعتبار هر اکانت نماینده به ماه (۱ تا ۱۲). مثال: ۳ یعنی اکانت نماینده حداکثر ۳ ماهه است؛ ۰ یعنی ۱۲ ماه (بیشترین).",
+      gb_options_user: "بسته‌های حجمی که مشتری‌های ربات مادر در فروشگاه می‌بینند؛ با کاما جدا کن. مثال: 20,30,50,100,200 — کوچک‌ترین عدد (۲۰) حداقل خرید این گروه است.",
+      gb_options_reseller: "بسته‌های حجمی که نمایندهٔ عادی می‌بیند؛ با کاما جدا کن. مثال: 10,20,50,100 — کوچک‌ترین عدد حداقل خرید این گروه است.",
+      gb_options_reseller_dedicated: "بسته‌های حجمی که نمایندهٔ اختصاصی (کسی که ربات اختصاصی خودش را دارد) می‌بیند؛ با کاما جدا کن. مثال: 5,10,20,50",
+      maintenance_mode: "حالت تعمیر: اگر روشن شود، ربات به کاربرها پیام تعمیر نشان می‌دهد و خرید متوقف می‌شود.",
+      maintenance_msg: "متنی که در حالت تعمیر به کاربرها نشان داده می‌شود. مثال: «ربات در حال به‌روزرسانی است؛ لطفاً چند دقیقه دیگر برگردید.»",
+      backup_enabled: "بکاپ خودکار روشن باشد یا نه؛ اگر روشن باشد، بکاپ به‌صورت دوره‌ای برای ربات بکاپ فرستاده می‌شود.",
+      backup_interval_hours: "هر چند ساعت یک‌بار بکاپ خودکار گرفته شود. مثال: ۱ یعنی هر ساعت؛ ۲۴ یعنی روزی یک‌بار.",
+      backup_chat_id: "آیدی عددی چت یا گروهی که بکاپ به آن فرستاده می‌شود. مثال: آیدی عددی خودت.",
+      backup_bot_token: "توکن ربات تلگرامی که بکاپ‌ها را دریافت می‌کند. برای تغییر، توکن جدید وارد کن؛ خالی بگذار تا مقدار فعلی حفظ شود.",
+      panel_url: "آدرس پنل PasarGuard که ربات به آن وصل می‌شود. مثال: https://panel.example.com:8443",
+      panel_user: "نام کاربری ادمین پنل PasarGuard که ربات با آن وارد پنل می‌شود.",
+      panel_pass: "رمز ادمین پنل. برای تغییر وارد کن؛ خالی بگذار تا رمز فعلی حفظ شود.",
+      group_id: "آیدی گروه پیش‌فرض در پنل که کاربران جدید در آن ساخته می‌شوند. مثال: ۱ (معمولاً ۱ است).",
+      notice_banner: "متن بنر اطلاعیه‌ای که بالای داشبورد مینی‌اپ نشان داده می‌شود؛ خالی بگذار تا بنر مخفی شود. مثال: 🔥 ۲۰٪ تخفیف ویژهٔ امروز!",
+    };
+    function renderAdminHelp() {
+      for (const [key, text] of Object.entries(ADMIN_HELP)) {
+        const el = document.getElementById('adm_' + key);
+        if (!el) continue;
+        // Segmented controls keep their value in a hidden input; the visible
+        // widget is the .seg-group right after it, so the help goes below it.
+        let anchor = el;
+        const next = el.nextElementSibling;
+        if (next && next.classList && next.classList.contains('seg-group')) anchor = next;
+        const div = document.createElement('div');
+        div.className = 'adm-help';
+        div.textContent = text;
+        anchor.after(div);
+      }
+    }
+    renderAdminHelp();
 
     async function saveAdminSettings() {
       try {

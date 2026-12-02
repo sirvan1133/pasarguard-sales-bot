@@ -353,8 +353,9 @@ check('date and time are separate coloured boxes',
 
 // --- S4/S8: admin settings form ---
 check('S4 secret fields tell the admin an empty value keeps the stored secret',
-  html.includes('برای تغییر، توکن جدید وارد کنید؛ خالی بگذارید تا مقدار فعلی حفظ شود.')
-  && html.includes('رمز پنل برای تغییر وارد می‌شود؛ خالی بگذارید تا رمز فعلی حفظ شود.'));
+  html.includes('backup_bot_token: "توکن ربات تلگرامی که بکاپ‌ها را دریافت می‌کند. برای تغییر، توکن جدید وارد کن؛ خالی بگذار تا مقدار فعلی حفظ شود."')
+  && html.includes('panel_pass: "رمز ادمین پنل. برای تغییر وارد کن؛ خالی بگذار تا رمز فعلی حفظ شود."'),
+  'the ADMIN_HELP lines under the two secret fields must say an empty value keeps the stored secret');
 check('S8 top-up ceiling is an admin setting in the form',
   html.includes('id="adm_topup_max_toman"')
   && html.includes('سقف شارژ کیف پول (تومان)')
@@ -406,6 +407,28 @@ check('admin settings form has the three per-group package lists, no global list
   && html.includes('id="adm_gb_options_reseller_dedicated"') && html.includes('بسته‌های نماینده اختصاصی — با کاما جدا کنید')
   && html.includes("'gb_options_user','gb_options_reseller','gb_options_reseller_dedicated'"),
   'the three per-group lists must round-trip through the fill and save key lists; the global gb_options is gone');
+// Every admin setting has a one-line help (ADMIN_HELP) under it, so a new
+// installer understands it; renderAdminHelp() inserts them on load.
+{
+  const helpBlock = html.match(/const ADMIN_HELP = \{([\s\S]*?)\};/);
+  const helpKeys = helpBlock ? [...helpBlock[1].matchAll(/^\s+([a-z_0-9]+): "/gm)].map(x => x[1]) : [];
+  const numIds = html.match(/const numIds = \[([^\]]+)\]/)[1];
+  const fillKeys = [...numIds.matchAll(/'([^']+)'/g)].map(x => x[1]);
+  const missing = fillKeys.filter(k => !helpKeys.includes(k));
+  check('every admin setting has a help line (ADMIN_HELP covers the fill list)',
+    helpBlock && helpKeys.length >= 40 && missing.length === 0,
+    missing.length ? 'no help for: ' + missing.join(', ') : 'help entries: ' + helpKeys.length);
+  check('ADMIN_HELP renders under each field (seg-groups included)',
+    html.includes('function renderAdminHelp()') && html.includes("div.className = 'adm-help'")
+    && html.includes("contains('seg-group')") && html.includes('.adm-help {'),
+    'renderAdminHelp must place a .adm-help div after each input (after the .seg-group for segmented controls)');
+  check('help lines are short and carry an example',
+    helpKeys.every(k => {
+      const line = helpBlock[1].match(new RegExp('^\\s+' + k + ': "([^"]+)"', 'm'));
+      return line && line[1].length > 15 && line[1].length < 220;
+    }),
+    'each help line must be a short sentence (15-220 chars)');
+}
 check('shop GB pills below the minimum are hidden, custom GB clamps to it',
   html.includes('const minGb = Math.max(1, parseInt(state.settings.min_gb) || 1);')
   && html.includes('.filter(g => g >= minGb)')
