@@ -35,15 +35,120 @@ while [[ -z "$ADMIN_IDS" ]]; do
   ADMIN_IDS="$(read_input '👤 Enter Admin Numeric Telegram ID (comma-separated for multiple): ')"
 done
 
-MINIAPP_URL="$(read_input '🌐 Mini App HTTPS URL (optional, e.g. https://example.com/vpnapp/ — Enter to skip): ')"
+MINIAPP_DOMAIN="$(read_input '🌐 Mini App domain (DNS-only A record to this server, e.g. vpn.example.com — Enter to skip): ')"
 BOT_USERNAME="$(read_input '🤖 Bot username without @ (optional, e.g. myvpnbot — Enter to skip): ')"
 DEMO_BOT_TOKEN="$(read_input '🎭 Demo bot token (optional — a separate showcase bot, Enter to skip the demo service): ')"
+
+# The Mini App URL is built from the domain once the certificate is ready
+# (see the domain setup block below); empty = no Mini App button.
+MINIAPP_URL=""
 
 echo ""
 echo "📦 Installing dependencies (python3, qrencode, curl, git, nginx, certbot, sudo)..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y -qq
 apt-get install -y -qq python3 qrencode curl git nginx certbot python3-certbot-nginx sudo
+
+# --- Mini App domain: DNS-only A record -> this server, then a certificate. ---
+# The user gives a bare domain (e.g. vpn.example.com). We wait until it
+# resolves to this server's public IP (DNS-only: no Cloudflare proxy — a
+# proxied record resolves to Cloudflare's IPs and never matches), then
+# write the nginx vhost, get a Let's Encrypt certificate, and set up
+# auto-renewal every 80 days (2 months 20 days).
+if [[ -n "${MINIAPP_DOMAIN:-}" ]]; then
+  # Normalise: strip any scheme/path the user pasted, lowercase.
+  MINIAPP_DOMAIN="$(echo "$MINIAPP_DOMAIN" | sed -E 's|^[a-zA-Z][a-zA-Z0-9+.-]*://||; s|/.*$||; s|\.$||' | tr 'A-Z' 'a-z')"
+  if [[ ! "$MINIAPP_DOMAIN" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$ ]]; then
+    echo "❌ '$MINIAPP_DOMAIN' does not look like a domain name — skipping the Mini App domain (the bot still installs; set MINIAPP_URL in .env later)."
+    MINIAPP_DOMAIN=""
+  fi
+fi
+if [[ -n "${MINIAPP_DOMAIN:-}" ]]; then
+  # This server's public IPv4 (what the domain must resolve to).
+  SERVER_IP=""
+  for svc in https://ifconfig.me https://api.ipify.org https://icanhazip.com; do
+    SERVER_IP="$(curl -fsSL -4 --max-time 10 "$svc" 2>/dev/null | tr -d '[:space:]' || true)"
+    if [[ "$SERVER_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then break; fi
+    SERVER_IP=""
+  done
+  if [[ -z "$SERVER_IP" ]]; then
+    echo "❌ Could not determine this server's public IP — skipping the Mini App domain (set MINIAPP_URL in .env later)."
+    MINIAPP_DOMAIN=""
+  fi
+fi
+if [[ -n "${MINIAPP_DOMAIN:-}" ]]; then
+  echo ""
+  echo "🌐 Mini App domain: $MINIAPP_DOMAIN"
+  echo "   Create a DNS-only A record: $MINIAPP_DOMAIN -> $SERVER_IP"
+  echo "   (DNS-only: no Cloudflare proxy — a proxied record resolves to Cloudflare, not this server.)"
+  echo "   Waiting until the domain resolves to this server (Ctrl+C to abort)..."
+  attempt=0
+  while true; do
+    attempt=$((attempt + 1))
+    if getent ahosts "$MINIAPP_DOMAIN" 2>/dev/null | awk '{print $1}' | grep -qx "$SERVER_IP"; then
+      echo "✅ $MINIAPP_DOMAIN resolves to $SERVER_IP."
+      break
+    fi
+    current="$(getent ahosts "$MINIAPP_DOMAIN" 2>/dev/null | awk '{print $1}' | sort -u | tr '\n' ' ' || true)"
+    echo "⏳ Attempt $attempt: $MINIAPP_DOMAIN currently resolves to [${current:-nothing}] — waiting 30s for DNS..."
+    sleep 30
+  done
+  # nginx vhost: /vpnapp/ -> the local Mini App; everything else 404.
+  cat > /etc/nginx/sites-available/sales-bot-miniapp <<EOF
+server {
+    listen 80;
+    server_name $MINIAPP_DOMAIN;
+    location /vpnapp/ {
+        proxy_pass http://127.0.0.1:8765;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+    }
+    location / {
+        return 404;
+    }
+}
+EOF
+  ln -sf /etc/nginx/sites-available/sales-bot-miniapp /etc/nginx/sites-enabled/sales-bot-miniapp
+  nginx -t
+  systemctl reload nginx || systemctl restart nginx
+  echo "🔒 Getting a Let's Encrypt certificate for $MINIAPP_DOMAIN..."
+  if certbot --nginx -d "$MINIAPP_DOMAIN" --non-interactive --agree-tos --register-unsafely-without-email --redirect; then
+    MINIAPP_URL="https://$MINIAPP_DOMAIN/vpnapp/"
+    # Auto-renewal every 80 days (2 months 20 days): `certbot renew` only
+    # renews when <30 days remain, so at 80 days (10 days left) it renews.
+    cat > /etc/systemd/system/miniapp-cert-renew.service <<EOF
+[Unit]
+Description=Renew Mini App TLS certificate
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/certbot renew --quiet --deploy-hook /bin/systemctl reload nginx
+EOF
+    cat > /etc/systemd/system/miniapp-cert-renew.timer <<EOF
+[Unit]
+Description=Renew Mini App TLS certificate every 80 days
+
+[Timer]
+OnUnitActiveSec=80d
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+    systemctl daemon-reload
+    systemctl enable --now miniapp-cert-renew.timer
+    echo "✅ Mini App is live at $MINIAPP_URL (certificate auto-renews every 80 days)."
+  else
+    echo "⚠️ Certificate issue failed for $MINIAPP_DOMAIN — the bot still installs, but the Mini App stays off."
+    echo "   Fix it later (open ports 80/443, then run: certbot --nginx -d $MINIAPP_DOMAIN) and set MINIAPP_URL=https://$MINIAPP_DOMAIN/vpnapp/ in $INSTALL_DIR/.env"
+    MINIAPP_DOMAIN=""
+  fi
+fi
 
 # The services run as a dedicated unprivileged user, never as root.
 if ! id -u salesbot >/dev/null 2>&1; then
@@ -231,7 +336,7 @@ echo ""
 echo "📌 Next steps:"
 echo "  1. If this is a fresh server, set PANEL_URL, PANEL_USER, PANEL_PASS in $INSTALL_DIR/.env and run: systemctl restart sales-bot.service"
 echo "  2. Card number, wallet address, prices, discounts, and trial settings can all be configured inside Telegram via 👑 پنل ادمین."
-echo "  3. For public Mini App access, configure an HTTPS reverse proxy for /vpnapp/ to http://127.0.0.1:8765 (MINIAPP_URL is asked at install time and stored in $INSTALL_DIR/.env)."
+echo "  3. The Mini App domain, HTTPS certificate and its 80-day auto-renewal were set up above when a domain was given (nginx + certbot). If the domain was skipped, set MINIAPP_URL in $INSTALL_DIR/.env after configuring the reverse proxy for /vpnapp/ to http://127.0.0.1:8765."
 echo "  4. Fresh installs can update to GitHub main from Telegram or the Mini App admin panel."
 echo "  5. Services run as the unprivileged user 'salesbot'. The automatic Nginx/certbot setup for a trial subdomain needs root and must be run manually (see README)."
 echo "  6. The demo (advertising showcase) bot is installed only when a separate demo token is given at install time; it runs the same code with its own data in $DEMO_DIR and never touches live customers."
