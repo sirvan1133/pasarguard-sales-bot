@@ -146,8 +146,8 @@ check('copyText falls back when the clipboard API is missing',
 // --- 7. Compact home identity (topbar) ----------------------------------
 check('home topbar shows the full name (first + last)',
   html.includes("document.getElementById('uName').innerText = fullName"));
-check('home topbar name is left-aligned',
-  html.includes('.user-meta h1 { margin: 0; font-size: 16px; font-weight: 800; text-align: left; }'));
+check('home topbar name is left-aligned and truncates with an ellipsis',
+  html.includes('.user-meta h1 { margin: 0; font-size: 16px; font-weight: 800; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }'));
 check('home topbar identity is frameless: plain text lines, no box, no divider',
   html.includes('class="id-box"') && html.includes('id="uIdCopy"')
   && html.includes('id="uUsernameCopy"') && !html.includes('id-sep')
@@ -173,6 +173,11 @@ check('home topbar box spans the meta width so name and box align',
   html.includes('.id-box {') && html.includes('width: 100%;'));
 check('home topbar box items copy on tap',
   html.includes('onclick="copyUid()"') && html.includes('onclick="copyUsername()"'));
+check('a long balance cannot push the topbar wider than the screen (name clips)',
+  html.includes('.brand { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }')
+  && html.includes('.user-meta { flex: 1; min-width: 0; }')
+  && html.includes('.id-hrow { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }'),
+  'brand and user-meta must shrink (flex:1 + min-width:0) so a long Rial balance wraps the row and the name truncates instead of overflowing off the edge');
 check('home topbar username is hidden when the user has none',
   html.includes("topUsername.hidden = !d.user.username"));
 check('home topbar box keeps the handle LTR-isolated',
@@ -208,12 +213,12 @@ check('profile photo caption (name) sits on the left, filling the empty space',
   /\.profile-photo-caption \{[^}]*text-align: left;/.test(html));
 check('topbar avatar does not shift sideways between tabs',
   html.includes('html { scrollbar-gutter: stable; overflow-x: hidden; }'));
-check('home topbar identity block does not stretch (one tidy unit)',
+check('home topbar identity block fills the width but can shrink (long balance wraps, name truncates)',
   html.includes('.topbar {\n      position: sticky; top: 0; z-index: 20; background: var(--bg);\n      display: flex; align-items: center; justify-content: flex-start; gap: 8px;')
-  && html.includes('.brand { display: flex; align-items: center; gap: 8px; flex: none;')
-  && html.includes('.user-meta { flex: none; min-width: 0; }')
+  && html.includes('.brand { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }')
+  && html.includes('.user-meta { flex: 1; min-width: 0; }')
   && html.includes('.id-box {\n      display: flex; flex-direction: column;'),
-  'the brand no longer stretches, so nothing is pushed to the far edge');
+  'the brand is the only child of the topbar, so flex:1 fills the width without pushing anything away; min-width:0 lets it shrink so a long Rial balance wraps the row instead of clipping the name');
 check('username, ID and balance share one horizontal row under the name',
   html.includes('.id-box {\n      display: flex; flex-direction: column;')
   && html.includes('<div class="id-box" dir="ltr">\n            <h1 id="uName">')
