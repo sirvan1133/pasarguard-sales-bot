@@ -957,6 +957,15 @@ const toggleAutoRenewSrc = extract(html, 'async function toggleAutoRenew', '\n  
 check('toggleAutoRenew updates the button in place (no renderSubs, reseller card stays open)',
   !toggleAutoRenewSrc.includes('renderSubs()') && toggleAutoRenewSrc.includes("querySelectorAll('[data-sub-act=\"autorenew\"]')"),
   'toggleAutoRenew still re-renders the list');
+// --- QR modal: sub link + sub name are one-click copyable ----------------
+check('QR modal has one-click copy buttons for the sub link and the sub name',
+  html.includes("📋 کپی لینک اشتراک") && html.includes("copyText(document.getElementById('qrSubUrl').textContent)") &&
+  html.includes("📋 کپی نام اشتراک") && html.includes('copyQrSubName()'),
+  'QR modal copy buttons missing');
+const openQrSrc = extract(html, 'function openQr(', '\n    function copyQrSubName', false);
+check('QR modal shows the sub name (alias or username) in its details',
+  openQrSrc.includes('نام اشتراک:') && openQrSrc.includes('qrSubName = sub.alias || sub.username'),
+  'QR details do not show the sub name');
 
 wizardFlow.then(() => {
   console.log(`\n${pass} passed, ${fail} failed`);

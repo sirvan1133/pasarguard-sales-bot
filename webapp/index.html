@@ -680,6 +680,10 @@
       <p id="qrSubDetails" class="stat-box" style="white-space:pre-line;text-align:start;font-size:12px;margin:8px 0"></p>
       <p id="qrSubUrl" dir="ltr" class="muted" style="word-break:break-all;margin:8px 0"></p>
       <div class="btn-row" style="margin-top:10px">
+        <button class="btn btn-sm" style="flex:1" onclick="copyText(document.getElementById('qrSubUrl').textContent)">📋 کپی لینک اشتراک</button>
+        <button class="btn btn-sm" style="flex:1" onclick="copyQrSubName()">📋 کپی نام اشتراک</button>
+      </div>
+      <div class="btn-row" style="margin-top:10px">
         <button class="btn" onclick="shareQrSubscription()">📤 اشتراک‌گذاری</button>
         <button class="btn btn-primary" onclick="closeQr()">بستن</button>
       </div>
@@ -2758,14 +2762,17 @@
       if (!silent) calcPrice();
     }
 
+    let qrSubName = '';
     function openQr(index) {
       const sub = state.subs[index];
       const url = sub?.sub_url;
       if (!url) return;
+      qrSubName = sub.alias || sub.username || '';
       const labels = { active: 'فعال', disabled: 'غیرفعال', expired: 'منقضی', limited: 'اتمام حجم', on_hold: 'در انتظار فعال‌سازی' };
       const format = value => Number(value).toLocaleString('fa-IR');
       const remaining = sub.rem_gb ?? Math.max(0, Number(sub.limit_gb) - Number(sub.used_gb || 0));
       const details = [
+        `نام اشتراک: ${qrSubName}`,
         `🆔 شناسه اشتراک: ${sub.username}`,
         `وضعیت: ${labels[sub.status] || sub.status || 'نامشخص'}`,
         `حجم: ${sub.limit_gb > 0 ? format(sub.limit_gb) + ' گیگابایت' : 'نامحدود'}`,
@@ -2778,6 +2785,7 @@
       document.getElementById('qrSubUrl').innerText = url;
       document.getElementById('qrModal').classList.add('show');
     }
+    function copyQrSubName() { if (qrSubName) copyText(qrSubName); }
     function shareQrSubscription() {
       const url = document.getElementById('qrSubUrl').textContent;
       if (!url) return;
