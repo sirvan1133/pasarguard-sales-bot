@@ -150,6 +150,7 @@ bot_info_cache: dict = {"username": ""}
 
 BTN_BUY = "🔐 خرید اشتراک"
 BTN_RENEW = "♻️ تمدید سرویس"
+BTN_TRAFFIC = "📦 خرید ترافیک"
 BTN_TRIAL = "🎁 تست رایگان"
 BTN_MY_SUBS = "🛍 سرویس های من"
 BTN_WALLET = "💰 کیف پول"
@@ -280,7 +281,7 @@ def main_keyboard(user_id: int, env: dict[str, str]) -> dict:
     if pending_chat_receipts(user_id):
         rows.append([{"text": BTN_SEND_RECEIPT}])
     rows.extend([
-        [{"text": BTN_BUY}],
+        [{"text": BTN_BUY}, {"text": BTN_TRAFFIC}],
         [{"text": BTN_RENEW}, {"text": BTN_MY_SUBS}],
         [{"text": BTN_WALLET}, {"text": BTN_HELP}],
         [{"text": BTN_REFERRAL}, {"text": BTN_SUPPORT}],
@@ -313,6 +314,7 @@ def build_home_inline_keyboard(user_id: int, env: dict[str, str]) -> dict:
         [{"text": "🛒 خرید سرویس جدید", "callback_data": "home:buy", "style": "success"}],
         [
             {"text": "♻️ تمدید سرویس", "callback_data": "home:renew"},
+            {"text": "📦 خرید ترافیک", "callback_data": "home:traffic"},
             {"text": "📲 سرویس های من", "callback_data": "home:subs"},
         ],
         [
@@ -2470,6 +2472,9 @@ def _clear_ledger_note(note: str) -> str:
     m = re.fullmatch(r"پرداخت فاکتور (\d+)GB/(\d+)M", n)
     if m:
         return f"پرداخت فاکتور سفارش: {int(m.group(1)):,} گیگابایت / {int(m.group(2))} ماهه"
+    m = re.fullmatch(r"پرداخت فاکتور ترافیک (\d+)GB", n)
+    if m:
+        return f"پرداخت فاکتور خرید ترافیک: {int(m.group(1)):,} گیگابایت"
     m = re.fullmatch(r"ساخت نماینده (\d+)GB/(\d+)M", n)
     if m:
         return f"ساخت نماینده: {int(m.group(1)):,} گیگابایت / {int(m.group(2))} ماهه"
@@ -4502,14 +4507,27 @@ def show_invoice(
     coupon_code: str = "",
     coupon_pct: float = 0.0,
     inv_id: str | None = None,
+    is_traffic: bool = False,
 ) -> None:
-    is_renew = bool(target_username)
+    # Traffic is priced as a plain 1-month volume purchase (no surcharge,
+    # no renew discount); the expiry never changes and the invoice stores
+    # months=0 with kind="traffic" so the pay/receipt flows create a
+    # "traffic" order instead of a renew/buy order.
+    is_renew = bool(target_username) and not is_traffic
+    if inv_id and not is_traffic:
+        # Re-showing a stored invoice (coupon, alias, quantity): derive the
+        # kind from the stored invoice so a traffic invoice is never
+        # re-rendered as a renewal.
+        if (get_invoice(inv_id) or {}).get("kind") == "traffic":
+            is_traffic = True
+            is_renew = False
     coupon_allowed = can_use_coupon(chat_id, env)
     if not coupon_allowed:
         coupon_code, coupon_pct = "", 0.0
-    qty = 1 if is_renew or not inv_id else int((get_invoice(inv_id) or {}).get("qty", 1))
-    p = calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=coupon_pct, user_id=chat_id,
-                   renew_username=target_username)
+    qty = 1 if is_renew or is_traffic or not inv_id else int((get_invoice(inv_id) or {}).get("qty", 1))
+    price_months = 1 if is_traffic else months
+    p = calc_price(gb, price_months, env=env, is_renew=is_renew, coupon_pct=coupon_pct, user_id=chat_id,
+                   renew_username=target_username if is_renew else "")
     if not inv_id:
         proof = chat_renew_link_proofs.get(chat_id)
         link_proof = proof[1] if proof and proof[0] == target_username and proof[2] > time.monotonic() else ""
@@ -4521,7 +4539,8 @@ def show_invoice(
             "gb": gb,
             "user_id": chat_id,
             "qty": 1,
-            "months": months,
+            "months": 0 if is_traffic else months,
+            "kind": "traffic" if is_traffic else ("renew" if is_renew else "buy"),
             "target_username": target_username,
             "renew_link_proof": link_proof,
             "coupon_code": coupon_code,
@@ -4539,8 +4558,8 @@ def show_invoice(
             update_invoice(inv_id, {"usdt_amount": quoted_usdt})
     p["usdt_amount"] = quoted_usdt
     invoice = get_invoice(inv_id) or {}
-    default_alias = get_default_purchase_alias(chat_id) if not is_renew else ""
-    if not is_renew and "subscription_alias" not in invoice:
+    default_alias = get_default_purchase_alias(chat_id) if not is_renew and not is_traffic else ""
+    if not is_renew and not is_traffic and "subscription_alias" not in invoice:
         text = "🏷 <b>نام سرویس چه باشد؟</b>"
         choices = [
             {"text": "خودکار", "callback_data": f"purchase_auto:{inv_id}"},
@@ -4554,8 +4573,18 @@ def show_invoice(
             edit_message(token, chat_id, message_id, text, reply_markup=keyboard)
         return
     purchase_alias = invoice.get("subscription_alias") or ""
-    title = f"🔄 <b>پیش‌فاکتور تمدید ({html.escape(target_username)})</b>" if is_renew else "🧾 <b>پیش‌فاکتور اشتراک جدید</b>"
-    plan_lines = f"📦 حجم: <b>{gb} گیگابایت</b>\n⏳ مدت اعتبار: <b>{months:g} ماه</b> ({int(round(float(months) * 30))} روز)\n"
+    if is_traffic:
+        title = f"📦 <b>پیش‌فاکتور خرید ترافیک ({html.escape(target_username)})</b>"
+        plan_lines = f"📦 حجم اضافه: <b>{gb} گیگابایت</b>\n"
+        try:
+            traf_user = panel_request(env, f"/api/user/{urllib.parse.quote(target_username, safe='')}")
+            plan_lines = html.escape(traffic_preview(traf_user, gb)) + "\n"
+        except Exception:
+            pass
+        plan_lines += "📅 تاریخ انقضا بدون تغییر می‌ماند.\n"
+    else:
+        title = f"🔄 <b>پیش‌فاکتور تمدید ({html.escape(target_username)})</b>" if is_renew else "🧾 <b>پیش‌فاکتور اشتراک جدید</b>"
+        plan_lines = f"📦 حجم: <b>{gb} گیگابایت</b>\n⏳ مدت اعتبار: <b>{months:g} ماه</b> ({int(round(float(months) * 30))} روز)\n"
     if is_renew:
         preview_user = None
         try:
@@ -4572,7 +4601,7 @@ def show_invoice(
             plan_lines = html.escape(renewal_preview(preview_user, gb, months, breakdown=True)) + "\n"
         else:
             title += "\nاطلاعات فعلی اشتراک در دسترس نیست. لینک ساب را دوباره وارد کنید."
-    if not is_renew and purchase_alias:
+    if not is_renew and not is_traffic and purchase_alias:
         plan_lines += f"🏷 نام این سرویس: <b>{html.escape(purchase_alias)}</b>\n"
     disc_lines = []
     if is_renew and p["discount_pct"] > 0:
@@ -4584,8 +4613,8 @@ def show_invoice(
     disc_block = ""
     if disc_lines:
         disc_block = "\n".join(disc_lines) + f"\n💸 جمع قبل از تخفیف: <s>{p['raw_total_toman'] * 10:,}</s> ریال\n"
-    prefix = "ren" if is_renew else "buy"
-    duration_fee = "" if p["is_reseller_rate"] else (
+    prefix = "traf" if is_traffic else ("ren" if is_renew else "buy")
+    duration_fee = "" if p["is_reseller_rate"] or is_traffic else (
         f"📈 سود ماهانه (افزایش مدت): <b>{p['surcharge_pct']}٪</b> (هر گیگ: <code>{p['per_gb'] * 10:,}</code> ریال)\n"
     )
     txt = (
@@ -4626,7 +4655,7 @@ def show_invoice(
         pay_rows.append([{"text": f"👛 پرداخت آنی از کیف پول (موجودی: {fmt_rial(bal)})", "callback_data": f"pay:wallet:{inv_id}", "style": "success"}])
     elif qty > 1:
         pay_rows.append([{"text": "➕ شارژ کیف پول", "callback_data": "wallet_topup"}])
-    if not is_renew:
+    if not is_renew and not is_traffic:
         pay_rows.append([
             {"text": f"{n} عدد", "callback_data": f"shopqty:{inv_id}:{n}"}
             for n in (1, 2, 5, 10, 20)
@@ -4638,7 +4667,10 @@ def show_invoice(
             pay_rows.append([{"text": "🪙 پرداخت تتر (BEP20 - تایید خودکار)", "callback_data": f"pay:usdt:{inv_id}", "style": "success"}])
         if coupon_allowed:
             pay_rows.append([{"text": "🎟 اعمال کد تخفیف", "callback_data": f"coupon:{inv_id}"}])
-    pay_rows.append([{"text": "🔙 تغییر مدت", "callback_data": f"{prefix}_gb:{gb}"}, {"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
+    if is_traffic:
+        pay_rows.append([{"text": "🔙 تغییر حجم", "callback_data": f"traf_pick:{target_username}"}, {"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
+    else:
+        pay_rows.append([{"text": "🔙 تغییر مدت", "callback_data": f"{prefix}_gb:{gb}"}, {"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
     kb = {"inline_keyboard": pay_rows}
     if message_id is not None:
         edit_message(token, chat_id, message_id, txt, reply_markup=kb)
@@ -4923,7 +4955,8 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
     target_username = st.get("target_username", "")
     coupon_code = st.get("coupon_code", "")
     coupon_pct = float(st.get("coupon_pct", 0.0) or 0.0)
-    is_renew = bool(target_username)
+    is_traffic = st.get("kind") == "traffic"
+    is_renew = bool(target_username) and not is_traffic
     tx_key = extract_tx_key(m)
     if pay_method == "card":
         tx_key = bank_tracking_code(m.get("text") or m.get("caption") or "")
@@ -4941,8 +4974,9 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
         usdt_amount = float(st.get("usdt_amount") or (round(amt_tmn / rate, 2) if rate else 0))
         p = {"total_toman": amt_tmn, "usdt_rate": rate, "usdt_amount": usdt_amount}
     else:
-        p = calc_price(gb, months, env=env, is_renew=is_renew, coupon_pct=coupon_pct, user_id=user_id,
-                       renew_username=target_username)
+        price_months = 1 if is_traffic else months
+        p = calc_price(gb, price_months, env=env, is_renew=is_renew, coupon_pct=coupon_pct, user_id=user_id,
+                       renew_username=target_username if is_renew else "")
         if pay_method == "card" and st.get("card_toman"):
             p["total_toman"] = int(st["card_toman"])
         if pay_method == "usdt" and st.get("usdt_amount"):
@@ -5013,15 +5047,15 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
 
         order = {
             "id": order_id,
-            "type": "topup" if is_topup else ("renew" if is_renew else "buy"),
+            "type": "topup" if is_topup else ("traffic" if is_traffic else ("renew" if is_renew else "buy")),
             "start_fresh": is_renew,
-            "subscription_alias": st.get("subscription_alias", "") if not is_renew and not is_topup else "",
+            "subscription_alias": st.get("subscription_alias", "") if not is_renew and not is_topup and not is_traffic else "",
             "target_username": target_username,
             "renew_link_proof": st.get("renew_link_proof", ""),
             "user_id": user_id,
             "tg_username": username,
             "gb": gb,
-            "months": months,
+            "months": 0 if is_traffic else months,
             "pay_method": pay_method,
             "coupon_code": coupon_code,
             "coupon_pct": coupon_pct,
@@ -5054,8 +5088,8 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
         if is_trusted:
             try:
                 uname = fulfill_approved_order(token, env, order_id, order)
-                type_label = "👛 شارژ کیف پول" if is_topup else (f"🔄 تمدید (<code>{html.escape(target_username)}</code>)" if is_renew else "🛒 خرید جدید")
-                plan_line = "📦 پلن: <b>شارژ کیف پول</b>\n" if is_topup else f"📦 پلن: <b>{gb} گیگ / {months} ماه</b>\n"
+                type_label = "👛 شارژ کیف پول" if is_topup else (f"📦 خرید ترافیک ({html.escape(target_username)})" if is_traffic else (f"🔄 تمدید (<code>{html.escape(target_username)}</code>)" if is_renew else "🛒 خرید جدید"))
+                plan_line = "📦 پلن: <b>شارژ کیف پول</b>\n" if is_topup else (f"📦 پلن: <b>خرید ترافیک {gb} گیگ</b>\n" if is_traffic else f"📦 پلن: <b>{gb} گیگ / {months} ماه</b>\n")
                 audit_cap = (
                     f"⚡ <b>فعال‌سازی فوری کارت‌به‌کارت #{order_id} (نیازمند بررسی واریز)</b>\n\n"
                     f"📌 نوع: {type_label}\n"
@@ -5574,6 +5608,37 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
         )
         return
 
+    if t in (BTN_TRAFFIC, "/traffic", "📦 خرید ترافیک"):
+        user_states.pop(user_id, None)
+        if not check_maintenance(token, env, chat_id, user_id):
+            return
+        if not check_force_join(token, env, chat_id, user_id):
+            return
+        orders = load_json(ORDERS_PATH)
+        my_unames = []
+        seen_u = set()
+        for o in sorted(orders.values(), key=lambda x: x.get("created_at", 0), reverse=True):
+            un = o.get("panel_username")
+            if o.get("user_id") == user_id and o.get("status") == "approved" and un and un not in seen_u:
+                seen_u.add(un)
+                my_unames.append(un)
+        buttons = [[{"text": f"📦 {un}", "callback_data": f"traf_pick:{un}"}] for un in my_unames[:8]]
+        buttons.append([{"text": "✏️ وارد کردن لینک سابسکریپشن", "callback_data": "traf_custom"}])
+        buttons.append([{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
+        traffic_help = (
+            "• حجم اضافه به اشتراک فعلی شما اضافه می‌شود؛ تاریخ انقضا هیچ تغییری نمی‌کند.\n"
+            "• سرویس‌های خودتان را از لیست پایین انتخاب کنید.\n"
+            "• اگر ساب شما قدیمی است یا از جای دیگری آمده، «✏️ وارد کردن لینک سابسکریپشن» را بزنید و لینک کامل آن را بفرستید.\n"
+            "لینک را از برنامه‌تان کپی کنید (در Hiddify و V2RayNG از بخش اشتراک‌ها، گزینه‌ی «کپی لینک»)."
+        )
+        send_message(
+            token,
+            chat_id,
+            f"📦 <b>خرید ترافیک — افزودن حجم به سرویس فعلی</b>\n\n{traffic_help}",
+            reply_markup={"inline_keyboard": buttons},
+        )
+        return
+
     if t in (BTN_MY_SUBS, "📦 اشتراک‌های من"):
         user_states.pop(user_id, None)
         orders = load_json(ORDERS_PATH)
@@ -5648,6 +5713,48 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             except Exception:
                 user_states[user_id] = st
                 send_message(token, chat_id, "❌ اعتبار لینک اشتراک تأیید نشد. لینک کامل و فعلی را از برنامه‌تان (بخش اشتراک‌ها ← کپی لینک) کپی کنید و دوباره بفرستید:", env=env, user_id=user_id)
+            return
+
+        if step == "await_traffic_user":
+            user_states.pop(user_id, None)
+            try:
+                chat_renew_link_proofs.pop(user_id, None)
+                u, proof = validate_renewal_link(env, t)
+                uname = u["username"]
+                validate_panel_user_for_traffic(u)
+                snapshot = {key: u.get(key) for key in ("data_limit", "used_traffic", "expire")}
+                chat_renew_link_proofs[user_id] = (uname, proof, time.monotonic() + PAYMENT_QUOTE_TTL, snapshot)
+                user_states[user_id] = {"step": "traffic_selected", "target_username": uname}
+                send_message(
+                    token,
+                    chat_id,
+                    f"✅ اشتراک <code>{html.escape(uname)}</code> پیدا شد.\nحجم اضافه را انتخاب کنید:",
+                    reply_markup=build_gb_keyboard("traf", env, user_id),
+                )
+            except ValueError as e:
+                user_states[user_id] = st
+                send_message(token, chat_id, f"❌ {e}\nاین سرویس برای افزودن حجم مناسب نیست؛ برای تمدید آن از «♻️ تمدید سرویس» استفاده کنید.", env=env, user_id=user_id)
+            except Exception:
+                user_states[user_id] = st
+                send_message(token, chat_id, "❌ اعتبار لینک اشتراک تأیید نشد. لینک کامل و فعلی را از برنامه‌تان (بخش اشتراک‌ها ← کپی لینک) کپی کنید و دوباره بفرستید:", env=env, user_id=user_id)
+            return
+
+        if step == "await_custom_traffic_gb":
+            if not t.isdigit() or int(t) < 1 or int(t) > 5000:
+                send_message(token, chat_id, "❌ لطفاً یک عدد معتبر بین ۱ تا ۵۰۰۰ بفرستید:", env=env, user_id=user_id)
+                return
+            gb = int(t)
+            ok_lim, msg_lim = check_reseller_gb_limit(env, user_id, gb)
+            if not ok_lim:
+                send_message(token, chat_id, msg_lim, env=env, user_id=user_id)
+                return
+            target_username = st.get("target_username", "")
+            if not target_username:
+                user_states.pop(user_id, None)
+                send_message(token, chat_id, "❌ ابتدا سرویس را انتخاب کنید.", env=env, user_id=user_id)
+                return
+            user_states[user_id] = {"step": "traffic_selected", "target_username": target_username}
+            show_invoice(token, chat_id, gb, 0, env=env, target_username=target_username, is_traffic=True)
             return
 
         if step == "await_custom_gb":
@@ -5961,6 +6068,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 coupon_code=code,
                 coupon_pct=pct,
                 inv_id=inv_id,
+                is_traffic=inv.get("kind") == "traffic",
             )
             return
 
@@ -6370,6 +6478,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         cmd_map = {
             "home:buy": BTN_BUY,
             "home:renew": BTN_RENEW,
+            "home:traffic": BTN_TRAFFIC,
             "home:subs": BTN_MY_SUBS,
             "home:wallet": BTN_WALLET,
             "home:ref": BTN_REFERRAL,
@@ -6441,11 +6550,51 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         send_message(token, chat_id, "✏️ لینک کامل سابسکریپشن خود را بفرستید:", env=env, user_id=user_id)
         return
 
+    if data == "traf_custom":
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        user_states[user_id] = {"step": "await_traffic_user"}
+        send_message(token, chat_id, "✏️ لینک کامل سابسکریپشن خود را بفرستید:", env=env, user_id=user_id)
+        return
+
+    if data.startswith("traf_pick:"):
+        uname = data.split(":", 1)[1]
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        # Traffic only makes sense on a live sub: validate the panel user
+        # now so an expired/disabled sub is caught before the user pays.
+        try:
+            panel_user = panel_request(env, f"/api/user/{urllib.parse.quote(uname, safe='')}")
+            validate_panel_user_for_traffic(panel_user)
+        except Exception as e:
+            send_message(token, chat_id, f"❌ {e}\nاین سرویس برای افزودن حجم مناسب نیست؛ برای تمدید آن از «♻️ تمدید سرویس» استفاده کنید.", env=env, user_id=user_id)
+            return
+        user_states[user_id] = {"step": "traffic_selected", "target_username": uname}
+        edit_message(token, chat_id, msg_id, f"📦 خرید ترافیک برای اشتراک <code>{html.escape(uname)}</code>\nحجم اضافه را انتخاب کنید:", reply_markup=build_gb_keyboard("traf", env, user_id))
+        return
+
     if data.startswith("ren_pick:"):
         uname = data.split(":", 1)[1]
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         user_states[user_id] = {"step": "renew_selected", "target_username": uname}
         edit_message(token, chat_id, msg_id, f"🔄 تمدید اشتراک <code>{html.escape(uname)}</code>\nحجم تمدید را انتخاب کنید:", reply_markup=build_gb_keyboard("ren", env, user_id))
+        return
+
+    if data.startswith("traf_gb:"):
+        val = data.split(":", 1)[1]
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+        target_username = (user_states.get(user_id) or {}).get("target_username", "")
+        if not target_username:
+            send_message(token, chat_id, "❌ ابتدا سرویس را انتخاب کنید.", env=env, user_id=user_id)
+            return
+        if val == "custom":
+            user_states[user_id] = {"step": "await_custom_traffic_gb", "target_username": target_username}
+            send_message(token, chat_id, "✏️ حجم دلخواه خود را به عدد (گیگابایت) بفرستید:", env=env, user_id=user_id)
+            return
+        gb = int(val)
+        ok_lim, msg_lim = check_reseller_gb_limit(env, user_id, gb)
+        if not ok_lim:
+            send_message(token, chat_id, f"❌ {msg_lim}", env=env, user_id=user_id)
+            return
+        show_invoice(token, chat_id, gb, 0, message_id=msg_id, env=env, target_username=target_username, is_traffic=True)
         return
 
     if data.startswith("buy_gb:") or data.startswith("ren_gb:"):
@@ -7240,8 +7389,11 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         raw_m = float(inv["months"])
         months = int(raw_m) if raw_m == int(raw_m) else raw_m
         target_username = inv.get("target_username", "")
+        is_traffic = inv.get("kind") == "traffic"
+        is_renew = bool(target_username) and not is_traffic
         # Every renewal starts from scratch now (no "add to remaining" mode).
-        start_fresh = bool(target_username)
+        # Traffic never resets anything, so start_fresh is False for it.
+        start_fresh = bool(target_username) and not is_traffic
         purchase_alias = str(inv.get("subscription_alias") or "") if not target_username else ""
         link_proof = str(inv.get("renew_link_proof") or "")
         if target_username and not can_renew_subscription(env, user_id, target_username, link_proof):
@@ -7251,8 +7403,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         coupon_pct = float(inv.get("coupon_pct", 0.0) or 0.0)
         if not can_use_coupon(user_id, env):
             coupon_code, coupon_pct = "", 0.0
-        p = calc_price(gb, months, env=env, is_renew=bool(target_username), coupon_pct=coupon_pct, user_id=user_id,
-                       renew_username=target_username)
+        price_months = 1 if is_traffic else months
+        p = calc_price(gb, price_months, env=env, is_renew=is_renew, coupon_pct=coupon_pct, user_id=user_id,
+                       renew_username=target_username if is_renew else "")
         qty = 1 if target_username else int(inv.get("qty", 1))
         if qty > 1 and method != "wallet":
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "پرداخت گروهی فقط از کیف پول است", "show_alert": True})
@@ -7329,7 +7482,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 edit_message(token, chat_id, msg_id, bulk_msg)
                 return
             order_id = secrets.token_hex(4).upper()
-            ok_bal, new_bal = adjust_wallet_balance(user_id, -p["total_toman"], note=f"پرداخت فاکتور {gb}GB/{months}M",
+            pay_note = f"پرداخت فاکتور ترافیک {gb}GB" if is_traffic else f"پرداخت فاکتور {gb}GB/{months}M"
+            ok_bal, new_bal = adjust_wallet_balance(user_id, -p["total_toman"], note=pay_note,
                                                     order_shares={order_id: p["total_toman"]})
             if not ok_bal:
                 finish_coupon(coupon_code, user_id, inv_id, used=False)
@@ -7338,7 +7492,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 return
             order = {
                 "id": order_id,
-                "type": "renew" if target_username else "buy",
+                "type": "traffic" if is_traffic else ("renew" if target_username else "buy"),
                 "start_fresh": start_fresh,
                 "subscription_alias": purchase_alias,
                 "target_username": target_username,
@@ -7346,7 +7500,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 "user_id": user_id,
                 "tg_username": cb["from"].get("username") or "-",
                 "gb": gb,
-                "months": months,
+                "months": 0 if is_traffic else months,
                 "pay_method": "wallet",
                 "coupon_code": coupon_code,
                 "coupon_ref": inv_id,
@@ -7357,7 +7511,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 "usdt_rate": p["usdt_rate"],
                 "status": "processing",
                 "created_at": int(time.time()),
-                "panel_username": target_username,
+                "panel_username": target_username if target_username and not is_traffic else "",
                 "sub_url": "",
             }
             with orders_lock:
@@ -7393,7 +7547,10 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 )
                 send_message(token, chat_id, f"❌ خطا در ساخت اشتراک (مبلغ به کیف پول برگشت خورد): {html.escape(str(e))}", env=env, user_id=user_id)
                 return
-            edit_message(token, chat_id, msg_id, f"✅ پرداخت از کیف پول انجام شد (موجودی باقیمانده: <b>{fmt_rial(new_bal)}</b>). اشتراک <code>{html.escape(uname)}</code> ارسال شد.")
+            if is_traffic:
+                edit_message(token, chat_id, msg_id, f"✅ پرداخت از کیف پول انجام شد (موجودی باقیمانده: <b>{fmt_rial(new_bal)}</b>). <b>{gb} گیگابایت</b> به اشتراک <code>{html.escape(uname)}</code> اضافه شد؛ تاریخ انقضا بدون تغییر ماند.")
+            else:
+                edit_message(token, chat_id, msg_id, f"✅ پرداخت از کیف پول انجام شد (موجودی باقیمانده: <b>{fmt_rial(new_bal)}</b>). اشتراک <code>{html.escape(uname)}</code> ارسال شد.")
             return
         cfg = get_settings(env)
         if method == "card" and str(cfg["card_number"]).strip("0") == "":
@@ -7415,7 +7572,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             usdt_amt = 0.0
         receipt_state = {
             "gb": gb,
-            "months": months,
+            "months": 0 if is_traffic else months,
+            "kind": "traffic" if is_traffic else ("renew" if is_renew else "buy"),
             "target_username": target_username,
             "renew_link_proof": link_proof,
             "coupon_code": coupon_code,

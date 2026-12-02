@@ -1425,6 +1425,60 @@ try:
 finally:
     bot.panel_request = orig_panel_request
 
+# --- Chat bot: Buy Traffic in the Telegram chat (parity with the MiniApp) ---
+print("-- chat traffic: menu button, traffic invoice, re-show keeps kind=traffic")
+bot.set_user_menu_mode(999, "reply")
+try:
+    check("chat main menu has a Buy Traffic button",
+          any(bot.BTN_TRAFFIC == b.get("text") for row in bot.main_keyboard(999, {}).get("keyboard", []) for b in row),
+          str(bot.main_keyboard(999, {})))
+finally:
+    bot.set_user_menu_mode(999, "inline")
+_ikb = bot.build_home_inline_keyboard(999, {})
+check("chat inline home keyboard has a Buy Traffic button (home:traffic)",
+      any(b.get("callback_data") == "home:traffic" for row in _ikb.get("inline_keyboard", []) for b in row),
+      str(_ikb))
+# The traffic invoice: kind=traffic, months=0, plain per-GB price (no renew
+# discount even for an owned sub), and the traffic preview in the text.
+_sent = []
+_orig_send = bot.send_message
+_orig_edit = bot.edit_message
+bot.send_message = lambda token, chat_id, text, **kw: _sent.append(("send", text, kw))
+bot.edit_message = lambda token, chat_id, msg_id, text, **kw: _sent.append(("edit", text, kw))
+bot.panel_request = _fake_panel_traffic
+try:
+    _traf_user["data_limit"] = 100 * 1024**3
+    _traf_user["used_traffic"] = 10 * 1024**3
+    bot.show_invoice("<redacted>", 999, 30, 0, env={}, target_username="u_own", is_traffic=True)
+    _invs = bot.load_json(TMP / "invoices.json")
+    # The earlier payment_quote kind=traffic test also left a traffic invoice;
+    # the one show_invoice created has no "method" key.
+    _traf_inv = [(k, v) for k, v in _invs.items() if v.get("kind") == "traffic" and "method" not in v]
+    check("chat traffic invoice is stored with kind=traffic and months=0",
+          len(_traf_inv) == 1 and _traf_inv[0][1].get("months") == 0 and _traf_inv[0][1].get("gb") == 30
+          and _traf_inv[0][1].get("target_username") == "u_own", str(_traf_inv))
+    _txt = " ".join(t for _, t, _ in _sent)
+    check("chat traffic invoice prices 30 GB at the plain per-GB price (450,000 Toman = 4,500,000 Rial)",
+          "4,500,000" in _txt, _txt[:500])
+    check("chat traffic invoice has no renew-discount line (traffic never gets it)",
+          "تخفیف تمدید" not in _txt, _txt[:500])
+    check("chat traffic invoice shows the traffic preview (expiry unchanged)",
+          "انقضا بدون تغییر" in _txt, _txt[:500])
+    check("chat traffic invoice has no alias step and no bulk-quantity row",
+          "نام سرویس چه باشد" not in _txt and "عدد" not in _txt, _txt[:500])
+    # Re-showing the stored invoice (coupon path) without is_traffic must
+    # still render as traffic, not as a renewal.
+    _sent.clear()
+    _inv_id = _traf_inv[0][0]
+    bot.show_invoice("<redacted>", 999, 30, 0, env={}, target_username="u_own", inv_id=_inv_id)
+    _txt2 = " ".join(t for _, t, _ in _sent)
+    check("re-showing a stored traffic invoice still renders as traffic",
+          "خرید ترافیک" in _txt2 and "پیش‌فاکتور تمدید" not in _txt2, _txt2[:500])
+finally:
+    bot.send_message = _orig_send
+    bot.edit_message = _orig_edit
+    bot.panel_request = orig_panel_request
+
 # --- Rial: every price the user sees is in Rial (1 Toman = 10 Rial) ---
 print("-- Rial: prices display in Rial, storage stays in Toman")
 check("fmt_rial multiplies by 10 and labels Rial",
