@@ -2633,9 +2633,10 @@
             <div style="display:flex;justify-content:space-between;align-items:center">
               <strong>🆔 ${displayName}</strong> ${stBadge}
             </div>`}
-            <div class="muted" style="margin-top:6px;line-height:1.7">
-              <div>📦 مصرف: <strong>${ticketText(s.used_gb)}</strong> از <strong>${ticketText(s.limit_gb || '∞')} GB</strong> (${pct}٪) | باقی‌مانده: <strong>${s.limit_gb ? ticketText(s.rem_gb ?? Math.max(0, (s.limit_gb - s.used_gb)).toFixed(2)) + ' GB' : '∞'}</strong></div>
-              <div>⏳ انقضا: <strong>${safeExpire}</strong>${s.rem_days !== null && s.rem_days !== undefined ? ` (<strong>${ticketText(s.rem_days)} روز</strong> مانده)` : ''}</div>
+            <div class="muted" style="margin-top:6px;line-height:1.8">
+              <div style="display:flex;gap:6px;align-items:baseline"><span style="flex:none">📦</span><span>مصرف: <strong><bdi dir="ltr">${ticketText(s.used_gb)} GB</bdi></strong> از <strong><bdi dir="ltr">${s.limit_gb ? ticketText(s.limit_gb) + ' GB' : '∞'}</bdi></strong> (<strong>${pct}٪</strong>)</span></div>
+              <div style="display:flex;gap:6px;align-items:baseline"><span style="flex:none">📊</span><span>باقی‌مانده: <strong><bdi dir="ltr">${s.limit_gb ? ticketText(s.rem_gb ?? Math.max(0, (s.limit_gb - s.used_gb)).toFixed(2)) + ' GB' : '∞'}</bdi></strong></span></div>
+              <div style="display:flex;gap:6px;align-items:baseline"><span style="flex:none">⏳</span><span>انقضا: <strong><bdi dir="ltr">${safeExpire}</bdi></strong>${s.rem_days !== null && s.rem_days !== undefined ? ` (<strong>${ticketText(s.rem_days)} روز</strong> مانده)` : ''}</span></div>
             </div>
             <div class="prog-wrap"><div class="prog-bar" style="width:${pct}%"></div></div>
             <div class="btn-row" style="margin-top:8px;display:grid;grid-template-columns:repeat(3,1fr)">

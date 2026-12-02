@@ -89,7 +89,7 @@ check('compact card CSS is slimmer',
   html.includes('.sub-expired { padding: 6px 10px; margin-bottom: 6px; opacity: .75; }'),
   'slim .sub-expired rule missing');
 check('active card keeps usage text',
-  out.includes('📦 مصرف:') && out.includes('سرویس اصلی'));
+  out.includes('📦</span><span>مصرف:') && out.includes('📊</span><span>باقی‌مانده:') && out.includes('⏳</span><span>انقضا:') && out.includes('سرویس اصلی'));
 check('status badges are Persian',
   out.includes('منقضی‌شده') && out.includes('غیرفعال'));
 
