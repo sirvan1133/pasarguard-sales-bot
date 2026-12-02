@@ -517,6 +517,17 @@ check('saving settings clears the dirty flag so the next refresh fills again',
   html.includes('admSettingsDirty = false;')
   && html.includes("onclick=\"admSettingsDirty=false; loadBootstrap()\""),
   'saveAdminSettings clears the flag, and the manual refresh button discards unsaved edits and reloads');
+// --- Gift winners card on the home tab ------------------------------------
+// After a draw, every member must be able to see who won the prize.
+check('home tab has a gift winners card (hidden until the first draw)',
+  html.includes('id="giftWinnersCard"') && html.includes('id="giftWinnersList"')
+  && html.includes('🎲 برندگان قرعه‌کشی روزانه'),
+  'the card sits after the stats row and stays hidden while no draw has happened yet');
+check('loadBootstrap fills the winners list from the bootstrap payload',
+  html.includes("state.giftWinners = d.gift_winners || []")
+  && html.includes('function renderGiftWinners()')
+  && html.includes('renderGiftWinners();'),
+  'renderGiftWinners shows name + prize + Jalali date per winner');
 check('shop GB pills below the minimum are hidden, custom GB clamps to it',
   html.includes('const minGb = Math.max(1, parseInt(state.settings.min_gb) || 1);')
   && html.includes('.filter(g => g >= minGb)')

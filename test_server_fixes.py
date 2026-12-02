@@ -1577,5 +1577,41 @@ finally:
     bot.panel_request = _gift_orig_panel
     bot.send_qr_with_sub = _gift_orig_qr
 
+# --- gift winners list (home tab): who won, what, when ---
+print("-- _recent_gift_winners")
+(TMP / "orders.json").write_text(json.dumps({
+    "G1": {"id": "G1", "user_id": 1001, "username": "alice", "type": "gift",
+           "gb": 10, "gift_days": 30, "status": "approved",
+           "panel_username": "gift_1001", "created_at": now - 86400},
+    "G2": {"id": "G2", "user_id": 1002, "username": "bob", "type": "gift",
+           "gb": 20, "gift_days": 7, "status": "approved",
+           "panel_username": "gift_1002", "created_at": now - 3600},
+    "G3": {"id": "G3", "user_id": 1007, "username": "", "type": "gift",
+           "gb": 5, "gift_days": 14, "status": "approved",
+           "panel_username": "gift_1007", "created_at": now - 7200},
+    "B9": {"id": "B9", "user_id": 1001, "username": "alice", "type": "buy",
+           "gb": 30, "months": 1, "status": "approved",
+           "panel_username": "u_buy9", "created_at": now - 100},
+}), encoding="utf-8")
+import_fixtures("orders.json")
+(TMP / "users.json").write_text(json.dumps({
+    "1001": {"username": "alice", "first_name": "Alice", "trial_used": True},
+    "1002": {"username": "bob", "first_name": "Bob", "trial_used": True},
+    "1007": {"username": "", "first_name": "Grace", "trial_used": True},
+}), encoding="utf-8")
+import_fixtures("users.json")
+_wins = ms._recent_gift_winners({})
+check("winners list has only approved gift orders, newest first",
+      [w["user_id"] for w in _wins] == [1002, 1007, 1001], str(_wins))
+check("winners show the prize (GB/days) and a Jalali date",
+      _wins[0]["gb"] == 20 and _wins[0]["days"] == 7
+      and _wins[0]["time_text"] == ms.fmt_ts(now - 3600), str(_wins[0]))
+check("winner with a username shows @username",
+      _wins[0]["name"] == "@bob" and _wins[2]["name"] == "@alice", str(_wins))
+check("winner without a username falls back to first name",
+      _wins[1]["name"] == "Grace", str(_wins[1]))
+check("winners list is capped at 10",
+      len(ms._recent_gift_winners({}, limit=2)) == 2, "")
+
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL SERVER-FIX TESTS PASSED")
 sys.exit(1 if FAILED else 0)

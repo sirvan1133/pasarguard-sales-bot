@@ -777,6 +777,11 @@
           <div class="val" id="homeUsersCnt">0</div>
         </div>
       </div>
+
+      <div class="card" id="giftWinnersCard" hidden>
+        <div class="card-title"><span>🎲 برندگان قرعه‌کشی روزانه</span></div>
+        <div id="giftWinnersList" class="report-stack"></div>
+      </div>
     </div>
 
     <!-- PAGE 2: SHOP -->
@@ -1373,7 +1378,7 @@
     if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor('#000000'); tg.setBackgroundColor('#000000'); } catch(e){} }
 
     const initData = tg?.initData || '';
-    let state = { user: {}, settings: {}, payment: {}, subs: [], tickets: [], gb: 30, months: 1, renewTarget: '', trafficTarget: '', trafficLink: '', activeTicketId: null, payMethod: 'card', lastPrice: { total_toman: 0, usdt_amount: 0 } };
+    let state = { user: {}, settings: {}, payment: {}, subs: [], tickets: [], giftWinners: [], gb: 30, months: 1, renewTarget: '', trafficTarget: '', trafficLink: '', activeTicketId: null, payMethod: 'card', lastPrice: { total_toman: 0, usdt_amount: 0 } };
 
     function showToast(msg) {
       const el = document.getElementById('toast');
@@ -1563,8 +1568,9 @@
         if (curTab === 'home') void refreshReceiptAvailability();
         const defaultAlias = d.default_purchase_alias || '';
         renderPurchaseDefault(defaultAlias, defaultAlias !== savedPurchaseDefault);
-        state.user = d.user; state.settings = d.settings; state.payment = d.payment || {}; state.subs = d.subs || []; state.tickets = d.tickets || [];
+        state.user = d.user; state.settings = d.settings; state.payment = d.payment || {}; state.subs = d.subs || []; state.tickets = d.tickets || []; state.giftWinners = d.gift_winners || [];
         updateTrialButton();
+        renderGiftWinners();
         const fullName = [d.user.first_name, d.user.last_name].map(name => String(name || '').trim()).filter(Boolean).join(' ');
         document.getElementById('uName').innerText = fullName || 'کاربر گرامی';
         const initLetter = (d.user.first_name || 'V')[0].toUpperCase();
@@ -2983,6 +2989,22 @@
       }
       btn.disabled = false;
       btn.innerText = '🎁 تست رایگان — یک گیگ، یک ساعت';
+    }
+
+    // Daily-draw winners on the home tab: who won, what they won, when.
+    // Hidden until the first draw, so the card never shows an empty list.
+    function renderGiftWinners() {
+      const card = document.getElementById('giftWinnersCard');
+      const box = document.getElementById('giftWinnersList');
+      if (!card || !box) return;
+      const wins = state.giftWinners || [];
+      if (!wins.length) { card.hidden = true; box.innerHTML = ''; return; }
+      card.hidden = false;
+      box.innerHTML = wins.map(w => `
+        <div class="info-row">
+          <div><b>${ticketText(w.name || 'کاربر')}</b> <span class="muted">— ${Number(w.gb) || 0} گیگ / ${Number(w.days) || 0} روز</span></div>
+          <div class="muted" style="font-size:11px">${ticketText(w.time_text || '')}</div>
+        </div>`).join('');
     }
 
     async function claimTrial() {

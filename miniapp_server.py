@@ -296,6 +296,43 @@ def _receipt_quote(quote: dict | None) -> dict | None:
     }
 
 
+def _recent_gift_winners(env: dict, limit: int = 10) -> list[dict]:
+    """Recent daily-draw winners, for the home-tab winners card.
+
+    Derived from the approved "gift" orders (no separate storage):
+    newest first, each with a display name, the prize (GB/days) and
+    a Jalali date. A winner without a Telegram username shows their
+    first name, falling back to a masked id.
+    """
+    orders = bot.load_json(bot.ORDERS_PATH)
+    users = bot.load_json(bot.USERS_PATH)
+    gifts = [o for o in orders.values()
+             if o.get("type") == "gift" and o.get("status") == "approved"]
+    gifts.sort(key=lambda o: int(o.get("created_at") or 0), reverse=True)
+    out = []
+    for o in gifts[:limit]:
+        uid = int(o.get("user_id") or 0)
+        urec = users.get(str(uid), {})
+        uname = str(o.get("username") or urec.get("username") or "").strip()
+        fname = str(urec.get("first_name") or "").strip()
+        if uname:
+            name = f"@{uname}"
+        elif fname:
+            name = fname
+        elif uid:
+            name = f"کاربر {str(uid)[:4]}…"
+        else:
+            name = "کاربر"
+        out.append({
+            "user_id": uid, "name": name,
+            "gb": int(o.get("gb") or 0),
+            "days": int(o.get("gift_days") or 0),
+            "won_at": int(o.get("created_at") or 0),
+            "time_text": fmt_ts(int(o.get("created_at") or 0)),
+        })
+    return out
+
+
 def _open_quotes(uid: int | None = None) -> list[dict]:
     """Unpaid payment quotes still inside the 24h window, newest first.
 
@@ -1048,6 +1085,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         }
                     ],
                     "tickets": get_user_tickets(uid),
+                    "gift_winners": [],
                     "reseller": {
                         "is_reseller": False,
                         "price_per_gb": 5000,
@@ -1303,6 +1341,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 },
                 "subs": fetch_user_subs(env, uid),
                 "tickets": get_user_tickets(uid),
+                "gift_winners": _recent_gift_winners(env),
                 "ledger": [
                     {**e, "time_text": fmt_ts(int(e.get("ts") or 0))}
                     for e in reversed(bot.load_json(bot.LEDGER_PATH).get(str(uid), [])[-20:])
