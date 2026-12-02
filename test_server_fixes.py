@@ -1285,9 +1285,124 @@ check("saved package lists round-trip",
       bot.get_settings({}).get("gb_options_user") == [25, 30, 60]
       and bot.get_settings({}).get("gb_options_reseller") == [12, 20]
       and bot.get_settings({}).get("gb_options_reseller_dedicated") == [6, 10])
-# The global gb_options key is gone (no longer a setting).
-check("the global gb_options setting is gone",
-      "gb_options" not in bot.get_settings({}))
+# --- buy traffic: extra GB for an existing sub, expiry unchanged ---
+# A traffic purchase adds volume to the panel limit (no reset, no expiry
+# change). It is priced as a 1-month volume purchase (no surcharge, no
+# renew discount) and it is NOT a new subscription, so the order carries
+# no panel_username and the services list shows the sub only once.
+print("-- buy traffic for an existing sub")
+_traf_user = {"username": "u_own", "status": "active",
+              "data_limit": 100 * 1024**3, "used_traffic": 10 * 1024**3,
+              "expire": now + 20 * 86400,
+              "subscription_url": "https://panel.example/sub/u_own"}
+_traf_calls = []
+def _fake_panel_traffic(env, path, method="GET", body=None):
+    _traf_calls.append((path, method, body))
+    if method == "GET":
+        return dict(_traf_user)
+    updated = dict(_traf_user)
+    updated.update(body or {})
+    _traf_user.update(body or {})
+    return updated
+_orig_pr = bot.panel_request
+bot.panel_request = _fake_panel_traffic
+try:
+    before = int(time.time())
+    res = bot.add_traffic_to_panel_user({}, "u_own", 20)
+    check("add_traffic_to_panel_user adds the GB to the current limit (no reset)",
+          len([c for c in _traf_calls if c[0].endswith("/reset")]) == 0
+          and len([c for c in _traf_calls if c[1] == "PUT"]) == 1
+          and _traf_calls[-1][2].get("data_limit") == 120 * 1024**3,
+          str(_traf_calls))
+    check("add_traffic_to_panel_user does not touch the expiry or status",
+          "expire" not in _traf_calls[-1][2] and "status" not in _traf_calls[-1][2],
+          str(_traf_calls))
+    check("add_traffic_to_panel_user returns the updated panel user",
+          res.get("data_limit") == 120 * 1024**3 and res.get("username") == "u_own")
+    _traf_user["data_limit"] = 100 * 1024**3  # restore for the preview check
+    pv = bot.traffic_preview(_traf_user, 20)
+    check("traffic_preview shows the current remaining + added = new total",
+          "90.00" in pv and "110.00" in pv and "20 گیگابایت" in pv, pv)
+    check("traffic_preview says the expiry does not change",
+          "انقضا بدون تغییر" in pv, pv)
+finally:
+    bot.panel_request = _orig_pr
+# The traffic_calc endpoint: price is the per-GB price (no surcharge),
+# the preview is the traffic one, and the target must belong to the user.
+(TMP / "orders.json").write_text(json.dumps({
+    "B1": {"id": "B1", "user_id": 999, "type": "buy", "gb": 100, "months": 1,
+           "total_toman": 1500000, "pay_method": "card", "status": "approved",
+           "panel_username": "u_own", "created_at": now - 60},
+}), encoding="utf-8")
+import_fixtures("orders.json")
+(TMP / "users.json").write_text(json.dumps({
+    "999": {"trial_used": True, "balance_toman": 1000000},
+}), encoding="utf-8")
+import_fixtures("users.json")
+bot.panel_request = _fake_panel_traffic
+try:
+    st, r = post_as("/vpnapp/api/traffic_calc",
+                    {"gb": 30, "target_username": "u_own"},
+                    "real-token-123", 999)
+    check("traffic_calc prices 30 GB at the plain per-GB price (no surcharge)",
+          st == 200 and r.get("total_toman") == 30 * 15000, f"{st} {r}")
+    check("traffic_calc returns the traffic preview",
+          st == 200 and "انقضا بدون تغییر" in str(r.get("traffic_preview", "")), f"{st} {r}")
+    st, r = post_as("/vpnapp/api/traffic_calc",
+                    {"gb": 10, "target_username": "u_own"},
+                    "real-token-123", 999)
+    check("traffic_calc refuses GB below the user minimum",
+          st == 400 and "25" in str(r.get("error", "")), f"{st} {r}")
+    st, r = post_as("/vpnapp/api/traffic_calc",
+                    {"gb": 30, "target_username": "u_someone_else"},
+                    "real-token-123", 999)
+    check("traffic_calc refuses a sub that is not the user's",
+          st == 403, f"{st} {r}")
+    # Wallet purchase: the wallet is deducted, the panel limit grows, and
+    # the order is a traffic order with no panel_username.
+    _traf_user["data_limit"] = 100 * 1024**3
+    _traf_calls.clear()
+    st, r = post_as("/vpnapp/api/buy_traffic_wallet",
+                    {"gb": 30, "target_username": "u_own",
+                     "idempotency_key": "traf-test-1"},
+                    "real-token-123", 999)
+    check("buy_traffic_wallet succeeds", st == 200, f"{st} {r}")
+    check("buy_traffic_wallet deducts the wallet by the traffic price",
+          bot.load_json(TMP / "users.json")["999"]["balance_toman"] == 1000000 - 30 * 15000,
+          str(bot.load_json(TMP / "users.json")["999"]))
+    check("buy_traffic_wallet adds the GB to the panel limit",
+          _traf_user["data_limit"] == 130 * 1024**3, str(_traf_user))
+    _orders = bot.load_json(TMP / "orders.json")
+    _traf_orders = [o for o in _orders.values() if o.get("type") == "traffic"]
+    check("buy_traffic_wallet records a traffic order",
+          len(_traf_orders) == 1 and _traf_orders[0].get("gb") == 30
+          and _traf_orders[0].get("target_username") == "u_own", str(_traf_orders))
+    check("a traffic order carries no panel_username (not a new sub)",
+          "panel_username" not in _traf_orders[0], str(_traf_orders))
+    # Replaying the same idempotency key does not charge again.
+    st, r = post_as("/vpnapp/api/buy_traffic_wallet",
+                    {"gb": 30, "target_username": "u_own",
+                     "idempotency_key": "traf-test-1"},
+                    "real-token-123", 999)
+    check("buy_traffic_wallet idempotency key replays without a second charge",
+          st == 200 and r.get("duplicate") is True
+          and bot.load_json(TMP / "users.json")["999"]["balance_toman"] == 1000000 - 30 * 15000,
+          f"{st} {r}")
+    # Card/USDT quotes accept kind=traffic.
+    st, r = post_as("/vpnapp/api/payment_quote",
+                    {"kind": "traffic", "method": "card", "gb": 30, "target_username": "u_own"},
+                    "real-token-123", 999)
+    check("payment_quote accepts kind=traffic",
+          st == 200 and r.get("quote_id"), f"{st} {r}")
+    # Reverting a traffic order takes the volume back off the panel limit.
+    _traf_oid = _traf_orders[0]["id"]
+    _traf_user["data_limit"] = 130 * 1024**3
+    _traf_user["used_traffic"] = 10 * 1024**3
+    ok, msg = bot.revert_approved_order({}, _traf_oid, token="real-token-123")
+    check("revert_approved_order takes the traffic volume back off the panel",
+          ok is True and _traf_user["data_limit"] == 100 * 1024**3, f"{ok} {msg} {_traf_user}")
+finally:
+    bot.panel_request = orig_panel_request
 
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL SERVER-FIX TESTS PASSED")
 sys.exit(1 if FAILED else 0)

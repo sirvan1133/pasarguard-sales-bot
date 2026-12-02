@@ -1434,7 +1434,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if blk_p and path not in ("/vpnapp/api/tickets", "/vpnapp/api/tickets/reply"):
                 return self._send_json(403, {"error": "⛔ حساب شما مسدود شده است. برای رفع محدودیت به پشتیبانی تیکت ارسال کنید."})
 
-        if not is_demo and path in ("/vpnapp/api/buy_wallet", "/vpnapp/api/trial", "/vpnapp/api/create_order"):
+        if not is_demo and path in ("/vpnapp/api/buy_wallet", "/vpnapp/api/buy_traffic_wallet", "/vpnapp/api/trial", "/vpnapp/api/create_order"):
             if uid not in bot.get_admin_ids(env) and bot.get_settings(env).get("maintenance_mode"):
                 return self._send_json(503, {"error": "فروش موقتاً غیرفعال است"})
             if not bot.check_force_join(token, env, uid, uid, notify=False):
@@ -2006,7 +2006,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(200, {"message": "🔄 آپدیت از گیت‌هاب انجام شد و سرویس‌ها در حال ری‌استارت هستند"})
             return self._send_json(404, {"error": "Not found"})
 
-        if is_demo and path in ("/vpnapp/api/payment_quote", "/vpnapp/api/buy_wallet", "/vpnapp/api/submit_receipt", "/vpnapp/api/trial", "/vpnapp/api/transfer", "/vpnapp/api/topup_submit",
+        if is_demo and path in ("/vpnapp/api/payment_quote", "/vpnapp/api/buy_wallet", "/vpnapp/api/buy_traffic_wallet", "/vpnapp/api/submit_receipt", "/vpnapp/api/trial", "/vpnapp/api/transfer", "/vpnapp/api/topup_submit",
                                "/vpnapp/api/create_order", "/vpnapp/api/sub_revoke",
                                "/vpnapp/api/subscription_alias", "/vpnapp/api/default_purchase_alias",
                                "/vpnapp/api/tickets", "/vpnapp/api/tickets/reply",
@@ -2118,6 +2118,46 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         panel_user, gb, months, breakdown=True)
                 except Exception:
                     p["renewal_preview"] = "اطلاعات فعلی اشتراک در دسترس نیست."
+            return self._send_json(200, p)
+
+        if path == "/vpnapp/api/traffic_calc":
+            # Price a traffic top-up: extra GB added to an existing sub.
+            # No duration (no surcharge, no renew discount): priced as a
+            # 1-month volume purchase. The expiry never changes.
+            gb = max(1, min(5000, int(body.get("gb") or 30)))
+            ok_lim, msg_lim = bot.check_reseller_gb_limit(env, uid, gb)
+            if not ok_lim:
+                return self._send_json(400, {"error": msg_lim})
+            link = str(body.get("renew_link") or "").strip()
+            target = str(body.get("target_username") or "").strip()
+            panel_user = None
+            try:
+                if link:
+                    panel_user, _ = bot.validate_renewal_link(env, link)
+                    target = panel_user["username"]
+                elif target and bot.can_renew_subscription(env, uid, target):
+                    panel_user = bot.panel_request(env, f"/api/user/{urllib.parse.quote(target, safe='')}")
+                else:
+                    return self._send_json(403, {"error": "اشتراک متعلق به این حساب نیست"})
+            except Exception as e:
+                if isinstance(e, ValueError) and "لینک" in str(e):
+                    return self._send_json(400, {"error": str(e)})
+                return self._send_json(403, {"error": "اشتراک متعلق به این حساب نیست"})
+            coupon = str(body.get("coupon") or "").strip().upper()
+            cpct = 0.0
+            if coupon:
+                ok_c, err_c, cpct = bot.validate_coupon(coupon, uid)
+                if not ok_c:
+                    return self._send_json(400, {"error": err_c})
+            p = bot.calc_price(gb, 1, env=env, is_renew=False, coupon_pct=cpct, user_id=uid)
+            if p["usdt_amount"] is None:
+                return self._send_json(503, {"error": "نرخ لحظه‌ای تتر در دسترس نیست؛ لطفاً دقایقی دیگر تلاش کنید"})
+            p["wallet_balance"] = bot.get_wallet_balance(uid)
+            p["target_username"] = target
+            try:
+                p["traffic_preview"] = bot.traffic_preview(panel_user, gb)
+            except Exception:
+                p["traffic_preview"] = "اطلاعات فعلی اشتراک در دسترس نیست."
             return self._send_json(200, p)
 
         if path == "/vpnapp/api/buy_wallet":
@@ -2283,12 +2323,155 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                                                "items": [{"order_id": o, "username": u, "sub_url": s} for o, u, s, _a in created_items]})
             return self._send_json(200, {"message": f"{ok_cnt} سرویس با موفقیت ساخته شد", "balance": new_bal})
 
+        if path == "/vpnapp/api/buy_traffic_wallet":
+            # Buy extra traffic for an existing sub, paid from the wallet.
+            # The GB is added to the panel limit; the expiry never changes.
+            gb = max(1, min(5000, int(body.get("gb") or 30)))
+            ok_lim, msg_lim = bot.check_reseller_gb_limit(env, uid, gb)
+            if not ok_lim:
+                return self._send_json(400, {"error": msg_lim})
+            link = str(body.get("renew_link") or "").strip()
+            target_un = str(body.get("target_username") or "").strip()
+            if link:
+                try:
+                    panel_user, _ = bot.validate_renewal_link(env, link)
+                    target_un = panel_user["username"]
+                except Exception:
+                    return self._send_json(400, {"error": "لینک فعال اشتراک این پنل را وارد کنید"})
+            elif target_un and not bot.owns_subscription(bot.load_json(bot.ORDERS_PATH), uid, target_un):
+                return self._send_json(403, {"error": "اشتراک متعلق به این حساب نیست"})
+            if not target_un:
+                return self._send_json(400, {"error": "اشتراکی برای افزودن ترافیک انتخاب نشده است"})
+            coupon = str(body.get("coupon") or "").strip().upper()
+            cpct = 0.0
+            if coupon:
+                ok_c, err_c, cpct = bot.validate_coupon(coupon, uid)
+                if not ok_c:
+                    return self._send_json(400, {"error": err_c})
+            p = bot.calc_price(gb, 1, env=env, is_renew=False, coupon_pct=cpct, user_id=uid)
+            total_cost = int(p["total_toman"])
+            idem_key = str(body.get("idempotency_key") or "").strip()
+            if idem_key and not _IDEM_KEY_RE.fullmatch(idem_key):
+                return self._send_json(400, {"error": "کلید یکتای خرید نامعتبر است"})
+            if idem_key:
+                existing = _idem_lookup(uid, idem_key)
+                if existing and existing.get("status") == "done":
+                    result = dict(existing.get("result") or {})
+                    if result.get("error"):
+                        return self._send_json(int(result.get("http") or 503), {"error": result["error"]})
+                    result["duplicate"] = True
+                    return self._send_json(200, result)
+                if existing and existing.get("status") == "processing":
+                    return self._send_json(409, {"error": "این خرید در حال پردازش است؛ چند لحظه صبر کنید و دوباره تلاش نکنید."})
+                if not _idem_claim(uid, idem_key):
+                    return self._send_json(409, {"error": "این خرید در حال پردازش است؛ چند لحظه صبر کنید و دوباره تلاش نکنید."})
+            coupon_ref = secrets.token_hex(12)
+            if not bot.reserve_coupon(coupon, uid, coupon_ref, cpct):
+                if idem_key:
+                    _idem_release(uid, idem_key)
+                return self._send_json(409, {"error": "کد تخفیف دیگر قابل استفاده نیست"})
+            oid = secrets.token_hex(4).upper()
+            ok_ded, new_bal = bot.adjust_wallet_balance(uid, -total_cost, f"خرید ترافیک {gb}GB برای {target_un} از مینی‌اپ",
+                                                       order_shares={oid: total_cost})
+            if not ok_ded:
+                bot.finish_coupon(coupon, uid, coupon_ref, used=False)
+                if idem_key:
+                    _idem_release(uid, idem_key)
+                return self._send_json(400, {"error": "موجودی کیف پول کافی نیست"})
+            upstream_rates = []
+            ok_up, err_up = bot.charge_upstream_chain(bot.DATA_DIR, gb, note=f"خرید ترافیک مینی‌اپ {uid} ({gb}GB)", rates=upstream_rates)
+            if not ok_up:
+                bot.finish_coupon(coupon, uid, coupon_ref, used=False)
+                bot.adjust_wallet_balance(uid, total_cost, "برگشت وجه خطای موجودی بالادست")
+                if idem_key:
+                    _idem_release(uid, idem_key)
+                return self._send_json(400, {"error": err_up})
+            try:
+                pu = bot.add_traffic_to_panel_user(env, target_un, gb, actor=str(u.get("username") or ""))
+                sub_url = bot.normalize_sub_url(env, pu.get("subscription_url") or "")
+                new_gb = round((pu.get("data_limit") or 0) / (1024**3), 2)
+            except Exception as e:
+                bot.refund_upstream_chain(bot.DATA_DIR, gb, note="برگشت خطای پنل", rates=upstream_rates)
+                bot.adjust_wallet_balance(uid, total_cost, "برگشت وجه خطای پنل")
+                bot.finish_coupon(coupon, uid, coupon_ref, used=False)
+                if idem_key:
+                    _idem_release(uid, idem_key)
+                return self._send_json(500, {"error": f"خطا در پنل: {e}"})
+            with bot.orders_lock:
+                orders = bot.load_json(bot.ORDERS_PATH)
+                orders[oid] = {
+                    "id": oid, "user_id": uid, "username": u.get("username", ""),
+                    "type": "traffic", "gb": gb, "months": 0,
+                    "target_username": target_un,
+                    "total_toman": total_cost, "usdt_amount": p["usdt_amount"],
+                    "pay_method": "wallet_miniapp", "status": "approved",
+                    "upstream_rates": upstream_rates, "sub_url": sub_url,
+                    "created_at": int(time.time()),
+                    "coupon_ref": coupon_ref, "coupon_code": coupon,
+                }
+                bot.save_json(bot.ORDERS_PATH, orders)
+            bot.finish_coupon(coupon, uid, coupon_ref, used=True)
+            if bot.get_reseller(uid):
+                bot.record_reseller_sale(uid, gb, count=0)
+            bot.grant_referral_reward(token, env, uid)
+            try:
+                bot.send_message(token, uid,
+                    f"✅ <b>ترافیک به اشتراک شما اضافه شد!</b>\n\n"
+                    f"🆔 نام کاربری: <code>{bot.html.escape(target_un)}</code>\n"
+                    f"📦 حجم اضافه‌شده: <b>+{gb} گیگابایت</b>\n"
+                    f"📦 حجم کل جدید: <b>{new_gb} گیگابایت</b>\n"
+                    f"📅 انقضا بدون تغییر\n\n"
+                    f"🔗 <b>لینک سابسکریپشن:</b>\n<code>{bot.html.escape(sub_url)}</code>",
+                    env=env, user_id=uid)
+            except Exception:
+                pass
+            if idem_key:
+                _idem_complete(uid, idem_key, {"message": f"{gb} گیگابایت ترافیک با موفقیت اضافه شد", "balance": new_bal,
+                                               "items": [{"order_id": oid, "username": target_un, "sub_url": sub_url}]})
+            return self._send_json(200, {"message": f"{gb} گیگابایت ترافیک با موفقیت اضافه شد", "balance": new_bal})
+
         if path == "/vpnapp/api/payment_quote":
             method = str(body.get("method") or "")
             kind = str(body.get("kind") or "")
-            if method not in ("card", "usdt") or kind not in ("buy", "topup"):
+            if method not in ("card", "usdt") or kind not in ("buy", "topup", "traffic"):
                 return self._send_json(400, {"error": "روش پرداخت یا نوع سفارش نامعتبر است"})
-            if kind == "buy":
+            if kind == "traffic":
+                # A traffic top-up: extra GB for an existing sub, no duration.
+                if uid not in bot.get_admin_ids(env) and bot.get_settings(env).get("maintenance_mode"):
+                    return self._send_json(503, {"error": "فروش موقتاً غیرفعال است"})
+                if not bot.check_force_join(token, env, uid, uid, notify=False):
+                    return self._send_json(403, {"error": "عضویت در کانال برای خرید لازم است"})
+                gb = max(1, min(5000, int(body.get("gb") or 30)))
+                target = str(body.get("target_username") or "").strip()
+                link = str(body.get("renew_link") or "").strip()
+                proof = ""
+                if link:
+                    try:
+                        panel_user, proof = bot.validate_renewal_link(env, link)
+                        target = panel_user["username"]
+                    except Exception:
+                        return self._send_json(400, {"error": "لینک معتبر اشتراک را وارد کنید"})
+                elif target and not bot.can_renew_subscription(env, uid, target):
+                    return self._send_json(403, {"error": "اشتراک متعلق به این حساب نیست"})
+                if not target:
+                    return self._send_json(400, {"error": "اشتراکی برای افزودن ترافیک انتخاب نشده است"})
+                ok_lim, msg_lim = bot.check_reseller_gb_limit(env, uid, gb)
+                if not ok_lim:
+                    return self._send_json(400, {"error": msg_lim})
+                coupon = str(body.get("coupon") or "").strip().upper()
+                pct = 0.0
+                if coupon:
+                    ok, msg, pct = bot.validate_coupon(coupon, uid)
+                    if not ok:
+                        return self._send_json(400, {"error": msg})
+                price = bot.calc_price(gb, 1, env=env, is_renew=False, coupon_pct=pct, user_id=uid)
+                amount = int(price["total_toman"])
+                rate = price["usdt_rate"]
+                if method == "usdt" and rate is None:
+                    return self._send_json(503, {"error": "نرخ لحظه‌ای تتر در دسترس نیست؛ لطفاً دقایقی دیگر تلاش کنید"})
+                extra = {"gb": gb, "months": 0, "target_username": target, "coupon": coupon,
+                         "coupon_pct": pct, "renew_link_proof": proof}
+            elif kind == "buy":
                 if uid not in bot.get_admin_ids(env) and bot.get_settings(env).get("maintenance_mode"):
                     return self._send_json(503, {"error": "فروش موقتاً غیرفعال است"})
                 if not bot.check_force_join(token, env, uid, uid, notify=False):
@@ -2447,12 +2630,13 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 proof = str(quote.get("renew_link_proof") or "")
                 if proof and not target_un:
                     target_un = str(quote.get("target_username") or "")
-            if (not quote or quote.get("paid") or quote.get("cancelled") or quote.get("kind") != "buy"
+            if (not quote or quote.get("paid") or quote.get("cancelled") or quote.get("kind") not in ("buy", "traffic")
                     or quote.get("user_id") != uid or quote.get("method") != method
                     or time.time() - quote["ts"] >= bot.PAYMENT_QUOTE_TTL
                     or (quote.get("gb"), quote.get("months"), quote.get("target_username"), quote.get("coupon"), quote.get("coupon_pct"))
                     != (gb, months, target_un, coupon, cpct)):
                 return self._send_json(409, {"error": "فاکتور معتبر نیست؛ مبلغ جدید بگیرید یا به پشتیبانی پیام بدهید"})
+            is_traffic = quote.get("kind") == "traffic"
             if target_un and not bot.can_renew_subscription(env, uid, target_un, proof):
                 link = str(body.get("renew_link") or "").strip()
                 try:
@@ -2505,7 +2689,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             "id": oid, "user_id": uid, "username": u.get("username", ""),
                             "coupon_code": coupon,
                             "coupon_pct": cpct,
-                            "type": "renew" if target_un else "buy", "target_username": target_un,
+                            "type": "traffic" if is_traffic else ("renew" if target_un else "buy"), "target_username": target_un,
                             "start_fresh": start_fresh,
                             "subscription_alias": purchase_alias,
                             "renew_link_proof": proof, "renewed_by_link": bool(proof),
@@ -2531,7 +2715,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             bot.save_json(bot.ORDERS_PATH, orders)
                         return self._send_json(409, {"error": f"پرداخت سفارش #{oid} ثبت شد و نیاز به بررسی مدیریت دارد"})
                     try:
-                        if target_un:
+                        if is_traffic:
+                            pu = bot.add_traffic_to_panel_user(env, target_un, gb, actor=str(u.get("username") or ""))
+                            uname, sub_url = target_un, bot.normalize_sub_url(env, pu.get("subscription_url") or "")
+                        elif target_un:
                             pu = bot.renew_panel_user(env, target_un, gb, months, actor=str(u.get("username") or ""))
                             uname, sub_url = target_un, bot.normalize_sub_url(env, pu.get("subscription_url") or "")
                         else:
@@ -2554,7 +2741,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         return self._send_json(500, {"error": f"تراکنش تایید شد اما خطای پنل رخ داد: {e}"})
                     with bot.orders_lock:
                         orders = bot.load_json(bot.ORDERS_PATH)
-                        orders[oid].update(status="approved", panel_username=uname, sub_url=sub_url, upstream_rates=upstream_rates)
+                        orders[oid].update(status="approved", sub_url=sub_url, upstream_rates=upstream_rates)
+                        # A traffic order is not a new subscription, so it
+                        # must not carry a panel_username (the services list
+                        # would show the same sub twice).
+                        if not is_traffic:
+                            orders[oid]["panel_username"] = uname
                         if purchase_alias:
                             orders[oid]["subscription_alias"] = uname
                         bot.save_json(bot.ORDERS_PATH, orders)
@@ -2585,7 +2777,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "username": u.get("username", ""),
                         "coupon_code": coupon,
                         "coupon_pct": cpct,
-                        "type": "renew" if target_un else "buy",
+                        "type": "traffic" if is_traffic else ("renew" if target_un else "buy"),
                         "start_fresh": start_fresh,
                         "subscription_alias": purchase_alias,
                         "target_username": target_un,
@@ -2654,7 +2846,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "username": u.get("username", ""),
                     "coupon_code": coupon,
                     "coupon_pct": cpct,
-                    "type": "renew" if target_un else "buy",
+                    "type": "traffic" if is_traffic else ("renew" if target_un else "buy"),
                     "start_fresh": start_fresh,
                     "subscription_alias": purchase_alias,
                     "target_username": target_un,

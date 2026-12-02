@@ -54,7 +54,15 @@ def opt(label, sub=''):
 
 action_body = (opt('🛒 خرید سرویس جدید', 'با حجم و مدت دلخواه')
                + opt('🔄 تمدید سرویس', 'تمدید سرویس فعلی یا با لینک')
+               + opt('📦 خرید ترافیک', 'افزودن حجم به سرویس فعلی')
                + opt('🎁 تست رایگان', 'یک گیگ، یک ساعت، رایگان'))
+traffic_body = (opt('🆔 سرویس اصلی', '📦 30 گیگ · باقی‌مانده 12 گیگ · ⏳ 1405-10-01')
+                + opt('🆔 سرویس دوم', '📦 100 گیگ · باقی‌مانده 70 گیگ · ⏳ 1405-11-01')
+                + opt('🔗 خرید ترافیک با لینک اشتراک', 'لینک را از برنامه کپی کنید'))
+trafficpay_body = ('<div class="muted" style="font-size:12.5px">📦 30 گیگ · افزودن به سرویس فعلی (انقضا بدون تغییر)</div>'
+            + opt('👛 کیف پول', 'پرداخت آنی از موجودی')
+            + opt('💳 کارت‌به‌کارت', 'واریز و ارسال رسید')
+            + opt('🪙 تتر (BEP20)', 'پرداخت با USDT'))
 gb_body = ''.join(opt(f'{g} گیگ') for g in [10, 20, 30, 50, 100, 200])
 gb_body += ('<div class="wz-custom"><label>📦 حجم دلخواه (گیگ):</label>'
             '<div class="wz-link-row"><input type="number" placeholder="مثلاً 75" />'
@@ -70,8 +78,8 @@ pay_body = ('<div class="muted" style="font-size:12.5px">📦 75 گیگ · ⏳ �
 renewinfo_body = ('<div class="stat-box wz-sub-info"><div>🆔 <bdi dir="ltr">u9</bdi></div>'
                   '<div>📦 ۷۰٫۳۵ گیگابایت باقی‌مانده از ۱۰۰ گیگابایت</div>'
                   '<div>📅 انقضا: 1405-10-11 11:06</div></div>'
-                  + opt('➕ افزودن به مانده', 'حجم جدید به ماندهٔ فعلی اضافه می‌شود')
-                  + opt('🆕 شروع از صفر', 'ماندهٔ قبلی پاک می‌شود؛ دورهٔ تازه شروع می‌شود'))
+                  '<div class="muted" style="font-size:12px">🔄 تمدید از صفر شروع می‌شود؛ ماندهٔ حجم و اعتبار قبلی به دورهٔ جدید منتقل نمی‌شود.</div>'
+                  + opt('ادامه', ''))
 
 page = f'''<!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -89,7 +97,11 @@ page = f'''<!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8">
 {wizard_state('مدت اعتبار چقدر باشد؟', '۳', months_body)}
 <h3 style="font-size:14px;margin:18px 0 10px">قدم ۴ — چطور پرداخت می‌کنید؟ (پس از انتخاب ۷۵ گیگ و ۴۵ روز)</h3>
 {wizard_state('چطور پرداخت می‌کنید؟', '۴', pay_body)}
-<h3 style="font-size:14px;margin:18px 0 10px">تمدید با لینک — اطلاعات اشتراک (پس از وارد کردن لینک؛ چون حجم مانده دارد، دو گزینه هست)</h3>
+<h3 style="font-size:14px;margin:18px 0 10px">خرید ترافیک — کدام سرویس؟ (پس از «خرید ترافیک»؛ فقط سرویس‌های فعال)</h3>
+{wizard_state('به کدام سرویس ترافیک اضافه شود؟', '۲', traffic_body)}
+<h3 style="font-size:14px;margin:18px 0 10px">خرید ترافیک — چطور پرداخت می‌کنید؟ (پس از انتخاب ۳۰ گیگ؛ بدون قدم مدت اعتبار)</h3>
+{wizard_state('چطور پرداخت می‌کنید؟', '۳', trafficpay_body)}
+<h3 style="font-size:14px;margin:18px 0 10px">تمدید با لینک — اطلاعات اشتراک (پس از وارد کردن لینک؛ تمدید از صفر است)</h3>
 {wizard_state('اطلاعات اشتراک', '۴', renewinfo_body)}
 <p class="muted" style="margin-top:16px">دکمه‌های مستقیم خانه (خرید / سرویس‌های من / تمدید) سر جایشان مانده‌اند؛
 «شروع کنید» فقط یک راه اضافه است.</p>

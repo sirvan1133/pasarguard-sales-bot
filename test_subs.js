@@ -465,6 +465,53 @@ check('custom days start at 30 (not 1)',
   'custom days are 30-720');
 check('wizard trial choice reuses claimTrial',
   html.includes("if (action === 'trial') { closeWizard(); claimTrial(); return; }"));
+check('home has a Buy Traffic button that opens the wizard to traffic',
+  html.includes('id="trafficBtn"') && html.includes('onclick="openTrafficWizard()"')
+  && html.includes('📦 خرید ترافیک — افزودن حجم به سرویس فعلی')
+  && html.includes('function openTrafficWizard()')
+  && html.includes("wzGo('traffic-pick')"),
+  'the home button must open the wizard straight into the traffic flow');
+check('shop has a traffic mode (badge + target row + start/clear functions)',
+  html.includes('id="trafficBadge"') && html.includes('خرید ترافیک')
+  && html.includes('id="trafficTargetRow"') && html.includes('id="trafficTargetName"')
+  && html.includes('id="trafficPreview"')
+  && html.includes('ترافیک به ماندهٔ فعلی اضافه می‌شود؛ انقضا بدون تغییر می‌ماند.')
+  && html.includes('function startTraffic(uname, link = \'\')')
+  && html.includes('function clearTrafficTarget(silent = false)')
+  && html.includes('id="durationCard"'),
+  'traffic mode must hide the duration card and show its own target row');
+check('wizard has a Buy Traffic action with pick and link steps',
+  html.includes("wzOpt('📦 خرید ترافیک', 'افزودن حجم به سرویس فعلی', \"wzPickAction('traffic')\")")
+  && html.includes("} else if (wz.step === 'traffic-pick') {")
+  && html.includes("} else if (wz.step === 'traffic-link') {")
+  && html.includes('function wzPickTrafficSub(username)')
+  && html.includes('function wzSubmitTrafficLink()')
+  && html.includes("wzGo('traffic-pick')"),
+  'the traffic action must offer the user\'s own active subs or a link');
+check('wizard traffic skips the months step (traffic has no duration)',
+  html.includes("wzGo(wz.action === 'traffic' ? 'pay' : 'months')")
+  && html.includes("wzGo(wz.action === 'traffic' ? 'pay' : 'months');")
+  && html.includes("wz.action === 'traffic'\n          ? `📦 ${wz.gb} گیگ · افزودن به سرویس فعلی (انقضا بدون تغییر)`"),
+  'after GB the traffic flow goes straight to pay; the pay summary must say the expiry does not change');
+check('wizard traffic checkout hands off to the shop traffic mode',
+  html.includes("if (action === 'traffic') {")
+  && html.includes('startTraffic(renewTarget, renewLink)')
+  && html.includes('traffic_calc (price for the GB alone, expiry unchanged)'),
+  'the wizard never buys traffic itself: it sets the shop traffic target and lets the shop pay');
+check('shop calcPrice uses traffic_calc in traffic mode (no duration, no qty)',
+  html.includes("const isTraffic = !!state.trafficTarget;")
+  && html.includes("p = await api('traffic_calc', 'POST', tQuote);")
+  && html.includes("if (durCard) durCard.style.display = isTraffic ? 'none' : 'block';")
+  && html.includes("p.traffic_preview"),
+  'traffic pricing is the GB alone; the duration card must hide in traffic mode');
+check('shop wallet and card/USDT pay use the traffic endpoints in traffic mode',
+  html.includes("const res = await api('buy_traffic_wallet', 'POST', { gb: state.gb, target_username: state.trafficLink ? '' : state.trafficTarget, renew_link: state.trafficLink, coupon, idempotency_key: idemKey });")
+  && html.includes("kind: 'traffic', method, gb: state.gb, months: 0,")
+  && html.includes("months: isTraffic ? 0 : state.months,"),
+  'wallet buys traffic via buy_traffic_wallet; card/USDT quote kind=traffic with months 0');
+check('each active sub has a Buy Traffic button next to Renew',
+  html.includes("onclick=\"startTraffic('${s.username}')\">📦 خرید ترافیک</button>"),
+  'the subs list must offer traffic on each active sub');
 check('wizard has a back step and a close button',
   html.includes('function wzBack()') && html.includes('onclick="closeWizard()"'));
 check('wizard choice buttons use the same font as the rest (Vazirmatn via inherit)',
@@ -479,7 +526,7 @@ const wzSrc = extract(html, "    // --- Guided \"شروع کنید\" wizard", '\
 function mkWzEl() {
   return { textContent: '', innerHTML: '', value: '', style: {}, classList: { add() {}, remove() {} } };
 }
-const wzEls = { wzTitle: mkWzEl(), wzSteps: mkWzEl(), wzBody: mkWzEl(), wzBackBtn: mkWzEl(), wizardModal: mkWzEl(), wzRenewLinkInput: mkWzEl(), wzCustomGbInput: mkWzEl(), wzCustomDaysInput: mkWzEl(), wzRenewLinkBtn: mkWzEl() };
+const wzEls = { wzTitle: mkWzEl(), wzSteps: mkWzEl(), wzBody: mkWzEl(), wzBackBtn: mkWzEl(), wizardModal: mkWzEl(), wzRenewLinkInput: mkWzEl(), wzTrafficLinkInput: mkWzEl(), wzCustomGbInput: mkWzEl(), wzCustomDaysInput: mkWzEl(), wzRenewLinkBtn: mkWzEl(), wzTrafficLinkBtn: mkWzEl() };
 const wzDocument = { getElementById(id) { return wzEls[id] || mkWzEl(); } };
 const wzState = { settings: { gb_options: [10, 30, 100], min_gb: 20 }, isReseller: false, subs: [
   { username: 'u1', alias: 'سرویس اصلی', limit_gb: 30, expire_text: '1405-10-01', status: 'active' },
@@ -502,18 +549,20 @@ const wzStubs = {
   onCustomGb: v => wzCalls.push(['onCustomGb', v]),
   selectMonth: m => wzCalls.push(['selectMonth', m]),
   startRenew: (u, l) => wzCalls.push(['startRenew', u, l]),
+  startTraffic: (u, l) => wzCalls.push(['startTraffic', u, l]),
   clearRenewTarget: () => wzCalls.push(['clearRenewTarget']),
+  clearTrafficTarget: () => wzCalls.push(['clearTrafficTarget']),
   goTab: t => wzCalls.push(['goTab', t]),
   calcPrice: async () => { wzCalls.push(['calcPrice']); },
   payWallet: () => wzCalls.push(['payWallet']),
   openPayBox: m => wzCalls.push(['openPayBox', m]),
 };
 const wzFn = new Function('document', 'state', 'ticketText', 'showToast', 'claimTrial', 'api',
-  'selectGb', 'onCustomGb', 'selectMonth', 'startRenew', 'clearRenewTarget', 'goTab', 'calcPrice',
+  'selectGb', 'onCustomGb', 'selectMonth', 'startRenew', 'startTraffic', 'clearRenewTarget', 'clearTrafficTarget', 'goTab', 'calcPrice',
   'payWallet', 'openPayBox',
-  wzSrc + '\nreturn { openWizard, closeWizard, wzGo, wzBack, wzPickAction, wzPickGb, wzPickMonths, wzPickRenewSub, wzSubmitRenewLink, wzSubmitCustomGb, wzSubmitCustomDays, wzCheckout, getWz: () => wz };');
+  wzSrc + '\nreturn { openWizard, closeWizard, wzGo, wzBack, wzPickAction, wzPickGb, wzPickMonths, wzPickRenewSub, wzPickTrafficSub, wzSubmitRenewLink, wzSubmitTrafficLink, wzSubmitCustomGb, wzSubmitCustomDays, wzCheckout, openTrafficWizard, getWz: () => wz };');
 const WZ = wzFn(wzDocument, wzState, wzStubs.ticketText, wzStubs.showToast, wzStubs.claimTrial, wzStubs.api,
-  wzStubs.selectGb, wzStubs.onCustomGb, wzStubs.selectMonth, wzStubs.startRenew, wzStubs.clearRenewTarget,
+  wzStubs.selectGb, wzStubs.onCustomGb, wzStubs.selectMonth, wzStubs.startRenew, wzStubs.startTraffic, wzStubs.clearRenewTarget, wzStubs.clearTrafficTarget,
   wzStubs.goTab, wzStubs.calcPrice, wzStubs.payWallet, wzStubs.openPayBox);
 
 WZ.openWizard();
@@ -607,6 +656,50 @@ WZ.openWizard();
 WZ.wzPickAction('trial');
 check('trial choice hands off to claimTrial',
   wzCalls.some(c => c[0] === 'claimTrial'));
+
+// Buy Traffic: pick an active sub (or a link) -> GB -> pay, no months.
+WZ.openWizard();
+WZ.wzPickAction('traffic');
+check('traffic path lists only the ACTIVE services to pick',
+  wzEls.wzTitle.textContent.includes('به کدام سرویس')
+  && wzEls.wzBody.innerHTML.includes('u1')
+  && !wzEls.wzBody.innerHTML.includes('u2')
+  && wzEls.wzBody.innerHTML.includes('خرید ترافیک با لینک اشتراک'),
+  'an expired sub cannot receive traffic (the expiry never changes)');
+WZ.wzPickTrafficSub('u1');
+check('picking a service for traffic goes to the GB step',
+  wzEls.wzTitle.textContent.includes('حجمی'));
+WZ.wzPickGb(30);
+check('traffic skips the months step and goes straight to pay',
+  wzEls.wzTitle.textContent.includes('پرداخت')
+  && wzEls.wzBody.innerHTML.includes('افزودن به سرویس فعلی (انقضا بدون تغییر)')
+  && !wzEls.wzBody.innerHTML.includes('ماهه'));
+const _trafCallsBefore = wzCalls.length;
+await WZ.wzCheckout('wallet');
+check('traffic checkout hands off to the shop traffic mode (startTraffic, no selectMonth)',
+  wzCalls.slice(_trafCallsBefore).some(c => c[0] === 'startTraffic' && c[1] === 'u1')
+  && wzCalls.slice(_trafCallsBefore).some(c => c[0] === 'calcPrice')
+  && wzCalls.slice(_trafCallsBefore).some(c => c[0] === 'payWallet')
+  && !wzCalls.slice(_trafCallsBefore).some(c => c[0] === 'selectMonth'));
+WZ.openWizard();
+WZ.wzPickAction('traffic');
+WZ.wzGo('traffic-link');
+check('traffic link step asks for the subscription link',
+  wzEls.wzTitle.textContent.includes('لینک سابسکریپشن')
+  && wzEls.wzBody.innerHTML.includes('wzTrafficLinkInput'));
+wzEls.wzTrafficLinkInput.value = 'not-a-link';
+WZ.wzSubmitTrafficLink();
+check('a bad traffic link is refused with a toast, staying on the link step',
+  wzCalls.some(c => c[0] === 'toast') && wzEls.wzTitle.textContent.includes('لینک سابسکریپشن'));
+wzEls.wzTrafficLinkInput.value = 'https://panel.example/sub/abc123';
+await WZ.wzSubmitTrafficLink();
+check('a good traffic link resolves and goes to the GB step',
+  wzEls.wzTitle.textContent.includes('حجمی')
+  && WZ.getWz().renewTarget === 'خرید ترافیک با لینک اشتراک');
+WZ.openTrafficWizard();
+check('the home traffic button opens the wizard straight into traffic-pick',
+  wzEls.wzTitle.textContent.includes('به کدام سرویس')
+  && WZ.getWz().action === 'traffic');
 
 // Custom GB + custom days (regular users only).
 WZ.openWizard();

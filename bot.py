@@ -1469,6 +1469,46 @@ class FreshRenewalNeedsReview(RuntimeError):
     pass
 
 
+def add_traffic_to_panel_user(env: dict[str, str], target_username: str, gb: int, *, actor: str = "") -> dict:
+    """Add GB to an existing panel subscription (buy-traffic). Unlike a
+    renewal, this never resets the user and never touches the expiry: the
+    purchased GB is added to the current data limit, so the remaining
+    volume grows and the expiry stays exactly as it is."""
+    if is_demo_mode(env):
+        return {
+            "username": target_username,
+            "status": "active",
+            "data_limit": gb * 1024**3,
+            "used_traffic": 0,
+            "expire": int(time.time()) + 30 * 86400,
+            "subscription_url": f"https://demo-sub.example.com/sub/{secrets.token_hex(8)}",
+        }
+    path = f"/api/user/{urllib.parse.quote(target_username, safe='')}"
+    u = panel_request(env, path)
+    new_limit = int(u.get("data_limit") or 0) + gb * 1024**3
+    return panel_request(env, path, method="PUT", body={"data_limit": new_limit})
+
+
+def traffic_preview(user: dict, gb: int) -> str:
+    """Preview of a traffic purchase: current remaining + added = new total,
+    and the expiry does not change."""
+    limit = int(user.get("data_limit") or 0)
+    remaining = max(0, limit - int(user.get("used_traffic") or 0))
+    raw = user.get("expire")
+    try:
+        expiry = int(raw) if isinstance(raw, (int, float)) else int(datetime.fromisoformat(str(raw).replace("Z", "+00:00")).timestamp())
+    except (ValueError, TypeError):
+        expiry = 0
+    now = int(time.time())
+    tz = timezone(timedelta(hours=3, minutes=30))
+    date = lambda ts: _fmt_jalali_dt(datetime.fromtimestamp(ts, tz))
+    remaining_gb = remaining / 1024**3
+    return (f"📦 حجم فعلی: {remaining_gb:.2f} گیگابایت باقی‌مانده\n"
+            f"📦 حجم اضافه‌شده: {gb} گیگابایت\n"
+            f"📦 حجم جدید کل: {remaining_gb + gb:.2f} گیگابایت\n"
+            f"📅 انقضا بدون تغییر: {date(expiry) if expiry else 'بدون تاریخ'}")
+
+
 def _apply_panel_renewal(env: dict[str, str], target_username: str, gb: int, months: int) -> dict:
     """Apply a renewal. Every renewal starts from scratch now (the "add to
     remaining" mode is gone): the panel user is reset, then given the new
@@ -2775,7 +2815,17 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
         else:
             if uname:
                 user_path = f"/api/user/{urllib.parse.quote(uname)}"
-                if is_renewal and order.get("start_fresh") is not True:
+                if otype == "traffic":
+                    # A traffic purchase only added volume (no reset, no
+                    # expiry change), so reverting it just takes that
+                    # volume back off the panel limit.
+                    pu = panel_request(env, user_path)
+                    new_limit = int(pu.get("data_limit") or 0) - gb * 1024**3
+                    if new_limit <= 0 or new_limit < int(pu.get("used_traffic") or 0):
+                        raise RuntimeError("حجم فعلی اشتراک اجازهٔ لغو خودکار این خرید ترافیک را نمی‌دهد")
+                    side_effect_started = True
+                    panel_request(env, user_path, method="PUT", body={"data_limit": new_limit})
+                elif is_renewal and order.get("start_fresh") is not True:
                     pu = panel_request(env, user_path)
                     new_limit = int(pu.get("data_limit") or 0) - gb * 1024**3
                     expire = pu.get("expire")
@@ -4334,7 +4384,21 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
         finish_coupon(coupon_code, order["user_id"], coupon_ref, used=False)
         raise RuntimeError(err_up)
     try:
-        if order.get("type") == "renew" and order.get("target_username"):
+        if order.get("type") == "traffic" and order.get("target_username"):
+            u = add_traffic_to_panel_user(env, order["target_username"], order["gb"],
+                                          actor=str(order.get("username") or order.get("tg_username") or ""))
+            full_sub = normalize_sub_url(env, u.get("subscription_url") or "")
+            uname = u["username"]
+            new_gb = round((u.get("data_limit") or 0) / (1024**3), 2)
+            caption = (
+                f"✅ <b>ترافیک به اشتراک شما اضافه شد!</b>\n\n"
+                f"🆔 نام کاربری: <code>{html.escape(uname)}</code>\n"
+                f"📦 حجم اضافه‌شده: <b>+{order['gb']} گیگابایت</b>\n"
+                f"📦 حجم کل جدید: <b>{new_gb} گیگابایت</b>\n"
+                f"📅 انقضا بدون تغییر\n\n"
+                f"🔗 <b>لینک سابسکریپشن:</b>\n<code>{html.escape(full_sub)}</code>"
+            )
+        elif order.get("type") == "renew" and order.get("target_username"):
             u = renew_panel_user(env, order["target_username"], order["gb"], order["months"],
                                  actor=str(order.get("username") or order.get("tg_username") or ""))
             full_sub = normalize_sub_url(env, u.get("subscription_url") or "")
@@ -4389,11 +4453,16 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
         orders = load_json(ORDERS_PATH)
         orders[order_id]["status"] = "approved"
         orders[order_id]["upstream_rates"] = upstream_rates
-        orders[order_id]["panel_username"] = uname
+        # A traffic order is not a new subscription: it only adds volume to
+        # an existing one, so it must not carry a panel_username, or the
+        # services list would show the same sub twice (and a trial sub
+        # could be mislabelled, since a traffic order is never a trial).
+        if order.get("type") != "traffic":
+            orders[order_id]["panel_username"] = uname
         if not target and order.get("subscription_alias"):
             orders[order_id]["subscription_alias"] = uname
         orders[order_id]["sub_url"] = full_sub
-        if target and order.get("renew_link_proof"):
+        if target and order.get("renew_link_proof") and order.get("type") != "traffic":
             orders[order_id]["renewed_by_link"] = True
         save_json(ORDERS_PATH, orders)
 

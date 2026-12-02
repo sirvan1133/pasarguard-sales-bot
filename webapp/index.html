@@ -385,6 +385,8 @@
     .trial-cta:active { transform: scale(.98); }
     /* Taken trial: disabled + faded until the next claim is allowed. */
     .trial-cta:disabled { opacity: .45; }
+    .traffic-cta { display: block; width: 100%; margin: 0 0 10px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(96,165,250,.4); background: rgba(59,130,246,.12); color: #93c5fd; font-size: 13.5px; font-weight: 700; text-align: center; cursor: pointer; }
+    .traffic-cta:active { transform: scale(.98); }
     .wizard-card { max-width: 400px; text-align: right; }
     .wizard-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 2px; }
     .wizard-title { font-size: 15px; font-weight: 800; }
@@ -755,6 +757,7 @@
       </div>
 
       <button type="button" class="btn trial-cta" id="trialBtn" onclick="claimTrial()">🎁 تست رایگان — یک گیگ، یک ساعت</button>
+      <button type="button" class="btn traffic-cta" id="trafficBtn" onclick="openTrafficWizard()">📦 خرید ترافیک — افزودن حجم به سرویس فعلی</button>
 
       <div class="stats-grid home-stats">
         <div class="stat-box" onclick="goTab('wallet')" style="cursor:pointer">
@@ -781,7 +784,7 @@
         <input id="customGb" type="number" min="1" max="5000" placeholder="مثلاً 75" oninput="onCustomGb(this.value)" />
       </div>
 
-      <div class="card">
+      <div class="card" id="durationCard">
         <div class="card-title"><span>⏳ ۲. مدت اعتبار</span></div>
         <div id="monthGrid" class="pill-grid">
           <div class="opt-pill selected" data-m="1" onclick="selectMonth(1)">۱ ماهه</div>
@@ -804,13 +807,19 @@
       </div>
 
       <div class="card">
-        <div class="card-title"><span>🧾 خلاصه سفارش</span><span id="renewBadge" class="badge b-ans" style="display:none">تمدید</span></div>
+        <div class="card-title"><span>🧾 خلاصه سفارش</span><span id="renewBadge" class="badge b-ans" style="display:none">تمدید</span><span id="trafficBadge" class="badge b-ans" style="display:none">خرید ترافیک</span></div>
         <div id="renewTargetRow" style="display:none;margin-bottom:8px">
           <span class="muted">اکانت: </span><strong id="renewTargetName"></strong>
           <div class="muted" style="font-size:12px;margin-top:6px">🔄 تمدید از صفر شروع می‌شود؛ ماندهٔ حجم و اعتبار قبلی به دورهٔ جدید منتقل نمی‌شود.</div>
           <div id="renewalPreview" class="report-stack" aria-live="polite" style="margin-top:6px"></div>
           <div id="renewLinkNote" class="muted" style="display:none;font-size:12px;margin-top:6px">تخفیف تمدید فقط برای سرویس‌هایی است که با همین حساب در همین ربات ساخته شده‌اند.</div>
           <button class="btn btn-sm" style="margin-block-start:10px;margin-inline-start:8px;color:#fda4af" onclick="clearRenewTarget()">لغو تمدید</button>
+        </div>
+        <div id="trafficTargetRow" style="display:none;margin-bottom:8px">
+          <span class="muted">اکانت: </span><strong id="trafficTargetName"></strong>
+          <div class="muted" style="font-size:12px;margin-top:6px">📦 ترافیک به ماندهٔ فعلی اضافه می‌شود؛ انقضا بدون تغییر می‌ماند.</div>
+          <div id="trafficPreview" class="report-stack" aria-live="polite" style="margin-top:6px"></div>
+          <button class="btn btn-sm" style="margin-block-start:10px;margin-inline-start:8px;color:#fda4af" onclick="clearTrafficTarget()">لغو خرید ترافیک</button>
         </div>
         <div id="purchaseAliasRow" style="margin-bottom:10px">
           <fieldset class="renew-mode" onchange="document.getElementById('purchaseAliasFields').hidden = !document.getElementById('purchaseAliasCustom').checked; closePayBox()">
@@ -1346,7 +1355,7 @@
     if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor('#000000'); tg.setBackgroundColor('#000000'); } catch(e){} }
 
     const initData = tg?.initData || '';
-    let state = { user: {}, settings: {}, payment: {}, subs: [], tickets: [], gb: 30, months: 1, renewTarget: '', activeTicketId: null, payMethod: 'card', lastPrice: { total_toman: 0, usdt_amount: 0 } };
+    let state = { user: {}, settings: {}, payment: {}, subs: [], tickets: [], gb: 30, months: 1, renewTarget: '', trafficTarget: '', trafficLink: '', activeTicketId: null, payMethod: 'card', lastPrice: { total_toman: 0, usdt_amount: 0 } };
 
     function showToast(msg) {
       const el = document.getElementById('toast');
@@ -1709,9 +1718,61 @@
       try {
         const coupon = document.getElementById('couponInput').value.trim();
         const isRen = !!state.renewTarget;
+        const isTraffic = !!state.trafficTarget;
         const qWrap = document.getElementById('shopQtyWrap');
-        if (qWrap) qWrap.style.display = isRen ? 'none' : 'block';
-        const qty = isRen ? 1 : Math.max(1, Math.min(20, parseInt(state.qty || 1)));
+        if (qWrap) qWrap.style.display = (isRen || isTraffic) ? 'none' : 'block';
+        const durCard = document.getElementById('durationCard');
+        if (durCard) durCard.style.display = isTraffic ? 'none' : 'block';
+        const qty = (isRen || isTraffic) ? 1 : Math.max(1, Math.min(20, parseInt(state.qty || 1)));
+        // Traffic has no duration and no quantity: the price is for the GB
+        // alone, and the preview shows the added volume (expiry unchanged).
+        if (isTraffic) {
+          const tQuote = { gb: state.gb, coupon,
+            target_username: state.trafficLink ? '' : state.trafficTarget,
+            renew_link: state.trafficLink };
+          let p;
+          try {
+            p = await api('traffic_calc', 'POST', tQuote);
+          } catch (error) {
+            if (!(error instanceof TypeError) || request !== priceRequest) throw error;
+            await new Promise(resolve => setTimeout(resolve, 450));
+            if (request !== priceRequest) return;
+            p = await api('traffic_calc', 'POST', tQuote);
+          }
+          if (request !== priceRequest) return;
+          state.lastPrice = p;
+          const preview = document.getElementById('trafficPreview');
+          preview.replaceChildren();
+          const lines = (p.traffic_preview || '').split('\n').filter(Boolean);
+          for (const [index, line] of lines.entries()) {
+            const color = lines.length === 1 ? 'report-branch' : (index === 0 ? 'report-ref' : 'report-money');
+            appendReportText(preview, 'div', line, 'stat-box report-entry ' + color);
+          }
+          document.getElementById('priceTmn').innerText = `${p.total_toman.toLocaleString()} تومان`;
+          const dRow = document.getElementById('priceDiscountRow');
+          if (dRow) {
+            if (p.total_discount_pct > 0 && p.raw_total_toman > p.total_toman) {
+              const parts = [];
+              if (p.global_discount_pct > 0) parts.push(`کمپین ${p.global_discount_pct}٪`);
+              if (p.coupon_pct > 0) parts.push(`کد ${p.coupon_pct}٪`);
+              document.getElementById('priceDiscLbl').innerText = `🎁 تخفیف (${parts.join(' + ') || p.total_discount_pct + '٪'}):`;
+              document.getElementById('priceRaw').innerText = `${p.raw_total_toman.toLocaleString()} ت`;
+              document.getElementById('priceDiscVal').innerHTML = `<span dir="ltr">-${(p.raw_total_toman - p.total_toman).toLocaleString()}</span> ت`;
+              dRow.style.display = 'flex';
+            } else {
+              dRow.style.display = 'none';
+            }
+          }
+          document.getElementById('priceUsdt').innerText = `${p.usdt_amount} USDT`;
+          const rEl = document.getElementById('priceUsdtRate');
+          if (rEl && p.usdt_rate) rEl.innerText = `💵 نرخ لحظه‌ای تتر: ${Number(p.usdt_rate).toLocaleString()} تومان (بروزرسانی خودکار از بازار)`;
+          const durationFee = document.getElementById('priceDurationFee');
+          durationFee.style.display = 'none';
+          const shortage = Math.max(0, Number(p.total_toman) - Number(p.wallet_balance ?? state.user.balance));
+          walletShortage = shortage;
+          btnW.disabled = walletPurchasePending;
+          return;
+        }
         const quote = { gb: state.gb, months: state.months, is_renew: isRen, coupon, qty,
           start_fresh: isRen,
           renew_link: state.renewLink, target_username: state.renewLink ? '' : state.renewTarget };
@@ -1827,8 +1888,16 @@
       button.disabled = true;
       try {
         const coupon = document.getElementById('couponInput').value.trim();
-        const qty = state.renewTarget ? 1 : Math.max(1, Math.min(20, parseInt(state.qty || 1)));
         const idemKey = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('k-' + Date.now() + '-' + Math.random().toString(36).slice(2));
+        if (state.trafficTarget) {
+          const res = await api('buy_traffic_wallet', 'POST', { gb: state.gb, target_username: state.trafficLink ? '' : state.trafficTarget, renew_link: state.trafficLink, coupon, idempotency_key: idemKey });
+          showToast('✅ ' + res.message);
+          clearTrafficTarget();
+          await loadBootstrap();
+          goTab('subs');
+          return;
+        }
+        const qty = state.renewTarget ? 1 : Math.max(1, Math.min(20, parseInt(state.qty || 1)));
         const res = await api('buy_wallet', 'POST', { gb: state.gb, months: state.months, target_username: state.renewLink ? '' : state.renewTarget, renew_link: state.renewLink, coupon, qty, subscription_alias: purchaseAliasValue(), start_fresh: !!state.renewTarget, idempotency_key: idemKey });
         showToast('✅ ' + res.message);
         selectQty(1);
@@ -1855,12 +1924,19 @@
       state.purchaseQuote = null;
       let quote;
       try {
-        quote = await api('payment_quote', 'POST', {
-          kind: 'buy', method, gb: state.gb, months: state.months,
-          subscription_alias: purchaseAliasValue(),
-          start_fresh: !!state.renewTarget,
-          target_username: state.renewLink ? '' : state.renewTarget, renew_link: state.renewLink, coupon,
-        });
+        if (state.trafficTarget) {
+          quote = await api('payment_quote', 'POST', {
+            kind: 'traffic', method, gb: state.gb, months: 0,
+            target_username: state.trafficLink ? '' : state.trafficTarget, renew_link: state.trafficLink, coupon,
+          });
+        } else {
+          quote = await api('payment_quote', 'POST', {
+            kind: 'buy', method, gb: state.gb, months: state.months,
+            subscription_alias: purchaseAliasValue(),
+            start_fresh: !!state.renewTarget,
+            target_username: state.renewLink ? '' : state.renewTarget, renew_link: state.renewLink, coupon,
+          });
+        }
       } catch (error) {
         showToast(error.message);
         return;
@@ -2070,17 +2146,19 @@
           photo_b64 = await readFileAsDataUrl(file);
         }
         const coupon = document.getElementById('couponInput').value.trim();
+        const isTraffic = !!state.trafficTarget;
         const res = await api('submit_receipt', 'POST', {
-          gb: state.gb, months: state.months, target_username: state.renewLink ? '' : state.renewTarget,
+          gb: state.gb, months: isTraffic ? 0 : state.months,
+          target_username: isTraffic ? (state.trafficLink ? '' : state.trafficTarget) : (state.renewLink ? '' : state.renewTarget),
           coupon, method: state.payMethod, note, photo_b64,
-          quote_id: state.purchaseQuote, renew_link: state.renewLink
+          quote_id: state.purchaseQuote, renew_link: isTraffic ? state.trafficLink : state.renewLink
         });
         document.getElementById('receiptNote').value = '';
         if (fileInput) fileInput.value = '';
         closePayBox();
         showToast('✅ ' + res.message);
         if (res.auto_approved) {
-          clearRenewTarget();
+          if (isTraffic) clearTrafficTarget(); else clearRenewTarget();
           await loadBootstrap();
           goTab('subs');
         }
@@ -2441,6 +2519,7 @@
             <div class="btn-row" style="margin-top:8px">
               <button class="btn btn-sm btn-primary" onclick="openQr(${index})" ${s.sub_url ? '' : 'disabled'}>📱 QR و لینک</button>
               <button class="btn btn-sm" onclick="startRenew('${s.username}')">🔄 تمدید</button>
+              <button class="btn btn-sm" onclick="startTraffic('${s.username}')">📦 خرید ترافیک</button>
               <button class="btn btn-sm" type="button" onclick="editSubscriptionAlias(${index})">✏️ نام دلخواه</button>
               <button class="btn btn-sm" onclick="revokeSub('${s.username}')">🔑 تغییر ساب</button>
               ${state.isReseller && Number(s.used_gb || 0) <= 1 && !s.is_trial ? `<button class="btn btn-danger btn-sm" onclick="deleteResellerSub('${s.username}')">🗑 حذف و برگشت وجه</button>` : ''}
@@ -2495,6 +2574,7 @@
       const linkedSub = state.subs.find(sub => sub.username === uname && sub.renewed_by_link);
       if (linkedSub) link = linkedSub.sub_url;
       closePayBox();
+      clearTrafficTarget(true);
       state.renewLink = link;
       state.renewTarget = uname;
       document.getElementById('renewLinkNote').style.display = link ? 'block' : 'none';
@@ -2512,6 +2592,28 @@
       document.getElementById('renewTargetRow').style.display = 'none';
       document.getElementById('purchaseAliasRow').style.display = 'block';
       calcPrice();
+    }
+    function startTraffic(uname, link = '') {
+      document.getElementById('trafficPreview').textContent = '';
+      const linkedSub = state.subs.find(sub => sub.username === uname && sub.renewed_by_link);
+      if (linkedSub) link = linkedSub.sub_url;
+      closePayBox();
+      clearRenewTarget();
+      state.trafficLink = link;
+      state.trafficTarget = uname;
+      document.getElementById('trafficBadge').style.display = 'inline-block';
+      document.getElementById('trafficTargetRow').style.display = 'block';
+      document.getElementById('purchaseAliasRow').style.display = 'none';
+      document.getElementById('trafficTargetName').innerText = uname;
+      goTab('shop'); calcPrice();
+    }
+    function clearTrafficTarget(silent = false) {
+      state.trafficLink = '';
+      state.trafficTarget = '';
+      document.getElementById('trafficBadge').style.display = 'none';
+      document.getElementById('trafficTargetRow').style.display = 'none';
+      document.getElementById('purchaseAliasRow').style.display = 'block';
+      if (!silent) calcPrice();
     }
 
     function openQr(index) {
@@ -2595,6 +2697,7 @@
         body.innerHTML =
           wzOpt('🛒 خرید سرویس جدید', 'با حجم و مدت دلخواه', "wzPickAction('buy')") +
           wzOpt('🔄 تمدید سرویس', 'تمدید سرویس فعلی یا با لینک', "wzPickAction('renew')") +
+          wzOpt('📦 خرید ترافیک', 'افزودن حجم به سرویس فعلی', "wzPickAction('traffic')") +
           wzOpt('🎁 تست رایگان', 'یک گیگ، یک ساعت، رایگان', "wzPickAction('trial')");
       } else if (wz.step === 'gb') {
         title.textContent = 'چه حجمی می‌خواهید؟';
@@ -2624,9 +2727,11 @@
         body.innerHTML = html;
       } else if (wz.step === 'pay') {
         title.textContent = 'چطور پرداخت می‌کنید؟';
-        const durTxt = wz.days ? `${wz.days.toLocaleString('fa-IR')} روز` : `${wz.months.toLocaleString('fa-IR')} ماه`;
+        const summary = wz.action === 'traffic'
+          ? `📦 ${wz.gb} گیگ · افزودن به سرویس فعلی (انقضا بدون تغییر)`
+          : `<div class="muted" style="font-size:12.5px">📦 ${wz.gb} گیگ · ⏳ ${wz.days ? `${wz.days.toLocaleString('fa-IR')} روز` : `${wz.months.toLocaleString('fa-IR')} ماه`}</div>`;
         body.innerHTML =
-          `<div class="muted" style="font-size:12.5px">📦 ${wz.gb} گیگ · ⏳ ${durTxt}</div>` +
+          (wz.action === 'traffic' ? `<div class="muted" style="font-size:12.5px">${summary}</div>` : summary) +
           wzOpt('👛 کیف پول', 'پرداخت آنی از موجودی', "wzCheckout('wallet')") +
           wzOpt('💳 کارت‌به‌کارت', 'واریز و ارسال رسید', "wzCheckout('card')") +
           wzOpt('🪙 تتر (BEP20)', 'پرداخت با USDT', "wzCheckout('usdt')");
@@ -2675,21 +2780,43 @@
           `<div class="muted" style="font-size:12px">🔄 تمدید از صفر شروع می‌شود؛ ماندهٔ حجم و اعتبار قبلی به دورهٔ جدید منتقل نمی‌شود.</div>`;
         html += wzOpt('ادامه', '', "wzGo('gb')");
         body.innerHTML = html;
+      } else if (wz.step === 'traffic-pick') {
+        title.textContent = 'به کدام سرویس ترافیک اضافه شود؟';
+        const subs = (state.subs || []).filter(s => s.username && s.status === 'active');
+        let html = '';
+        if (!subs.length) {
+          html += '<div class="muted" style="font-size:12.5px">سرویس فعالی ندارید؛ می‌توانید با لینک ترافیک بخرید یا سرویس تازه بخرید.</div>';
+        }
+        html += subs.map(s => {
+          const name = ticketText(s.alias || s.username);
+          const sub = `📦 ${s.limit_gb || '∞'} گیگ · باقی‌مانده ${s.rem_gb ?? '-'} گیگ · ⏳ ${s.expire_text || '-'}`;
+          return wzOpt(`🆔 ${name}`, sub, `wzPickTrafficSub('${s.username}')`);
+        }).join('');
+        html += wzOpt('🔗 خرید ترافیک با لینک اشتراک', 'لینک را از برنامه کپی کنید', "wzGo('traffic-link')");
+        if (!subs.length) {
+          html += wzOpt('🛒 خرید سرویس جدید', '', "wzPickAction('buy')");
+        }
+        body.innerHTML = html;
+      } else if (wz.step === 'traffic-link') {
+        title.textContent = 'لینک سابسکریپشن را وارد کنید';
+        body.innerHTML = `<div class="muted" style="font-size:12.5px">لینک را از برنامه (Hiddify یا V2RayNG ← اشتراک‌ها ← کپی لینک) بگیرید و اینجا بچسبانید. ترافیک به همان سرویس اضافه می‌شود و انقضایش تغییر نمی‌کند.</div>
+          <div class="wz-link-row"><input id="wzTrafficLinkInput" type="url" dir="ltr" placeholder="https://.../sub/..." autocomplete="off" />
+          <button type="button" class="btn btn-primary" id="wzTrafficLinkBtn" onclick="wzSubmitTrafficLink()">ادامه</button></div>`;
       }
     }
     function wzPickAction(action) {
       wz.action = action;
       if (action === 'trial') { closeWizard(); claimTrial(); return; }
-      wzGo(action === 'renew' ? 'renew-pick' : 'gb');
+      wzGo(action === 'renew' ? 'renew-pick' : (action === 'traffic' ? 'traffic-pick' : 'gb'));
     }
-    function wzPickGb(g) { wz.gb = g; wz.gbCustom = false; wzGo('months'); }
+    function wzPickGb(g) { wz.gb = g; wz.gbCustom = false; wzGo(wz.action === 'traffic' ? 'pay' : 'months'); }
     function wzPickMonths(m) { wz.months = m; wz.days = 0; wzGo('pay'); }
     function wzSubmitCustomGb() {
       const n = parseInt((document.getElementById('wzCustomGbInput')?.value || '').trim(), 10);
       const minGb = Math.max(1, parseInt(state.settings.min_gb) || 1);
       if (!n || n < minGb || n > 5000) { showToast(`حجم دلخواه باید بین ${minGb} تا ۵۰۰۰ گیگ باشد.`); return; }
       wz.gb = n; wz.gbCustom = true;
-      wzGo('months');
+      wzGo(wz.action === 'traffic' ? 'pay' : 'months');
     }
     function wzSubmitCustomDays() {
       const d = parseInt((document.getElementById('wzCustomDaysInput')?.value || '').trim(), 10);
@@ -2703,6 +2830,34 @@
     function wzPickRenewSub(username) {
       wz.renewTarget = username; wz.renewLink = '';
       wzGo('gb');
+    }
+    function wzPickTrafficSub(username) {
+      wz.renewTarget = username; wz.renewLink = '';
+      wzGo('gb');
+    }
+    async function wzSubmitTrafficLink() {
+      const value = (document.getElementById('wzTrafficLinkInput')?.value || '').trim();
+      if (!/^https?:\/\//i.test(value)) { showToast('لینک کامل سابسکریپشن را وارد کنید.'); return; }
+      // Resolve the link first so a bad link stays here with the server's
+      // error instead of sending the user on to GB blind.
+      const btn = document.getElementById('wzTrafficLinkBtn');
+      if (btn) btn.disabled = true;
+      try {
+        const info = await api('renew_resolve', 'POST', { link: value });
+        wz.renewTarget = 'خرید ترافیک با لینک اشتراک';
+        wz.renewLink = value;
+        wz.renewInfo = info;
+        wzGo('gb');
+      } catch (e) {
+        showToast('❌ ' + e.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+    function openTrafficWizard() {
+      openWizard();
+      wz.action = 'traffic';
+      wzGo('traffic-pick');
     }
     async function wzSubmitRenewLink() {
       const value = (document.getElementById('wzRenewLinkInput')?.value || '').trim();
@@ -2734,13 +2889,19 @@
         // goes through selectMonth as-is — no pill matches, which is
         // correct for a custom duration.
         const setGb = () => { if (gbCustom) onCustomGb(String(gb)); else selectGb(gb); };
-        if (action === 'renew') {
+        if (action === 'traffic') {
+          setGb();
+          startTraffic(renewTarget, renewLink);
+          // Traffic has no duration: the awaited calcPrice below calls
+          // traffic_calc (price for the GB alone, expiry unchanged).
+        } else if (action === 'renew') {
           setGb(); selectMonth(months);
           startRenew(renewTarget, renewLink);
           // Renewals always start from scratch now (no mode choice);
           // the awaited calcPrice below sends start_fresh for the renew.
         } else {
           if (state.renewTarget) clearRenewTarget();
+          if (state.trafficTarget) clearTrafficTarget();
           setGb(); selectMonth(months);
           goTab('shop');
         }
