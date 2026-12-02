@@ -516,9 +516,13 @@ wzEls.wzRenewLinkInput.value = 'https://panel.example/sub/abc123';
 await WZ.wzSubmitRenewLink();
 check('a good link resolves and shows the sub info step (not GB yet)',
   wzEls.wzTitle.textContent.includes('اطلاعات اشتراک')
-  && wzEls.wzBody.innerHTML.includes('u9')
+  && wzEls.wzBody.innerHTML.includes('<bdi dir="ltr">u9</bdi>')
   && wzEls.wzBody.innerHTML.includes('۷۰٫۳۵')
   && wzEls.wzBody.innerHTML.includes('1405-10-11'));
+check('the sub info card is full-width and right-aligned, with the Latin username isolated',
+  html.includes('.wz-sub-info { width: 100%; box-sizing: border-box; text-align: right;')
+  && wzEls.wzBody.innerHTML.includes('class="stat-box wz-sub-info"'),
+  'the username line used to flip to LTR (🆔 on the wrong side) and the card looked left-aligned');
 check('when the sub has volume left, the info step offers add-to-remaining and start-from-zero',
   wzEls.wzBody.innerHTML.includes('افزودن به مانده') && wzEls.wzBody.innerHTML.includes('شروع از صفر'));
 WZ.wzPickRenewMode(true);

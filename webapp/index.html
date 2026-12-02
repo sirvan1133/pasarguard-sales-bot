@@ -392,6 +392,11 @@
     .wizard-title { font-size: 15px; font-weight: 800; }
     .wizard-steps { font-size: 11px; margin-bottom: 12px; }
     .wizard-body { display: grid; gap: 8px; }
+    /* Renew-info card: full-width, right-aligned rows. The username is
+       Latin, so it is isolated in a <bdi> (see wzRender) — otherwise the
+       first line flips to LTR and the card looks left-aligned. */
+    .wz-sub-info { width: 100%; box-sizing: border-box; text-align: right; font-size: 12.5px; line-height: 1.9; }
+    .wz-sub-info > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .wz-opt {
       width: 100%; text-align: right; padding: 12px 14px; font-size: 14px;
       font-family: inherit; background: rgba(255,255,255,.05); border: 1px solid var(--card-border);
@@ -2644,7 +2649,14 @@
           ? `${Number(info.remaining_gb).toLocaleString('fa-IR')} گیگابایت باقی‌مانده از ${Number(info.limit_gb).toLocaleString('fa-IR')} گیگابایت`
           : 'حجم نامحدود';
         const expTxt = info.expire_text || 'بدون تاریخ انقضا';
-        let html = `<div class="stat-box" style="white-space:pre-line;text-align:start;font-size:12.5px;line-height:1.9">🆔 ${ticketText(info.username || '')}\n📦 ${remTxt}\n📅 انقضا: ${expTxt}</div>`;
+        // One row per line, right-aligned like the rest of the wizard.
+        // The username is Latin, so it rides in a <bdi>: without the
+        // isolation the whole first line flips to LTR and the card looks
+        // left-aligned (the 🆔 ends up on the wrong side).
+        let html = `<div class="stat-box wz-sub-info">` +
+          `<div>🆔 <bdi dir="ltr">${ticketText(info.username || '')}</bdi></div>` +
+          `<div>📦 ${remTxt}</div>` +
+          `<div>📅 انقضا: ${expTxt}</div></div>`;
         if (info.has_remaining) {
           html += wzOpt('➕ افزودن به مانده', 'حجم جدید به ماندهٔ فعلی اضافه می‌شود', "wzPickRenewMode(false)") +
                   wzOpt('🆕 شروع از صفر', 'ماندهٔ قبلی پاک می‌شود؛ دورهٔ تازه شروع می‌شود', "wzPickRenewMode(true)");
