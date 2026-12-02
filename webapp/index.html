@@ -2638,7 +2638,7 @@
               <div>⏳ انقضا: <strong>${safeExpire}</strong>${s.rem_days !== null && s.rem_days !== undefined ? ` (<strong>${ticketText(s.rem_days)} روز</strong> مانده)` : ''}</div>
             </div>
             <div class="prog-wrap"><div class="prog-bar" style="width:${pct}%"></div></div>
-            <div class="btn-row" style="margin-top:8px">
+            <div class="btn-row" style="margin-top:8px;display:grid;grid-template-columns:repeat(3,1fr)">
               <button class="btn btn-sm btn-primary" data-sub-act="qr" data-sub-idx="${index}" ${s.sub_url ? '' : 'disabled'}>📱 QR و لینک</button>
               <button class="btn btn-sm" data-sub-act="renew" data-sub-user="${safeUserAttr}">🔄 تمدید</button>
               <button class="btn btn-sm" data-sub-act="traffic" data-sub-user="${safeUserAttr}">📦 خرید ترافیک</button>
