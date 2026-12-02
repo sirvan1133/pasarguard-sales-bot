@@ -2032,6 +2032,36 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     pass
             return self._send_json(200, {"message": "✅ درخواست نمایندگی شما برای مدیریت ارسال شد"})
 
+        if path == "/vpnapp/api/renew_resolve":
+            # Wizard renew-by-link: show the sub's CURRENT info (remaining
+            # volume, expiry) right after the link is entered, before the
+            # user picks GB/months. The renewal preview itself needs
+            # GB/months, so it stays with /vpnapp/api/calc.
+            link = str(body.get("link") or "").strip()
+            if not link:
+                return self._send_json(400, {"error": "لینک سابسکریپشن را وارد کنید."})
+            try:
+                panel_user, _sig = bot.validate_renewal_link(env, link)
+            except Exception as e:
+                return self._send_json(400, {"error": str(e) or "لینک سابسکریپشن معتبر نیست."})
+            limit = int(panel_user.get("data_limit") or 0)
+            used = int(panel_user.get("used_traffic") or 0)
+            remaining_gb = round(max(0, limit - used) / 1024**3, 2) if limit else 0
+            raw_exp = panel_user.get("expire")
+            try:
+                expire = int(raw_exp) if isinstance(raw_exp, (int, float)) else int(datetime.fromisoformat(str(raw_exp).replace("Z", "+00:00")).timestamp())
+            except (ValueError, TypeError):
+                expire = 0
+            return self._send_json(200, {
+                "username": str(panel_user.get("username") or ""),
+                "status": str(panel_user.get("status") or ""),
+                "limit_gb": round(limit / 1024**3, 2) if limit else 0,
+                "used_gb": round(used / 1024**3, 2),
+                "remaining_gb": remaining_gb,
+                "has_remaining": bool(limit and remaining_gb > 0),
+                "expire_text": fmt_ts(expire) if expire else "",
+            })
+
         if path == "/vpnapp/api/calc":
             gb = max(1, min(5000, int(body.get("gb") or 30)))
             months = _parse_months(body)

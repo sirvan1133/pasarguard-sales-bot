@@ -643,6 +643,28 @@ try:
           st == 200 and r.get("discount_pct") == 0, f"{st} {r}")
 finally:
     bot.panel_request = orig_panel_request
+
+# --- renew_resolve endpoint (wizard renew-by-link: sub info after the link) ---
+_orig_validate = bot.validate_renewal_link
+def _fake_validate(env, link):
+    if "bad" in link:
+        raise ValueError("لینک کامل اشتراک لازم است")
+    return ({"username": "u9", "status": "active",
+             "data_limit": 100 * 1024**3, "used_traffic": 30 * 1024**3,
+             "expire": now + 15 * 86400}, "v2:fakesig")
+bot.validate_renewal_link = _fake_validate
+try:
+    st, r = post_as("/vpnapp/api/renew_resolve", {"link": "https://panel.example/sub/abc123"},
+                    "real-token-123", 111)
+    check("renew_resolve returns the sub info (username, remaining GB, expiry)",
+          st == 200 and r.get("username") == "u9" and r.get("remaining_gb") == 70.0
+          and r.get("has_remaining") is True and r.get("expire_text"), f"{st} {r}")
+    st, r = post_as("/vpnapp/api/renew_resolve", {"link": "https://panel.example/sub/bad"},
+                    "real-token-123", 111)
+    check("renew_resolve refuses a bad link with 400",
+          st == 400 and r.get("error"), f"{st} {r}")
+finally:
+    bot.validate_renewal_link = _orig_validate
 ms_src = (HERE / "miniapp_server.py").read_text(encoding="utf-8")
 check("admin bootstrap serves pending_quotes",
       '"pending_quotes": quote_list' in ms_src)

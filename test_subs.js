@@ -360,13 +360,23 @@ check('wizard modal exists with title, step counter, body and back button',
   && html.includes('id="wzBackBtn"') && html.includes('onclick="wzBack()"'));
 check('wizard reuses the shop flow for checkout (no duplicate buy logic)',
   html.includes('function wzCheckout(method)')
-  && html.includes('const { action, gb, gbCustom, months, renewTarget, renewLink } = wz;')
+  && html.includes('const { action, gb, gbCustom, months, renewTarget, renewLink, startFresh } = wz;')
   && html.includes('if (gbCustom) onCustomGb(String(gb)); else selectGb(gb);')
   && html.includes('selectMonth(months);')
   && html.includes('startRenew(renewTarget, renewLink)')
+  && html.includes("document.getElementById('renewModeFresh').checked = !!startFresh;")
+  && html.includes("document.getElementById('renewModeAdd').checked = !startFresh;")
   && html.includes("if (method === 'wallet') payWallet();")
   && html.includes('else openPayBox(method)')
   && html.includes('await calcPrice()'));
+check('wizard renew-by-link resolves the link first and shows the sub info step',
+  html.includes("wz.renewInfo = await api('renew_resolve', 'POST', { link: value });")
+  && html.includes("wzGo('renew-info')")
+  && html.includes("} else if (wz.step === 'renew-info') {")
+  && html.includes('function wzPickRenewMode(fresh)')
+  && html.includes("if (info.has_remaining) {")
+  && html.includes('افزودن به مانده') && html.includes('شروع از صفر'),
+  'after the link is entered the wizard must show the sub info and, when it has volume left, the add-to-remaining / start-from-zero choice');
 check('wizard has custom GB and custom days inputs, regular users only',
   html.includes('id="wzCustomGbInput"') && html.includes('حجم دلخواه')
   && html.includes('id="wzCustomDaysInput"') && html.includes('روز دلخواه')
@@ -401,11 +411,14 @@ check('wizard choice buttons use the same font as the rest (Vazirmatn via inheri
   'the .wz-opt buttons had no font-family: inherit, so the browser default font showed instead of Vazirmatn');
 
 // Run the REAL wizard step flow against a fake DOM.
+// Async: the renew-link step resolves the link via the server, so the
+// flow runs inside an async IIFE and the summary waits for it.
+const wizardFlow = (async () => {
 const wzSrc = extract(html, "    // --- Guided \"شروع کنید\" wizard", '\n    async function claimTrial()', false);
 function mkWzEl() {
   return { textContent: '', innerHTML: '', value: '', style: {}, classList: { add() {}, remove() {} } };
 }
-const wzEls = { wzTitle: mkWzEl(), wzSteps: mkWzEl(), wzBody: mkWzEl(), wzBackBtn: mkWzEl(), wizardModal: mkWzEl(), wzRenewLinkInput: mkWzEl(), wzCustomGbInput: mkWzEl(), wzCustomDaysInput: mkWzEl() };
+const wzEls = { wzTitle: mkWzEl(), wzSteps: mkWzEl(), wzBody: mkWzEl(), wzBackBtn: mkWzEl(), wizardModal: mkWzEl(), wzRenewLinkInput: mkWzEl(), wzCustomGbInput: mkWzEl(), wzCustomDaysInput: mkWzEl(), wzRenewLinkBtn: mkWzEl(), renewModeFresh: mkWzEl(), renewModeAdd: mkWzEl() };
 const wzDocument = { getElementById(id) { return wzEls[id] || mkWzEl(); } };
 const wzState = { settings: { gb_options: [10, 30, 100] }, isReseller: false, subs: [
   { username: 'u1', alias: 'سرویس اصلی', limit_gb: 30, expire_text: '1405-10-01', status: 'active' },
@@ -417,6 +430,13 @@ const wzStubs = {
   ticketText: s => s,
   showToast: msg => wzCalls.push(['toast', msg]),
   claimTrial: () => wzCalls.push(['claimTrial']),
+  api: async (path, method, body) => {
+    wzCalls.push(['api', path, body]);
+    if (path === 'renew_resolve') {
+      return { username: 'u9', status: 'active', limit_gb: 100, used_gb: 29.65, remaining_gb: 70.35, has_remaining: true, expire_text: '1405-10-11 11:06' };
+    }
+    throw new Error('unexpected api call ' + path);
+  },
   selectGb: g => wzCalls.push(['selectGb', g]),
   onCustomGb: v => wzCalls.push(['onCustomGb', v]),
   selectMonth: m => wzCalls.push(['selectMonth', m]),
@@ -427,11 +447,11 @@ const wzStubs = {
   payWallet: () => wzCalls.push(['payWallet']),
   openPayBox: m => wzCalls.push(['openPayBox', m]),
 };
-const wzFn = new Function('document', 'state', 'ticketText', 'showToast', 'claimTrial',
+const wzFn = new Function('document', 'state', 'ticketText', 'showToast', 'claimTrial', 'api',
   'selectGb', 'onCustomGb', 'selectMonth', 'startRenew', 'clearRenewTarget', 'goTab', 'calcPrice',
   'payWallet', 'openPayBox',
-  wzSrc + '\nreturn { openWizard, closeWizard, wzGo, wzBack, wzPickAction, wzPickGb, wzPickMonths, wzPickRenewSub, wzSubmitRenewLink, wzSubmitCustomGb, wzSubmitCustomDays, wzCheckout, getWz: () => wz };');
-const WZ = wzFn(wzDocument, wzState, wzStubs.ticketText, wzStubs.showToast, wzStubs.claimTrial,
+  wzSrc + '\nreturn { openWizard, closeWizard, wzGo, wzBack, wzPickAction, wzPickGb, wzPickMonths, wzPickRenewSub, wzSubmitRenewLink, wzPickRenewMode, wzSubmitCustomGb, wzSubmitCustomDays, wzCheckout, getWz: () => wz };');
+const WZ = wzFn(wzDocument, wzState, wzStubs.ticketText, wzStubs.showToast, wzStubs.claimTrial, wzStubs.api,
   wzStubs.selectGb, wzStubs.onCustomGb, wzStubs.selectMonth, wzStubs.startRenew, wzStubs.clearRenewTarget,
   wzStubs.goTab, wzStubs.calcPrice, wzStubs.payWallet, wzStubs.openPayBox);
 
@@ -493,9 +513,31 @@ WZ.wzSubmitRenewLink();
 check('a bad link is refused with a toast, staying on the link step',
   wzCalls.some(c => c[0] === 'toast') && wzEls.wzTitle.textContent.includes('لینک سابسکریپشن'));
 wzEls.wzRenewLinkInput.value = 'https://panel.example/sub/abc123';
-WZ.wzSubmitRenewLink();
-check('a good link goes to the GB step',
-  wzEls.wzTitle.textContent.includes('حجمی'));
+await WZ.wzSubmitRenewLink();
+check('a good link resolves and shows the sub info step (not GB yet)',
+  wzEls.wzTitle.textContent.includes('اطلاعات اشتراک')
+  && wzEls.wzBody.innerHTML.includes('u9')
+  && wzEls.wzBody.innerHTML.includes('۷۰٫۳۵')
+  && wzEls.wzBody.innerHTML.includes('1405-10-11'));
+check('when the sub has volume left, the info step offers add-to-remaining and start-from-zero',
+  wzEls.wzBody.innerHTML.includes('افزودن به مانده') && wzEls.wzBody.innerHTML.includes('شروع از صفر'));
+WZ.wzPickRenewMode(true);
+check('picking start-from-zero goes to the GB step and remembers the choice',
+  wzEls.wzTitle.textContent.includes('حجمی') && WZ.getWz().startFresh === true);
+WZ.wzPickGb(30); WZ.wzPickMonths(1);
+WZ.wzCheckout('wallet');
+check('checkout hands the start-from-zero choice to the shop radio',
+  wzEls.renewModeFresh.checked === true && wzEls.renewModeAdd.checked === false
+  && wzCalls.some(c => c[0] === 'startRenew' && c[1] === 'تمدید با لینک اشتراک'));
+WZ.openWizard();
+WZ.wzPickAction('renew'); WZ.wzGo('renew-link');
+WZ.getWz().renewInfo = { username: 'u0', status: 'expired', limit_gb: 30, used_gb: 30, remaining_gb: 0, has_remaining: false, expire_text: '' };
+WZ.wzGo('renew-info');
+check('when the sub has no volume left, the info step shows no add/fresh choice, just Continue',
+  wzEls.wzBody.innerHTML.includes('u0')
+  && !wzEls.wzBody.innerHTML.includes('افزودن به مانده')
+  && !wzEls.wzBody.innerHTML.includes('شروع از صفر')
+  && wzEls.wzBody.innerHTML.includes('ادامه'));
 WZ.openWizard();
 WZ.wzPickAction('trial');
 check('trial choice hands off to claimTrial',
@@ -542,6 +584,7 @@ WZ.wzPickGb(30);
 check('a reseller sees no custom days input either',
   !wzEls.wzBody.innerHTML.includes('wzCustomDaysInput'));
 wzState.isReseller = false;
+})();
 
 // --- 12. Home tab is calm: receipt only when needed, slim stats, no Telegram card ---
 const homeHtml = html.slice(html.indexOf('id="page-home"'), html.indexOf('id="page-shop"'));
@@ -624,5 +667,7 @@ check('no stray content renders above the home container (QR-modal leftover)',
   !html.includes('ارسال در تلگرام') && !_wzTail.includes('<button'),
   'a leftover QR button row used to sit loose in <body> before the container and show at the top of home');
 
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+wizardFlow.then(() => {
+  console.log(`\n${pass} passed, ${fail} failed`);
+  process.exit(fail ? 1 : 0);
+}).catch(e => { console.error('wizard flow crashed:', e); process.exit(1); });

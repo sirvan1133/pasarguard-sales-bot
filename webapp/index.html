@@ -2541,16 +2541,16 @@
     // for renew, which sub or link) and hands them to the existing shop
     // flow (selectGb / selectMonth / startRenew / payWallet / openPayBox).
     // The direct home buttons stay untouched for returning users.
-    let wz = { history: [], step: '', action: '', gb: 0, gbCustom: false, months: 1, days: 0, renewTarget: '', renewLink: '' };
+    let wz = { history: [], step: '', action: '', gb: 0, gbCustom: false, months: 1, days: 0, renewTarget: '', renewLink: '', renewInfo: null, startFresh: false };
 
     function openWizard() {
-      wz = { history: [], step: '', action: '', gb: 0, gbCustom: false, months: 1, days: 0, renewTarget: '', renewLink: '' };
+      wz = { history: [], step: '', action: '', gb: 0, gbCustom: false, months: 1, days: 0, renewTarget: '', renewLink: '', renewInfo: null, startFresh: false };
       wzGo('action');
       document.getElementById('wizardModal').classList.add('show');
     }
     function closeWizard() {
       document.getElementById('wizardModal').classList.remove('show');
-      wz = { history: [], step: '', action: '', gb: 0, gbCustom: false, months: 1, days: 0, renewTarget: '', renewLink: '' };
+      wz = { history: [], step: '', action: '', gb: 0, gbCustom: false, months: 1, days: 0, renewTarget: '', renewLink: '', renewInfo: null, startFresh: false };
     }
     function wzGo(step) {
       if (wz.step) wz.history.push(wz.step);
@@ -2632,7 +2632,26 @@
         title.textContent = 'لینک سابسکریپشن را وارد کنید';
         body.innerHTML = `<div class="muted" style="font-size:12.5px">لینک را از برنامه (Hiddify یا V2RayNG ← اشتراک‌ها ← کپی لینک) بگیرید و اینجا بچسبانید.</div>
           <div class="wz-link-row"><input id="wzRenewLinkInput" type="url" dir="ltr" placeholder="https://.../sub/..." autocomplete="off" />
-          <button type="button" class="btn btn-primary" onclick="wzSubmitRenewLink()">ادامه</button></div>`;
+          <button type="button" class="btn btn-primary" id="wzRenewLinkBtn" onclick="wzSubmitRenewLink()">ادامه</button></div>`;
+      } else if (wz.step === 'renew-info') {
+        // Sub info, resolved from the link the user just entered. The
+        // renewal-type choice only appears when the sub still has volume
+        // left; otherwise the renewal just continues (the shop's default,
+        // "add to remaining", applies).
+        title.textContent = 'اطلاعات اشتراک';
+        const info = wz.renewInfo || {};
+        const remTxt = info.limit_gb
+          ? `${Number(info.remaining_gb).toLocaleString('fa-IR')} گیگابایت باقی‌مانده از ${Number(info.limit_gb).toLocaleString('fa-IR')} گیگابایت`
+          : 'حجم نامحدود';
+        const expTxt = info.expire_text || 'بدون تاریخ انقضا';
+        let html = `<div class="stat-box" style="white-space:pre-line;text-align:start;font-size:12.5px;line-height:1.9">🆔 ${ticketText(info.username || '')}\n📦 ${remTxt}\n📅 انقضا: ${expTxt}</div>`;
+        if (info.has_remaining) {
+          html += wzOpt('➕ افزودن به مانده', 'حجم جدید به ماندهٔ فعلی اضافه می‌شود', "wzPickRenewMode(false)") +
+                  wzOpt('🆕 شروع از صفر', 'ماندهٔ قبلی پاک می‌شود؛ دورهٔ تازه شروع می‌شود', "wzPickRenewMode(true)");
+        } else {
+          html += wzOpt('ادامه', '', "wzGo('gb')");
+        }
+        body.innerHTML = html;
       }
     }
     function wzPickAction(action) {
@@ -2661,16 +2680,30 @@
       wz.renewTarget = username; wz.renewLink = '';
       wzGo('gb');
     }
-    function wzSubmitRenewLink() {
+    async function wzSubmitRenewLink() {
       const value = (document.getElementById('wzRenewLinkInput')?.value || '').trim();
       if (!/^https?:\/\//i.test(value)) { showToast('لینک کامل سابسکریپشن را وارد کنید.'); return; }
-      wz.renewTarget = 'تمدید با لینک اشتراک';
-      wz.renewLink = value;
-      wzGo('gb');
+      // Resolve the link first so the next step can show the sub's current
+      // info (remaining volume, expiry). A bad link stays here with the
+      // server's error instead of sending the user on to GB blind.
+      const btn = document.getElementById('wzRenewLinkBtn');
+      if (btn) btn.disabled = true;
+      try {
+        wz.renewInfo = await api('renew_resolve', 'POST', { link: value });
+        wz.renewTarget = 'تمدید با لینک اشتراک';
+        wz.renewLink = value;
+        wz.startFresh = false;
+        wzGo('renew-info');
+      } catch (e) {
+        showToast('❌ ' + e.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
+    function wzPickRenewMode(fresh) { wz.startFresh = !!fresh; wzGo('gb'); }
     async function wzCheckout(method) {
       // Capture the choices BEFORE closeWizard() resets wz.
-      const { action, gb, gbCustom, months, renewTarget, renewLink } = wz;
+      const { action, gb, gbCustom, months, renewTarget, renewLink, startFresh } = wz;
       closeWizard();
       try {
         // A custom GB must go through onCustomGb (it fills the shop's
@@ -2682,6 +2715,14 @@
         if (action === 'renew') {
           setGb(); selectMonth(months);
           startRenew(renewTarget, renewLink);
+          // The wizard's renewal-type choice (picked on the renew-info
+          // step) overrides the shop's default "add to remaining".
+          // startRenew resets the radios to Add, so set them after it.
+          // The calcPrice inside startRenew is async and its response is
+          // discarded by the priceRequest counter once the awaited
+          // calcPrice below runs, so the user only sees the right price.
+          document.getElementById('renewModeFresh').checked = !!startFresh;
+          document.getElementById('renewModeAdd').checked = !startFresh;
         } else {
           if (state.renewTarget) clearRenewTarget();
           setGb(); selectMonth(months);
