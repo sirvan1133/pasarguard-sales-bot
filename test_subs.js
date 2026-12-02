@@ -527,5 +527,28 @@ check('a reseller sees no custom days input either',
   !wzEls.wzBody.innerHTML.includes('wzCustomDaysInput'));
 wzState.isReseller = false;
 
+// --- 12. Home tab is calm: receipt only when needed, slim stats, no Telegram card ---
+const homeHtml = html.slice(html.indexOf('id="page-home"'), html.indexOf('id="page-shop"'));
+const profileHtml = html.slice(html.indexOf('id="page-profile"'), html.indexOf('<!-- Bottom Navigation -->'));
+check('receipt card is hidden by default and only appears with open quotes',
+  homeHtml.includes('id="receiptCard" hidden')
+  && html.includes('card.hidden = button.disabled;')
+  && html.includes('// The receipt card only exists when there is something to resume;'),
+  'the receipt card must start hidden and be shown by updateReceiptAvailability');
+check('home stats are one slim row: balance + active services, no header, no action boxes',
+  homeHtml.includes('class="stats-grid home-stats"')
+  && homeHtml.includes('id="homeBal"') && homeHtml.includes('id="homeSubsCnt"')
+  && !homeHtml.includes('آمار و عملکرد شما')
+  && !homeHtml.includes('تست رایگان') && !homeHtml.includes('پشتیبانی تیکتی')
+  && html.includes('.home-stats .stat-box { padding: 8px 12px; }'),
+  'home keeps only the two status numbers, in a slim row without a section header');
+check('the Telegram menu card moved from home to the profile tab',
+  !homeHtml.includes('ربات تلگرام') && !homeHtml.includes('sendBotMenu()')
+  && profileHtml.includes('ربات تلگرام') && profileHtml.includes('sendBotMenu()'),
+  'the Telegram menu card must live on the profile tab, not home');
+check('home still has the gold Start button and the three direct tiles',
+  homeHtml.includes('start-cta') && homeHtml.includes('خرید سرویس')
+  && homeHtml.includes('سرویس‌های من') && homeHtml.includes('تمدید سرویس'));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

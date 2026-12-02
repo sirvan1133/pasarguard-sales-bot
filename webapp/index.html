@@ -156,6 +156,10 @@
     .notice-banner::after { display: none; }
 
     .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+    /* Home stats: one slim row (balance + active services only), so the
+       boxes read as a status line rather than a section of their own. */
+    .home-stats { margin-bottom: 0; }
+    .home-stats .stat-box { padding: 8px 12px; }
     .stat-box {
       background: var(--card); border: 1px solid var(--card-border);
       border-radius: 12px; padding: 10px 12px;
@@ -689,7 +693,7 @@
 
     <!-- PAGE 1: HOME -->
     <div id="page-home" class="page active">
-      <div class="card">
+      <div class="card" id="receiptCard" hidden>
         <button type="button" class="btn btn-primary" style="width:100%" id="receiptRequestsButton" disabled onclick="openReceiptRequests()">📎 ارسال رسید پرداخت (پس از واریز)</button>
         <div id="receiptRequests" class="report-stack" style="margin-top:8px" hidden>
           <div id="receiptChoices" class="report-stack" aria-live="polite"></div>
@@ -733,8 +737,7 @@
         </button>
       </div>
 
-      <div class="sec-hdr">📊 آمار و عملکرد شما</div>
-      <div class="stats-grid">
+      <div class="stats-grid home-stats">
         <div class="stat-box" onclick="goTab('wallet')" style="cursor:pointer">
           <div class="lbl">💰 موجودی کیف پول</div>
           <div class="val" id="homeBal">0 ت</div>
@@ -743,23 +746,10 @@
           <div class="lbl">🔵 سرویس‌های فعال</div>
           <div class="val" id="homeSubsCnt">0 عدد</div>
         </div>
-        <div class="stat-box" onclick="claimTrial()" style="cursor:pointer">
-          <div class="lbl">🎁 تست رایگان</div>
-          <div class="val" style="font-size:13.5px;color:#22c55e">دریافت فوری ❯</div>
-        </div>
-        <div class="stat-box" onclick="goTab('tickets')" style="cursor:pointer">
-          <div class="lbl">🎫 پشتیبانی تیکتی</div>
-          <div class="val" style="font-size:13.5px;color:#0084ff">ارسال تیکت ❯</div>
-        </div>
         <div id="homeUsersBox" class="stat-box" onclick="goTab('admin')" style="display:none;cursor:pointer;grid-column:1 / -1">
           <div class="lbl">👥 کل کاربران ربات</div>
           <div class="val" id="homeUsersCnt">0</div>
         </div>
-      </div>
-
-      <div class="card">
-        <div class="card-title"><span>💬 ربات تلگرام</span></div>
-        <button class="btn btn-primary" onclick="sendBotMenu()">💬 ارسال منوی ربات در چت</button>
       </div>
     </div>
 
@@ -1318,6 +1308,11 @@
       <div id="resellerCard" class="card">
         <div class="card-title"><span id="resCardTitle">🤝 درخواست نمایندگی</span></div>
         <div id="resCardBody" class="muted" style="line-height:1.7">در حال بارگذاری...</div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>💬 ربات تلگرام</span></div>
+        <button class="btn btn-primary" onclick="sendBotMenu()">💬 ارسال منوی ربات در چت</button>
       </div>
 
       <div class="sec-hdr">🧾 تاریخچه خرید و سفارش‌ها</div>
@@ -1936,15 +1931,22 @@
     let receiptAvailabilityRequest = 0;
     async function refreshReceiptAvailability() {
       const button = document.getElementById('receiptRequestsButton');
+      const card = document.getElementById('receiptCard');
       const request = ++receiptAvailabilityRequest;
       button.disabled = true;
       try {
         const {requests} = await api('receipt_requests', 'POST', {});
         if (request !== receiptAvailabilityRequest) return;
         button.disabled = !Array.isArray(requests) || requests.length === 0;
+        // The receipt card only exists when there is something to resume;
+        // otherwise home stays clean (no greyed-out button at the top).
+        card.hidden = button.disabled;
         if (button.disabled) document.getElementById('receiptRequests').hidden = true;
       } catch {
-        if (request === receiptAvailabilityRequest) document.getElementById('receiptRequests').hidden = true;
+        if (request === receiptAvailabilityRequest) {
+          document.getElementById('receiptRequests').hidden = true;
+          card.hidden = true;
+        }
       }
     }
 
