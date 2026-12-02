@@ -6,6 +6,9 @@ must fail as a clear ValueError (manual review) rather than a KeyError
 or TypeError that aborts the whole reversal with no recorded reason.
 """
 
+import math
+
+
 def plan_topup_recovery(amount: int, balance: int, orders: list[dict]) -> dict:
     if amount <= 0:
         raise ValueError("Rejected top-up amount must be positive")
@@ -23,21 +26,34 @@ def plan_topup_recovery(amount: int, balance: int, orders: list[dict]) -> dict:
     for order in sorted(orders, key=_seq, reverse=True):
         if not outstanding:
             break
+        is_traffic = bool(order.get("traffic"))
+        is_renewal = bool(order.get("renewal")) and not is_traffic
         try:
             price = int(order["paid"])
             gb = int(order["gb"])
-            months = int(order["months"])
+            months = float(order["months"])
         except (KeyError, TypeError, ValueError):
             raise ValueError("Invalid paid order: missing or non-numeric paid/gb/months") from None
-        if price <= 0 or gb <= 0 or months <= 0:
+        if math.isnan(months) or math.isinf(months):
+            raise ValueError("Invalid paid order: non-finite months")
+        if price <= 0 or gb <= 0 or (not is_traffic and months <= 0) or (is_traffic and months < 0):
             raise ValueError("Invalid paid order")
         covered = min(price, outstanding)
         clean = price - covered
+        if is_traffic:
+            action = "reverse_traffic"
+            rem_months = 0
+        elif is_renewal:
+            action = "reverse_renewal"
+            rem_months = int(months) if months == int(months) else months
+        else:
+            action = "disable"
+            rem_months = 0
         changes.append({
             "order_id": order["id"],
-            "action": "reverse_renewal" if order.get("renewal") else "disable",
+            "action": action,
             "removed_gb": gb,
-            "removed_months": months if order.get("renewal") else 0,
+            "removed_months": rem_months,
             "kept_gb": 0,
             # clean is the legitimately-funded share of this order (paid
             # from a different, valid top-up): it is refunded to the user

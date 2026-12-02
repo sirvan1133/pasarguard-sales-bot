@@ -190,14 +190,31 @@ class Store:
                     conn.execute(f"RELEASE {savepoint}")
                 except sqlite3.Error:
                     pass
-            self._tx_depth[tid] = depth
             raise
         else:
+            try:
+                if depth == 0:
+                    conn.execute("COMMIT")
+                else:
+                    conn.execute(f"RELEASE {savepoint}")
+            except BaseException:
+                if depth == 0:
+                    try:
+                        conn.execute("ROLLBACK")
+                    except sqlite3.Error:
+                        pass
+                else:
+                    try:
+                        conn.execute(f"ROLLBACK TO {savepoint}")
+                        conn.execute(f"RELEASE {savepoint}")
+                    except sqlite3.Error:
+                        pass
+                raise
+        finally:
             if depth == 0:
-                conn.execute("COMMIT")
+                self._tx_depth.pop(tid, None)
             else:
-                conn.execute(f"RELEASE {savepoint}")
-            self._tx_depth[tid] = depth
+                self._tx_depth[tid] = depth
 
     @contextmanager
     def transaction(self):
@@ -266,10 +283,30 @@ class Store:
         backup and is NOT re-imported on load — otherwise a stale copy
         dropped into the folder (fresh mtime, old content) would
         silently overwrite newer store data. Explicit re-imports go
-        through import_file() (restore, test fixtures)."""
+        through import_file() (restore, test fixtures).
+        If the store was written before any JSON file existed on disk
+        (sentinel stamp (0, -1)), a corrupt JSON file later dropped on
+        disk is still quarantined and rejected while a valid JSON file
+        never overwrites existing store data."""
         if not path.exists():
             return None
-        if self._stamp(conn, path.name) is not None:
+        stamp = self._stamp(conn, path.name)
+        if stamp == (0, -1):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except Exception as exc:
+                backup = _quarantine(path, exc)
+                raise ValueError(
+                    f"Corrupt JSON file: {path} (moved aside to {backup})"
+                ) from exc
+            if not isinstance(data, dict):
+                backup = _quarantine(path, ValueError("not an object"))
+                raise ValueError(
+                    f"JSON file is not an object: {path} (moved aside to {backup})"
+                )
+            self._set_stamp(conn, path.name, path)
+            return None
+        if stamp is not None:
             return None
         return self._import_file(conn, path)
 
@@ -327,12 +364,13 @@ class Store:
 
     def _needs_import(self, conn: sqlite3.Connection, path: Path) -> bool:
         """True when the JSON file exists and was never imported (the
-        one-time migration). A changed file with a stamp is a frozen
-        backup and is never re-imported automatically (see
-        _maybe_import)."""
+        one-time migration) or appeared after an initial store write.
+        A changed file with a real stamp is a frozen backup and is never
+        re-imported automatically (see _maybe_import)."""
         if not path.exists():
             return False
-        return self._stamp(conn, path.name) is None
+        stamp = self._stamp(conn, path.name)
+        return stamp is None or stamp == (0, -1)
 
     # -- public API (path-based, mirrors bot.load_json/save_json) --------
     def load_json(self, path: Path) -> dict:
@@ -349,6 +387,15 @@ class Store:
             fresh = self._maybe_import(conn, path)
             return fresh if fresh is not None else self._read_doc(conn, path.name)
 
+    def _mark_store_authoritative(self, conn: sqlite3.Connection, path: Path) -> None:
+        if path.exists():
+            self._set_stamp(conn, path.name, path)
+        elif self._stamp(conn, path.name) is None:
+            conn.execute(
+                "INSERT OR IGNORE INTO import_stamps (name, mtime_ns, size) VALUES (?, 0, -1)",
+                (path.name,),
+            )
+
     def save_json(self, path: Path, data: dict, *, allow_quarantined: bool = False) -> None:
         _check_not_quarantined(path, allow_quarantined=allow_quarantined)
         conn = self.connection()
@@ -361,8 +408,7 @@ class Store:
             # puts a quarantined file back, a save replaces it, exactly
             # like the old code overwrote the file. A save deliberately
             # never imports: every caller loads before saving.
-            if path.exists():
-                self._set_stamp(conn, path.name, path)
+            self._mark_store_authoritative(conn, path)
 
     # -- per-record API (hot paths: one row, no full load/save) ---------
     def get_entry(self, path: Path, key: str):
@@ -395,6 +441,7 @@ class Store:
                 "INSERT OR REPLACE INTO entries (doc, key, body) VALUES (?, ?, ?)",
                 (path.name, str(key), _canonical(value)),
             )
+            self._mark_store_authoritative(conn, path)
 
     def delete_entry(self, path: Path, key: str) -> None:
         """Delete one record of a per-key file."""
@@ -408,6 +455,7 @@ class Store:
                 "DELETE FROM entries WHERE doc = ? AND key = ?",
                 (path.name, str(key)),
             )
+            self._mark_store_authoritative(conn, path)
 
     # -- whole-store helpers ----------------------------------------------
     def load_all(self) -> dict[str, dict]:

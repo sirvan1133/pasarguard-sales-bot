@@ -1371,8 +1371,13 @@
       const opts = { method, headers: { 'X-Tg-Init-Data': initData } };
       if (body) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
       const r = await fetch('/vpnapp/api/' + path, opts);
-      const data = await r.json();
-      if (!r.ok || data.error) throw new Error(data.error || 'خطای سرور');
+      const raw = await r.text();
+      let data = {};
+      if (raw) {
+        try { data = JSON.parse(raw); }
+        catch { throw new Error('خطای سرور (' + r.status + ')'); }
+      }
+      if (!r.ok || data.error) throw new Error(data.error || ('خطای سرور (' + r.status + ')'));
       return data;
     }
 
@@ -1539,7 +1544,8 @@
         const fullName = [d.user.first_name, d.user.last_name].map(name => String(name || '').trim()).filter(Boolean).join(' ');
         document.getElementById('uName').innerText = fullName || 'کاربر گرامی';
         const initLetter = (d.user.first_name || 'V')[0].toUpperCase();
-        const avatarUrl = tg?.initDataUnsafe?.user?.photo_url || `/vpnapp/api/avatar?uid=${d.user.id}&demo=${d.user.is_demo ? 1 : 0}`;
+        const rawTgPhoto = tg?.initDataUnsafe?.user?.photo_url || '';
+        const avatarUrl = rawTgPhoto || `/vpnapp/api/avatar?uid=${encodeURIComponent(d.user.id)}&demo=${d.user.is_demo ? 1 : 0}`;
         const setAv = (elId) => {
           const el = document.getElementById(elId);
           if (!el) return;
@@ -1551,7 +1557,24 @@
             if (image.parentElement === el) el.textContent = initLetter;
           };
           el.replaceChildren(image);
-          image.src = avatarUrl;
+          if (rawTgPhoto) {
+            image.src = avatarUrl;
+          } else {
+            fetch(avatarUrl, { headers: { 'X-Tg-Init-Data': initData } })
+              .then(res => {
+                if (!res.ok) throw new Error('avatar_err');
+                return res.blob();
+              })
+              .then(blob => {
+                if (el.dataset.photoUrl !== avatarUrl || image.parentElement !== el) return;
+                const objUrl = URL.createObjectURL(blob);
+                image.onload = () => URL.revokeObjectURL(objUrl);
+                image.src = objUrl;
+              })
+              .catch(() => {
+                if (image.parentElement === el) el.textContent = initLetter;
+              });
+          }
         };
         setAv('uAvatar');
         setAv('profAvatar');
@@ -1623,12 +1646,12 @@
           let wlHtml = '';
           for (const e of wlSorted) {
             const { day, time } = ledgerDayTime(e.time_text);
-            const whenHtml = `<div class="ledger-when"><span class="ledger-date"><bdi>${faDigits(day)}</bdi></span>${time ? `<span class="ledger-time"><bdi>${faDigits(time)}</bdi></span>` : ''}</div>`;
+            const whenHtml = `<div class="ledger-when"><span class="ledger-date"><bdi>${escHtml(faDigits(day))}</bdi></span>${time ? `<span class="ledger-time"><bdi>${escHtml(faDigits(time))}</bdi></span>` : ''}</div>`;
             const pos = Number(e.delta || 0) >= 0;
             const col = pos ? '#34e3a1' : '#ff5f7e';
             // Big view (the small view fades out, this fades in): the full
             // note as the header, then balance, date and time in small boxes.
-            const wlBig = `<div class="ledger-big-head"><span class="ledger-big-title" style="color:${col}">${isolateLatin(e.note || 'تراکنش')}</span><bdi dir="ltr" class="ledger-big-amount" style="color:${col}">${pos ? '+' : ''}${fmtRial(Number(e.delta || 0))}</bdi><span class="ledger-chev">▾</span></div><div class="ledger-more-grid">${e.balance !== undefined && e.balance !== null ? `<div class="ledger-more-box"><span class="ledger-more-label">موجودی</span><bdi dir="ltr" class="ledger-more-value">${fmtRial(Number(e.balance))}</bdi></div>` : ''}<div class="ledger-more-box"><span class="ledger-more-label">تاریخ</span><bdi class="ledger-more-value" style="color:#60a5fa">${faDigits(day)}</bdi></div>${time ? `<div class="ledger-more-box"><span class="ledger-more-label">ساعت</span><bdi class="ledger-more-value" style="color:#fbbf24">${faDigits(time)}</bdi></div>` : ''}</div>`;
+            const wlBig = `<div class="ledger-big-head"><span class="ledger-big-title" style="color:${col}">${isolateLatin(e.note || 'تراکنش')}</span><bdi dir="ltr" class="ledger-big-amount" style="color:${col}">${pos ? '+' : ''}${fmtRial(Number(e.delta || 0))}</bdi><span class="ledger-chev">▾</span></div><div class="ledger-more-grid">${e.balance !== undefined && e.balance !== null ? `<div class="ledger-more-box"><span class="ledger-more-label">موجودی</span><bdi dir="ltr" class="ledger-more-value">${fmtRial(Number(e.balance))}</bdi></div>` : ''}<div class="ledger-more-box"><span class="ledger-more-label">تاریخ</span><bdi class="ledger-more-value" style="color:#60a5fa">${escHtml(faDigits(day))}</bdi></div>${time ? `<div class="ledger-more-box"><span class="ledger-more-label">ساعت</span><bdi class="ledger-more-value" style="color:#fbbf24">${escHtml(faDigits(time))}</bdi></div>` : ''}</div>`;
             wlHtml += `<div class="info-row ledger-row" onclick="toggleLedgerRow(this)"><div class="ledger-compact"><div><div class="ledger-note"><span class="ledger-dot" style="background:${col}"></span><span class="ledger-title" style="color:${col}"><bdi>${isolateLatin(e.note || 'تراکنش')}</bdi></span><span class="ledger-chev">▾</span></div></div><div class="ledger-side"><strong dir="ltr" class="ledger-amount" style="color:${col}">${pos ? '+' : ''}${fmtRial(Number(e.delta || 0))}</strong>${whenHtml}</div></div><div class="ledger-big"><div class="ledger-big-inner">${wlBig}</div></div></div>`;
           }
           wlBox.innerHTML = led.length ? wlHtml : '<div class="muted">تراکنشی ثبت نشده است.</div>';
@@ -1678,11 +1701,13 @@
       const n = parseInt(v);
       const minGb = Math.max(1, parseInt(state.settings.min_gb) || 1);
       if (n > 0) {
+        const cg = document.getElementById('customGb');
         if (n < minGb) {
           showToast(`حداقل حجم خرید ${minGb} گیگ است.`);
-          document.getElementById('customGb').value = String(minGb);
+          if (cg) cg.value = String(minGb);
           state.gb = minGb;
         } else {
+          if (cg && String(cg.value) !== String(n)) cg.value = String(n);
           state.gb = n;
         }
         renderGbGrid(); calcPrice();
@@ -1775,6 +1800,16 @@
           const shortage = Math.max(0, Number(p.total_toman) - Number(p.wallet_balance ?? state.user.balance));
           walletShortage = shortage;
           btnW.disabled = walletPurchasePending;
+          btnW.textContent = shortage > 0 ? '➕ شارژ کیف پول' : '👛 پرداخت آنی از کیف پول';
+          const walletHint = document.getElementById('walletPaymentHint');
+          if (walletHint) {
+            walletHint.dataset.shortage = String(shortage > 0);
+            walletHint.textContent = shortage > 0
+              ? `برای پرداخت از کیف پول، ${fmtRial(shortage)} دیگر لازم است.`
+              : '';
+          }
+          const payRow = document.getElementById('btnPayCard')?.parentElement;
+          if (payRow) payRow.style.display = 'flex';
           return;
         }
         const quote = { gb: state.gb, months: state.months, is_renew: isRen, coupon, qty,
@@ -1967,11 +2002,11 @@
         info.innerHTML = `
           <div>مبلغ دقیق و یکتا: <strong dir="ltr">${fmtRial(state.exactToman)}</strong></div>
           <div class="muted" style="font-size:11px;margin:2px 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را کارت‌به‌کارت کنید (ارقام انتهایی رندوم برای شناسایی دقیق فاکتور شما توسط مدیریت اضافه شده است).</div>
-          <div>شماره کارت: <strong dir="ltr">${cnum}</strong></div>
-          <div>به نام: <strong>${cown}</strong></div>
+          <div>شماره کارت: <strong dir="ltr">${escHtml(cnum)}</strong></div>
+          <div>به نام: <strong>${escHtml(cown)}</strong></div>
           <div class="btn-row" style="margin-top:10px">
-            <button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${state.exactToman * 10}')">📋 کپی مبلغ دقیق</button>
-            <button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${cnum}')">📋 کپی شماره کارت</button>
+            <button class="btn btn-sm btn-primary" style="flex:1" data-copy="${escHtml(Number(state.exactToman || 0) * 10)}">📋 کپی مبلغ دقیق</button>
+            <button class="btn btn-sm btn-primary" style="flex:1" data-copy="${escHtml(cnum)}">📋 کپی شماره کارت</button>
           </div>`;
       } else {
         document.getElementById('payBoxTitle').innerText = '🪙 پرداخت تتر (BEP20)';
@@ -1982,15 +2017,16 @@
         const rate = quote.usdt_rate;
         const w = state.payment.usdt_bep20 || 'ثبت نشده';
         info.innerHTML = `
-          <div>مبلغ دقیق و یکتا: <strong dir="ltr">${state.exactUsdt} USDT</strong></div>
+          <div>مبلغ دقیق و یکتا: <strong dir="ltr">${escHtml(state.exactUsdt)} USDT</strong></div>
           <div class="muted" style="font-size:11px;margin:2px 0;color:#fbbf24">💵 نرخ لحظه‌ای تتر: <strong>${fmtRial(Number(rate))}</strong> (بروزرسانی خودکار)</div>
           <div class="muted" style="font-size:11px;margin:0 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را واریز کنید (ارقام انتهایی رندوم برای شناسایی دقیق فاکتور اضافه شده است).</div>
-          <div style="word-break:break-all">آدرس ولت BEP20:<br><strong dir="ltr" style="font-size:12px">${w}</strong></div>
+          <div style="word-break:break-all">آدرس ولت BEP20:<br><strong dir="ltr" style="font-size:12px">${escHtml(w)}</strong></div>
           <div class="btn-row" style="margin-top:10px">
-            <button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${state.exactUsdt}')">📋 کپی مبلغ</button>
-            <button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${w}')">📋 کپی آدرس ولت</button>
+            <button class="btn btn-sm btn-primary" style="flex:1" data-copy="${escHtml(state.exactUsdt)}">📋 کپی مبلغ</button>
+            <button class="btn btn-sm btn-primary" style="flex:1" data-copy="${escHtml(w)}">📋 کپی آدرس ولت</button>
           </div>`;
       }
+      info.querySelectorAll('[data-copy]').forEach(btn => { btn.onclick = () => copyText(btn.dataset.copy); });
       box.style.display = 'block';
       box.scrollIntoView({ behavior: 'smooth' });
     }
@@ -2079,7 +2115,7 @@
           const amount = quote.method === 'card'
             ? fmtRialFa(quote.card_toman)
             : fmtUsdt(quote.usdt_amount) + ' USDT';
-          const kind = quote.kind === 'topup' ? 'شارژ کیف پول' : quote.target_username ? 'تمدید سرویس' : 'خرید سرویس';
+          const kind = quote.kind === 'topup' ? 'شارژ کیف پول' : quote.kind === 'traffic' ? 'خرید ترافیک' : quote.target_username ? 'تمدید سرویس' : 'خرید سرویس';
           const label = `${kind} · ${amount} · #${quote.quote_id.slice(-8)}`;
           const button = document.createElement('button');
           button.type = 'button';
@@ -2196,22 +2232,22 @@
         rejected: ['رد شده', 'b-closed'],
         cancelled: ['لغوشده', 'b-closed'],
       };
-      const tMap = { topup: 'شارژ کیف پول', renew: 'تمدید سرویس', buy: 'خرید سرویس', reseller_single: 'ساخت نماینده', reseller_buy: 'ساخت نماینده', reseller_bulk: 'ساخت گروهی', reseller_renew: 'تمدید نماینده' };
+      const tMap = { topup: 'شارژ کیف پول', renew: 'تمدید سرویس', buy: 'خرید سرویس', traffic: 'خرید ترافیک', reseller_single: 'ساخت نماینده', reseller_buy: 'ساخت نماینده', reseller_bulk: 'ساخت گروهی', reseller_renew: 'تمدید نماینده' };
       const pMap = { card: 'کارت‌به‌کارت', card_miniapp: 'کارت‌به‌کارت', usdt: 'تتر', usdt_miniapp: 'تتر', wallet: 'کیف پول', wallet_miniapp: 'کیف پول', reseller_wallet: 'کیف پول نماینده', reseller_miniapp: 'کیف پول نماینده', admin_manual: 'شارژ مدیریت', admin_miniapp: 'شارژ مدیریت' };
       let html = shown.length ? shown.map(o => {
         const [stLbl, stCls] = stMap[o.status] || [o.status || '-', 'b-closed'];
         const typeLbl = tMap[o.type] || 'خرید سرویس';
         const pmLbl = pMap[o.pay_method] || o.pay_method || '-';
-        const planTxt = o.type === 'topup' ? 'شارژ اعتبار' : `${o.gb || 0} GB / ${o.months || 0} ماه`;
-        const accTxt = o.panel_username ? ` • 🆔 <span dir="ltr">${o.panel_username}</span>` : '';
+        const planTxt = o.type === 'topup' ? 'شارژ اعتبار' : (o.type === 'traffic' ? `${Number(o.gb || 0)} GB ترافیک` : `${Number(o.gb || 0)} GB / ${Number(o.months || 0)} ماه`);
+        const accTxt = o.panel_username ? ` • 🆔 <span dir="ltr">${escHtml(o.panel_username)}</span>` : '';
         return `<div class="stat-box" style="margin-bottom:8px">
           <div style="display:flex;justify-content:space-between;align-items:center">
-            <div><strong dir="ltr">#${o.id}</strong> • <span>${typeLbl}</span></div>
-            <span class="badge ${stCls}">${stLbl}</span>
+            <div><strong dir="ltr">#${escHtml(o.id)}</strong> • <span>${escHtml(typeLbl)}</span></div>
+            <span class="badge ${stCls}">${escHtml(stLbl)}</span>
           </div>
           <div class="muted" style="font-size:11.5px;margin-top:4px;line-height:1.6">
             📦 ${planTxt}${accTxt}<br/>
-            💰 <strong>${fmtRial(Number(o.total_toman || 0))}</strong> (${pmLbl}) • 🕒 <time dir="ltr">${o.time_text || ''}</time>
+            💰 <strong>${fmtRial(Number(o.total_toman || 0))}</strong> (${escHtml(pmLbl)}) • 🕒 <time dir="ltr">${escHtml(o.time_text || '')}</time>
           </div>
         </div>`;
       }).join('') : `<div class="muted">${q ? 'نتیجه‌ای یافت نشد.' : 'هنوز سفارشی ثبت نشده است.'}</div>`;
@@ -2250,7 +2286,7 @@
       if (kind === 'topup') return note.includes('شارژ دستی') ? 'شارژ دستی' : 'شارژ کاربر';
       if (kind === 'refund') return note.startsWith('بازگردانی شارژ') ? 'برگشت شارژ' : 'برگشت سفارش';
       if (kind === 'deduct') return 'کسر فیش جعلی';
-      return note || 'تراکنش';
+      return escHtml(note || 'تراکنش');
     }
     // Parse the structured bits out of a sales-ledger note (#order id,
     // buyer as a numeric id or an @username, running balance). The buyer
@@ -2271,9 +2307,9 @@
     function salesEntryDetail(e) {
       const { id, uid, uname, balance } = salesEntryParts(e);
       const parts = [];
-      if (id) parts.push('<span class="ledger-chunk"><span dir="ltr">#' + id + '</span></span>');
-      if (uid) parts.push('<span class="ledger-chunk">کاربر <span dir="ltr">' + uid + '</span></span>');
-      else if (uname) parts.push('<span class="ledger-chunk">کاربر <span dir="ltr">@' + uname + '</span></span>');
+      if (id) parts.push('<span class="ledger-chunk"><span dir="ltr">#' + escHtml(id) + '</span></span>');
+      if (uid) parts.push('<span class="ledger-chunk">کاربر <span dir="ltr">' + escHtml(uid) + '</span></span>');
+      else if (uname) parts.push('<span class="ledger-chunk">کاربر <span dir="ltr">@' + escHtml(uname) + '</span></span>');
       if (balance !== null) parts.push('<span class="ledger-chunk">موجودی <span dir="ltr">' + (balance * 10).toLocaleString() + '</span> ریال</span>');
       return parts.join(' · ');
     }
@@ -2295,12 +2331,12 @@
       const pos = Number(e.delta || 0) >= 0;
       const amt = (pos ? '+' : '') + (Number(e.delta || 0) * 10).toLocaleString() + ' ریال';
       const boxes = [];
-      if (id) boxes.push('<div class="ledger-more-box"><span class="ledger-more-label">شماره سفارش</span><bdi dir="ltr" class="ledger-more-value">#' + id + '</bdi></div>');
-      if (uid) boxes.push('<div class="ledger-more-box"><span class="ledger-more-label">کاربر</span><bdi dir="ltr" class="ledger-more-value">' + uid + '</bdi></div>');
-      else if (uname) boxes.push('<div class="ledger-more-box"><span class="ledger-more-label">کاربر</span><bdi dir="ltr" class="ledger-more-value">@' + uname + '</bdi></div>');
+      if (id) boxes.push('<div class="ledger-more-box"><span class="ledger-more-label">شماره سفارش</span><bdi dir="ltr" class="ledger-more-value">#' + escHtml(id) + '</bdi></div>');
+      if (uid) boxes.push('<div class="ledger-more-box"><span class="ledger-more-label">کاربر</span><bdi dir="ltr" class="ledger-more-value">' + escHtml(uid) + '</bdi></div>');
+      else if (uname) boxes.push('<div class="ledger-more-box"><span class="ledger-more-label">کاربر</span><bdi dir="ltr" class="ledger-more-value">@' + escHtml(uname) + '</bdi></div>');
       if (balance !== null) boxes.push('<div class="ledger-more-box"><span class="ledger-more-label">موجودی</span><bdi dir="ltr" class="ledger-more-value">' + (balance * 10).toLocaleString() + ' ریال</bdi></div>');
-      boxes.push('<div class="ledger-more-box"><span class="ledger-more-label">تاریخ</span><bdi class="ledger-more-value" style="color:#60a5fa">' + faDigits(day) + '</bdi></div>');
-      if (time) boxes.push('<div class="ledger-more-box"><span class="ledger-more-label">ساعت</span><bdi class="ledger-more-value" style="color:#fbbf24">' + faDigits(time) + '</bdi></div>');
+      boxes.push('<div class="ledger-more-box"><span class="ledger-more-label">تاریخ</span><bdi class="ledger-more-value" style="color:#60a5fa">' + escHtml(faDigits(day)) + '</bdi></div>');
+      if (time) boxes.push('<div class="ledger-more-box"><span class="ledger-more-label">ساعت</span><bdi class="ledger-more-value" style="color:#fbbf24">' + escHtml(faDigits(time)) + '</bdi></div>');
       return '<div class="ledger-big-head"><span class="ledger-big-title" style="color:' + meta.dot + '">' + salesEntryTitle(e) + '</span><bdi dir="ltr" class="ledger-big-amount" style="color:' + (pos ? '#34e3a1' : '#ff5f7e') + '">' + amt + '</bdi><span class="ledger-chev">▾</span></div><div class="ledger-more-grid">' + boxes.join('') + '</div>';
     }
     function faDigits(s) { return String(s).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]); }
@@ -2322,12 +2358,20 @@
       const parts = String(timeText || '').split(' ');
       return { day: parts[0] || '—', time: parts[1] || '' };
     }
+    function escHtml(s) {
+      return String(s ?? '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+    }
     // Wrap Latin tokens (#order-id, (username)) in dir="ltr" spans so they
     // never flip or swallow the punctuation around them inside RTL text.
     function isolateLatin(s) {
-      return String(s)
-        .replace(/#([A-Za-z0-9]+)/g, '<span dir="ltr">#$1</span>')
-        .replace(/\(([A-Za-z0-9_]+)\)/g, '<span dir="ltr">($1)</span>');
+      return String(s ?? '').split(/(#[A-Za-z0-9]+|\([A-Za-z0-9_]+\))/g).map((part, idx) =>
+        idx % 2 === 1 ? `<span dir="ltr">${escHtml(part)}</span>` : escHtml(part)
+      ).join('');
     }
     function setAdminSalesFilter(kind) {
       adminSalesFilter = kind;
@@ -2378,7 +2422,7 @@
         // no day headers any more, so no row is dateless and every row
         // is the same size (one-line title + one-line detail).
         const { day, time } = ledgerDayTime(e.time_text);
-        const whenHtml = `<div class="ledger-when"><span class="ledger-date"><bdi>${faDigits(day)}</bdi></span>${time ? `<span class="ledger-time"><bdi>${faDigits(time)}</bdi></span>` : ''}</div>`;
+        const whenHtml = `<div class="ledger-when"><span class="ledger-date"><bdi>${escHtml(faDigits(day))}</bdi></span>${time ? `<span class="ledger-time"><bdi>${escHtml(faDigits(time))}</bdi></span>` : ''}</div>`;
         const pos = Number(e.delta || 0) >= 0;
         const detail = salesEntryDetail(e);
         html += `<div class="info-row ledger-row" onclick="toggleLedgerRow(this)"><div class="ledger-compact"><div><div class="ledger-note"><span class="ledger-dot" style="background:${meta.dot}"></span><span class="ledger-title" style="color:${meta.dot}">${salesEntryTitle(e)}</span><span class="ledger-chev">▾</span></div>${detail ? `<div class="ledger-detail">${detail}</div>` : ''}</div><div class="ledger-side"><strong dir="ltr" class="ledger-amount" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${fmtRial(Number(e.delta || 0))}</strong>${whenHtml}</div></div><div class="ledger-big"><div class="ledger-big-inner">${salesEntryBig(e)}</div></div></div>`;
@@ -2438,7 +2482,7 @@
       const current = document.getElementById('sub-alias-form');
       if (current) current.remove();
       if (!sub) return;
-      const button = document.querySelector(`#subsList [onclick="editSubscriptionAlias(${index})"]`);
+      const button = document.querySelector(`#subsList [data-sub-act="alias"][data-sub-idx="${index}"]`);
       const form = document.createElement('form');
       form.id = 'sub-alias-form';
       form.className = 'btn-row';
@@ -2501,19 +2545,39 @@
         box.innerHTML = query ? '<div class="muted">اشتراکی با این نام پیدا نشد.</div>' : '<div class="muted">هنوز اشتراکی ندارید.</div>';
         return;
       }
+      if (typeof box.addEventListener === 'function' && !box._subBound) {
+        box._subBound = true;
+        box.addEventListener('click', ev => {
+          const btn = ev.target && ev.target.closest ? ev.target.closest('[data-sub-act]') : null;
+          if (!btn || !box.contains(btn)) return;
+          const act = btn.dataset.subAct;
+          const uname = btn.dataset.subUser || '';
+          const idx = Number(btn.dataset.subIdx);
+          if (act === 'qr') openQr(idx);
+          else if (act === 'renew') startRenew(uname);
+          else if (act === 'traffic') startTraffic(uname);
+          else if (act === 'alias') editSubscriptionAlias(idx);
+          else if (act === 'revoke') revokeSub(uname);
+          else if (act === 'delete-reseller') deleteResellerSub(uname);
+          else if (act === 'import') importSub(btn.dataset.subApp || '', btn.dataset.subUrl || '');
+        });
+      }
       box.innerHTML = rows.map(({sub: s, index}) => {
         const displayName = ticketText(s.alias || s.username);
-        const pct = s.limit_gb > 0 ? Math.min(100, Math.round((s.used_gb / s.limit_gb) * 100)) : 0;
+        const safeUserAttr = ticketText(s.username);
+        const safeUrlAttr = ticketText(s.sub_url);
+        const safeExpire = ticketText(s.expire_text || '-');
+        const pct = s.limit_gb > 0 ? Math.min(100, Math.round((Number(s.used_gb || 0) / Number(s.limit_gb)) * 100)) : 0;
         const statusFa = { active: 'فعال', expired: 'منقضی‌شده', disabled: 'غیرفعال', limited: 'تمام‌شده', on_hold: 'متوقف' };
-        const stBadge = s.status === 'active' ? '<span class="badge b-open">فعال</span>' : `<span class="badge b-closed">${statusFa[s.status] || s.status || 'نامشخص'}</span>`;
+        const stBadge = s.status === 'active' ? '<span class="badge b-open">فعال</span>' : `<span class="badge b-closed">${ticketText(statusFa[s.status] || s.status || 'نامشخص')}</span>`;
         if (!state.isReseller && s.status !== 'active') {
           return `<div class="stat-box sub-expired">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
               <div style="min-width:0;overflow:hidden;font-size:12.5px">
                 <strong>🆔 ${displayName}</strong> ${stBadge}
-                <span class="muted">⏳ <bdi>${s.expire_text || '-'}</bdi></span>
+                <span class="muted">⏳ <bdi>${safeExpire}</bdi></span>
               </div>
-              <button class="btn btn-sm btn-primary" style="flex:none" onclick="startRenew('${s.username}')">🔄 تمدید</button>
+              <button class="btn btn-sm btn-primary" style="flex:none" data-sub-act="renew" data-sub-user="${safeUserAttr}">🔄 تمدید</button>
             </div>
           </div>`;
         }
@@ -2525,29 +2589,29 @@
               <strong>🆔 ${displayName}</strong> ${stBadge}
             </div>`}
             <div class="muted" style="margin-top:6px;line-height:1.7">
-              <div>📦 مصرف: <strong>${s.used_gb}</strong> از <strong>${s.limit_gb || '∞'} GB</strong> (${pct}٪) | باقی‌مانده: <strong>${s.limit_gb ? (s.rem_gb ?? Math.max(0, (s.limit_gb - s.used_gb)).toFixed(2)) + ' GB' : '∞'}</strong></div>
-              <div>⏳ انقضا: <strong>${s.expire_text || '-'}</strong>${s.rem_days !== null && s.rem_days !== undefined ? ` (<strong>${s.rem_days} روز</strong> مانده)` : ''}</div>
+              <div>📦 مصرف: <strong>${ticketText(s.used_gb)}</strong> از <strong>${ticketText(s.limit_gb || '∞')} GB</strong> (${pct}٪) | باقی‌مانده: <strong>${s.limit_gb ? ticketText(s.rem_gb ?? Math.max(0, (s.limit_gb - s.used_gb)).toFixed(2)) + ' GB' : '∞'}</strong></div>
+              <div>⏳ انقضا: <strong>${safeExpire}</strong>${s.rem_days !== null && s.rem_days !== undefined ? ` (<strong>${ticketText(s.rem_days)} روز</strong> مانده)` : ''}</div>
             </div>
             <div class="prog-wrap"><div class="prog-bar" style="width:${pct}%"></div></div>
             <div class="btn-row" style="margin-top:8px">
-              <button class="btn btn-sm btn-primary" onclick="openQr(${index})" ${s.sub_url ? '' : 'disabled'}>📱 QR و لینک</button>
-              <button class="btn btn-sm" onclick="startRenew('${s.username}')">🔄 تمدید</button>
-              <button class="btn btn-sm" onclick="startTraffic('${s.username}')">📦 خرید ترافیک</button>
-              <button class="btn btn-sm" type="button" onclick="editSubscriptionAlias(${index})">✏️ نام دلخواه</button>
-              <button class="btn btn-sm" onclick="revokeSub('${s.username}')">🔑 تغییر ساب</button>
-              ${state.isReseller && Number(s.used_gb || 0) <= 1 && !s.is_trial ? `<button class="btn btn-danger btn-sm" onclick="deleteResellerSub('${s.username}')">🗑 حذف و برگشت وجه</button>` : ''}
+              <button class="btn btn-sm btn-primary" data-sub-act="qr" data-sub-idx="${index}" ${s.sub_url ? '' : 'disabled'}>📱 QR و لینک</button>
+              <button class="btn btn-sm" data-sub-act="renew" data-sub-user="${safeUserAttr}">🔄 تمدید</button>
+              <button class="btn btn-sm" data-sub-act="traffic" data-sub-user="${safeUserAttr}">📦 خرید ترافیک</button>
+              <button class="btn btn-sm" type="button" data-sub-act="alias" data-sub-idx="${index}">✏️ نام دلخواه</button>
+              <button class="btn btn-sm" data-sub-act="revoke" data-sub-user="${safeUserAttr}">🔑 تغییر ساب</button>
+              ${state.isReseller && Number(s.used_gb || 0) <= 1 && !s.is_trial ? `<button class="btn btn-danger btn-sm" data-sub-act="delete-reseller" data-sub-user="${safeUserAttr}">🗑 حذف و برگشت وجه</button>` : ''}
             </div>
             ${s.sub_url ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
-              <button class="btn btn-sm" style="width:100%;font-size:11.5px;gap:6px" onclick="importSub('hiddify','${s.sub_url}')">
+              <button class="btn btn-sm" style="width:100%;font-size:11.5px;gap:6px" data-sub-act="import" data-sub-app="hiddify" data-sub-url="${safeUrlAttr}">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><rect width="24" height="24" rx="5" fill="#fff"/><path d="M4 13.5l4.2-2.4V19H4v-5.5zm0 2.5h6.5v1.6H4V16zm5.8-6l4.2-2.4V19H9.8V10zm6.2-3.5l4-2.3V8.2h-4V6.5zm0 3.3h4V19h-4V9.8z" fill="#3b5bfd"/></svg> Hiddify
               </button>
-              <button class="btn btn-sm" style="width:100%;font-size:11.5px;gap:6px" onclick="importSub('v2rayng','${s.sub_url}')">
+              <button class="btn btn-sm" style="width:100%;font-size:11.5px;gap:6px" data-sub-act="import" data-sub-app="v2rayng" data-sub-url="${safeUrlAttr}">
                 <img src="/vpnapp/v2rayng.png" width="16" height="16" style="border-radius:4px;background:#fff;padding:1px" alt="v2rayNG" /> v2rayNG
               </button>
-              <button class="btn btn-sm" style="width:100%;font-size:11.5px;gap:6px" onclick="importSub('streisand','${s.sub_url}')">
+              <button class="btn btn-sm" style="width:100%;font-size:11.5px;gap:6px" data-sub-act="import" data-sub-app="streisand" data-sub-url="${safeUrlAttr}">
                 <img src="/vpnapp/streisand.svg" width="16" height="16" style="border-radius:4px" alt="S" /> Streisand
               </button>
-              <button class="btn btn-sm" style="width:100%;font-size:11.5px;gap:6px" onclick="importSub('v2box','${s.sub_url}')">
+              <button class="btn btn-sm" style="width:100%;font-size:11.5px;gap:6px" data-sub-act="import" data-sub-app="v2box" data-sub-url="${safeUrlAttr}">
                 <img src="/vpnapp/v2box.png" width="16" height="16" style="border-radius:4px" alt="V2Box" /> V2Box
               </button>
             </div>` : ''}
@@ -2695,14 +2759,25 @@
       wz.step = prev;
       wzRender();
     }
-    function wzOpt(label, sub, onclick) {
-      return `<button type="button" class="wz-opt" onclick="${onclick}"><span class="wz-opt-label">${label}</span>${sub ? `<span class="wz-sub">${sub}</span>` : ''}</button>`;
+    function wzOpt(label, sub, onclick, attrs = '') {
+      return `<button type="button" class="wz-opt"${onclick ? ` onclick="${onclick}"` : ''}${attrs ? ' ' + attrs : ''}><span class="wz-opt-label">${label}</span>${sub ? `<span class="wz-sub">${sub}</span>` : ''}</button>`;
     }
     function wzRender() {
       const title = document.getElementById('wzTitle');
       const steps = document.getElementById('wzSteps');
       const body = document.getElementById('wzBody');
       const back = document.getElementById('wzBackBtn');
+      if (typeof body.addEventListener === 'function' && !body._wzBound) {
+        body._wzBound = true;
+        body.addEventListener('click', ev => {
+          const btn = ev.target && ev.target.closest ? ev.target.closest('[data-wz-act]') : null;
+          if (!btn || !body.contains(btn)) return;
+          const act = btn.dataset.wzAct;
+          const uname = btn.dataset.wzUser || '';
+          if (act === 'renew-sub') wzPickRenewSub(uname);
+          else if (act === 'traffic-sub') wzPickTrafficSub(uname);
+        });
+      }
       steps.textContent = 'قدم ' + (wz.history.length + 1).toLocaleString('fa-IR');
       back.style.display = wz.history.length ? '' : 'none';
       if (wz.step === 'action') {
@@ -2757,8 +2832,8 @@
         }
         html += subs.map(s => {
           const name = ticketText(s.alias || s.username);
-          const sub = `📦 ${s.limit_gb || '∞'} گیگ · ⏳ ${s.expire_text || '-'}`;
-          return wzOpt(`🆔 ${name}`, sub, `wzPickRenewSub('${s.username}')`);
+          const sub = `📦 ${ticketText(s.limit_gb || '∞')} گیگ · ⏳ ${ticketText(s.expire_text || '-')}`;
+          return wzOpt(`🆔 ${name}`, sub, '', `data-wz-act="renew-sub" data-wz-user="${ticketText(s.username)}"`);
         }).join('');
         html += wzOpt('🔗 تمدید با لینک اشتراک', 'لینک را از برنامه کپی کنید', "wzGo('renew-link')");
         if (!subs.length) {
@@ -2781,7 +2856,7 @@
         const remTxt = info.limit_gb
           ? `${Number(info.remaining_gb).toLocaleString('fa-IR')} گیگابایت باقی‌مانده از ${Number(info.limit_gb).toLocaleString('fa-IR')} گیگابایت`
           : 'حجم نامحدود';
-        const expTxt = info.expire_text || 'بدون تاریخ انقضا';
+        const expTxt = ticketText(info.expire_text || 'بدون تاریخ انقضا');
         // One row per line, right-aligned like the rest of the wizard.
         // The username is Latin, so it rides in a <bdi>: without the
         // isolation the whole first line flips to LTR and the card looks
@@ -2802,8 +2877,8 @@
         }
         html += subs.map(s => {
           const name = ticketText(s.alias || s.username);
-          const sub = `📦 ${s.limit_gb || '∞'} گیگ · باقی‌مانده ${s.rem_gb ?? '-'} گیگ · ⏳ ${s.expire_text || '-'}`;
-          return wzOpt(`🆔 ${name}`, sub, `wzPickTrafficSub('${s.username}')`);
+          const sub = `📦 ${ticketText(s.limit_gb || '∞')} گیگ · باقی‌مانده ${ticketText(s.rem_gb ?? '-')} گیگ · ⏳ ${ticketText(s.expire_text || '-')}`;
+          return wzOpt(`🆔 ${name}`, sub, '', `data-wz-act="traffic-sub" data-wz-user="${ticketText(s.username)}"`);
         }).join('');
         html += wzOpt('🔗 خرید ترافیک با لینک اشتراک', 'لینک را از برنامه کپی کنید', "wzGo('traffic-link')");
         if (!subs.length) {
@@ -3052,7 +3127,7 @@
         const cnum = state.payment.card_number || 'ثبت نشده';
         const cown = state.payment.card_owner || '';
         topupExactToman = quote.card_toman;
-        info.innerHTML = `<div>مبلغ دقیق و یکتا: <strong dir="ltr">${fmtRial(topupExactToman)}</strong></div><div class="muted" style="font-size:11px;margin:2px 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را کارت‌به‌کارت کنید (ارقام انتهایی رندوم برای شناسایی دقیق فاکتور اضافه شده است).</div><div>کارت: <strong dir="ltr">${cnum}</strong> (${cown})</div><div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${topupExactToman * 10}')">📋 کپی مبلغ دقیق</button><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${cnum}')">📋 کپی کارت</button></div>`;
+        info.innerHTML = `<div>مبلغ دقیق و یکتا: <strong dir="ltr">${fmtRial(topupExactToman)}</strong></div><div class="muted" style="font-size:11px;margin:2px 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را کارت‌به‌کارت کنید (ارقام انتهایی رندوم برای شناسایی دقیق فاکتور اضافه شده است).</div><div>کارت: <strong dir="ltr">${escHtml(cnum)}</strong> (${escHtml(cown)})</div><div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" style="flex:1" data-copy="${escHtml(Number(topupExactToman || 0) * 10)}">📋 کپی مبلغ دقیق</button><button class="btn btn-sm btn-primary" style="flex:1" data-copy="${escHtml(cnum)}">📋 کپی کارت</button></div>`;
       } else {
         nLbl.hidden = nInp.hidden = false;
         pWrap.style.display = 'none';
@@ -3061,8 +3136,9 @@
         const rate = quote.usdt_rate;
         topupExactUsdt = fmtUsdt(quote.usdt_amount);
         const w = state.payment.usdt_bep20 || 'ثبت نشده';
-        info.innerHTML = `<div>مبلغ دقیق و یکتا: <strong dir="ltr">${topupExactUsdt} USDT</strong></div><div class="muted" style="font-size:11px;margin:2px 0;color:#fbbf24">💵 نرخ لحظه‌ای تتر: <strong>${fmtRial(Number(rate))}</strong> (بروزرسانی خودکار)</div><div class="muted" style="font-size:11px;margin:0 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را واریز کنید (ارقام انتهایی رندوم برای شناسایی دقیق فاکتور اضافه شده است).</div><div style="word-break:break-all">ولت BEP20: <strong dir="ltr" style="font-size:12px">${w}</strong></div><div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${topupExactUsdt}')">📋 کپی مبلغ دقیق</button><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${w}')">📋 کپی آدرس ولت</button></div>`;
+        info.innerHTML = `<div>مبلغ دقیق و یکتا: <strong dir="ltr">${escHtml(topupExactUsdt)} USDT</strong></div><div class="muted" style="font-size:11px;margin:2px 0;color:#fbbf24">💵 نرخ لحظه‌ای تتر: <strong>${fmtRial(Number(rate))}</strong> (بروزرسانی خودکار)</div><div class="muted" style="font-size:11px;margin:0 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را واریز کنید (ارقام انتهایی رندوم برای شناسایی دقیق فاکتور اضافه شده است).</div><div style="word-break:break-all">ولت BEP20: <strong dir="ltr" style="font-size:12px">${escHtml(w)}</strong></div><div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" style="flex:1" data-copy="${escHtml(topupExactUsdt)}">📋 کپی مبلغ دقیق</button><button class="btn btn-sm btn-primary" style="flex:1" data-copy="${escHtml(w)}">📋 کپی آدرس ولت</button></div>`;
       }
+      info.querySelectorAll('[data-copy]').forEach(btn => { btn.onclick = () => copyText(btn.dataset.copy); });
     }
     async function submitTopup() {
       const amt = parseNumInput(document.getElementById('topupAmt'));
@@ -3092,7 +3168,12 @@
     // TICKETS
     function toggleNewTicket(show) { document.getElementById('newTicketBox').style.display = show ? 'block' : 'none'; }
     function ticketText(value) {
-      return String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+      return String(value ?? '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
     }
 
     function isTicketUnans(t) {
@@ -3116,6 +3197,14 @@
     function isAdminUser(u) { return Boolean(u && (u.is_admin || u.is_demo_admin_preview)); }
     function renderTickets() {
       const box = document.getElementById('ticketsContainer');
+      if (typeof box.addEventListener === 'function' && !box._tkBound) {
+        box._tkBound = true;
+        box.addEventListener('click', ev => {
+          const row = ev.target && ev.target.closest ? ev.target.closest('[data-ticket-id]') : null;
+          if (!row || !box.contains(row)) return;
+          openTicket(row.dataset.ticketId || '');
+        });
+      }
       if (isAdminUser(state.user) && state.admin?.open_tickets) {
         const tks = state.admin.open_tickets;
         if (!tks.length) { box.innerHTML = '<div class="muted">هنوز تیکتی ثبت نشده است.</div>'; return; }
@@ -3125,11 +3214,11 @@
         html += sorted.map(t => {
           const unans = isTicketUnans(t);
           return `
-            <div class="ticket-row" style="${unans ? 'border-color:rgba(239,68,68,0.6);background:rgba(239,68,68,0.08)' : ''}" onclick="openTicket('${t.id}')">
+            <div class="ticket-row" style="${unans ? 'border-color:rgba(239,68,68,0.6);background:rgba(239,68,68,0.08)' : ''}" data-ticket-id="${ticketText(t.id)}">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-                <strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${unans ? '🔴 ' : ''}#${t.id} • ${ticketText(t.subject)}</strong> ${badgeForTicket(t.status, t)}
+                <strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${unans ? '🔴 ' : ''}#${ticketText(t.id)} • ${ticketText(t.subject)}</strong> ${badgeForTicket(t.status, t)}
               </div>
-              <div class="t-meta">کاربر: ${t.user_id}${t.username ? ' (@' + ticketText(t.username) + ')' : ''}</div>
+              <div class="t-meta">کاربر: ${ticketText(t.user_id)}${t.username ? ' (@' + ticketText(t.username) + ')' : ''}</div>
             </div>`;
         }).join('');
         box.innerHTML = html;
@@ -3142,9 +3231,9 @@
       box.innerHTML = state.tickets.map(t => {
         const unans = isTicketUnans(t);
         return `
-        <div class="ticket-row" style="${unans ? 'border-color:rgba(239,68,68,0.55)' : ''}" onclick="openTicket('${t.id}')">
+        <div class="ticket-row" style="${unans ? 'border-color:rgba(239,68,68,0.55)' : ''}" data-ticket-id="${ticketText(t.id)}">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-            <strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${unans ? '🔴 ' : ''}#${t.id} • ${ticketText(t.subject)}</strong> ${badgeForTicket(t.status, t)}
+            <strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${unans ? '🔴 ' : ''}#${ticketText(t.id)} • ${ticketText(t.subject)}</strong> ${badgeForTicket(t.status, t)}
           </div>
         </div>`;
       }).join('');
@@ -3176,11 +3265,11 @@
       document.getElementById('ticketListView').style.display = 'none';
       document.getElementById('ticketChatView').style.display = 'block';
       document.getElementById('tkChatTitle').innerText = `#${t.id} • ${t.subject}`;
-      document.getElementById('tkChatStatus').innerHTML = `${badgeForTicket(t.status, t)} <span class="muted" style="margin-right:6px">${ticketText(t.category || 'پشتیبانی')}${state.activeTicketIsAdmin ? ' • کاربر: ' + t.user_id : ''}</span>`;
+      document.getElementById('tkChatStatus').innerHTML = `${badgeForTicket(t.status, t)} <span class="muted" style="margin-right:6px">${ticketText(t.category || 'پشتیبانی')}${state.activeTicketIsAdmin ? ' • کاربر: ' + ticketText(t.user_id) : ''}</span>`;
       document.getElementById('tkMessages').innerHTML = (t.messages || []).map(m => `
         <div class="msg-bubble ${m.sender === 'admin' ? 'msg-admin' : 'msg-user'}">
           <div>${ticketText(m.text).replace(/\n/g, '<br>')}</div>
-          <div class="msg-meta">${m.sender === 'admin' ? '👨‍💻 پشتیبانی' : (state.activeTicketIsAdmin ? '👤 کاربر' : '👤 شما')} • <time dir="ltr">${m.time_text || ''}</time></div>
+          <div class="msg-meta">${m.sender === 'admin' ? '👨‍💻 پشتیبانی' : (state.activeTicketIsAdmin ? '👤 کاربر' : '👤 شما')} • <time dir="ltr">${ticketText(m.time_text || '')}</time></div>
         </div>`).join('');
       document.getElementById('tkReplyArea').style.display = t.status === 'closed' ? 'none' : 'block';
       document.getElementById('tkReopenArea').style.display = t.status === 'closed' ? 'block' : 'none';
@@ -3328,42 +3417,67 @@
         setSeg('adm_' + k, s[k] ? '1' : '0');
       });
       const oBox = document.getElementById('admOrdersList');
+      if (typeof oBox.addEventListener === 'function' && !oBox._admOrdBound) {
+        oBox._admOrdBound = true;
+        oBox.addEventListener('click', ev => {
+          const btn = ev.target && ev.target.closest ? ev.target.closest('[data-adm-act]') : null;
+          if (!btn || !oBox.contains(btn)) return;
+          admOrderAct(btn.dataset.orderId || '', btn.dataset.admAct || '');
+        });
+      }
       const orders = adm.pending_orders || [];
       oBox.innerHTML = orders.length ? orders.map(o => {
         const ageMin = Math.max(0, Math.floor((Date.now() / 1000 - (o.created_at || 0)) / 60));
         const ageTxt = ageMin >= 1440 ? `${Math.floor(ageMin / 1440)} روز پیش` : ageMin >= 60 ? `${Math.floor(ageMin / 60)} ساعت پیش` : `${ageMin} دقیقه پیش`;
         return `
         <div class="stat-box" style="margin-bottom:8px">
-          <strong>#${o.id}</strong> • ${o.gb}GB / ${o.months}M • ${fmtRial((o.total_toman||0))}
-          <div class="muted">کاربر: ${o.user_id} | روش: ${o.pay_method} | 🕐 ${ageTxt}</div>
+          <strong>#${escHtml(o.id)}</strong> • ${Number(o.gb || 0)}GB / ${Number(o.months || 0)}M • ${fmtRial((o.total_toman||0))}
+          <div class="muted">کاربر: ${escHtml(o.user_id)} | روش: ${escHtml(o.pay_method)} | 🕐 ${ageTxt}</div>
           <div class="btn-row" style="margin-top:6px">
-            <button class="btn btn-success btn-sm" onclick="admOrderAct('${o.id}','ok')">✅ تایید</button>
-            <button class="btn btn-danger btn-sm" onclick="admOrderAct('${o.id}','no')">❌ رد</button>
-            <button class="btn btn-sm" onclick="admOrderAct('${o.id}','cancel')">🚫 لغو</button>
+            <button class="btn btn-success btn-sm" data-adm-act="ok" data-order-id="${escHtml(o.id)}">✅ تایید</button>
+            <button class="btn btn-danger btn-sm" data-adm-act="no" data-order-id="${escHtml(o.id)}">❌ رد</button>
+            <button class="btn btn-sm" data-adm-act="cancel" data-order-id="${escHtml(o.id)}">🚫 لغو</button>
           </div>
         </div>`;}).join('') : '<div class="muted">سفارش معلقی نیست.</div>';
       oBox.innerHTML += admMoreBtn('pending_orders', adm.pending_orders_total ?? orders.length, orders.length);
       const qBox = document.getElementById('admQuotesList');
+      if (typeof qBox.addEventListener === 'function' && !qBox._admQuoteBound) {
+        qBox._admQuoteBound = true;
+        qBox.addEventListener('click', ev => {
+          const btn = ev.target && ev.target.closest ? ev.target.closest('[data-quote-id]') : null;
+          if (!btn || !qBox.contains(btn)) return;
+          admCancelQuote(btn.dataset.quoteId || '');
+        });
+      }
       const quotes = adm.pending_quotes || [];
       qBox.innerHTML = quotes.length ? quotes.map(q => {
         const ageMin = Math.max(0, Math.floor((Date.now() / 1000 - (q.ts || 0)) / 60));
         const ageTxt = ageMin >= 1440 ? `${Math.floor(ageMin / 1440)} روز پیش` : ageMin >= 60 ? `${Math.floor(ageMin / 60)} ساعت پیش` : `${ageMin} دقیقه پیش`;
         const amount = q.method === 'card' ? fmtRial(q.card_toman || q.total_toman || 0) : fmtUsdt(q.usdt_amount || 0) + ' USDT';
-        const kind = q.kind === 'topup' ? 'شارژ کیف پول' : q.target_username ? 'تمدید سرویس' : 'خرید سرویس';
+        const kind = q.kind === 'topup' ? 'شارژ کیف پول' : q.kind === 'traffic' ? 'خرید ترافیک' : q.target_username ? 'تمدید سرویس' : 'خرید سرویس';
         return `
         <div class="stat-box" style="margin-bottom:8px">
-          <strong>#${String(q.quote_id).slice(-8)}</strong> • ${kind} • ${amount}
-          <div class="muted">کاربر: ${q.user_id} | 🕐 ${ageTxt}</div>
+          <strong>#${escHtml(String(q.quote_id).slice(-8))}</strong> • ${kind} • ${escHtml(amount)}
+          <div class="muted">کاربر: ${escHtml(q.user_id)} | 🕐 ${ageTxt}</div>
           <div class="btn-row" style="margin-top:6px">
-            <button class="btn btn-sm" onclick="admCancelQuote('${q.quote_id}')">🚫 لغو فاکتور</button>
+            <button class="btn btn-sm" data-quote-id="${escHtml(q.quote_id)}">🚫 لغو فاکتور</button>
           </div>
         </div>`;}).join('') : '<div class="muted">فاکتور بازی نیست.</div>';
       qBox.innerHTML += admMoreBtn('pending_quotes', adm.pending_quotes_total ?? quotes.length, quotes.length);
       const tBox = document.getElementById('admTicketsList');
+      if (typeof tBox.addEventListener === 'function' && !tBox._admTkBound) {
+        tBox._admTkBound = true;
+        tBox.addEventListener('click', ev => {
+          const row = ev.target && ev.target.closest ? ev.target.closest('[data-ticket-id]') : null;
+          if (!row || !tBox.contains(row)) return;
+          goTab('tickets');
+          openTicket(row.dataset.ticketId || '');
+        });
+      }
       const tks = [...(adm.open_tickets || [])].sort((a, b) => (isTicketUnans(a) ? 0 : 1) - (isTicketUnans(b) ? 0 : 1));
       tBox.innerHTML = tks.length ? tks.map(t => {
         const unans = isTicketUnans(t);
-        return `<div class="ticket-row" style="${unans ? 'border-color:rgba(239,68,68,0.6);background:rgba(239,68,68,0.08)' : ''}" onclick="goTab('tickets'); openTicket('${t.id}')"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${unans ? '🔴 ' : ''}#${t.id} • ${ticketText(t.subject)}</strong>${badgeForTicket(t.status, t)}</div><div class="t-meta">کاربر: ${t.user_id}${t.username ? ' (@' + ticketText(t.username) + ')' : ''}</div></div>`;
+        return `<div class="ticket-row" style="${unans ? 'border-color:rgba(239,68,68,0.6);background:rgba(239,68,68,0.08)' : ''}" data-ticket-id="${ticketText(t.id)}"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong style="min-width:0;overflow:hidden;text-overflow:ellipsis">${unans ? '🔴 ' : ''}#${ticketText(t.id)} • ${ticketText(t.subject)}</strong>${badgeForTicket(t.status, t)}</div><div class="t-meta">کاربر: ${ticketText(t.user_id)}${t.username ? ' (@' + ticketText(t.username) + ')' : ''}</div></div>`;
       }).join('') : '<div class="muted">تیکت بازی نیست.</div>';
       tBox.innerHTML += admMoreBtn('open_tickets', adm.open_tickets_total ?? tks.length, tks.length);
       const cBox = document.getElementById('admCouponsList');
@@ -3416,13 +3530,14 @@
       const openAdmins = new Set([...activity.querySelectorAll('details[open]')].map(card => card.dataset.adminId));
       const firstRender = !activity.querySelector('details');
       activity.replaceChildren();
-      for (const admin of (adm.admin_activity || []).filter(item => String(item.id) === botOwnerId)) {
+      const ownerId = String(adm.owner_id || '');
+      for (const admin of (adm.admin_activity || [])) {
         const card = document.createElement('details');
         card.className = 'stat-box reseller-sub';
         card.dataset.adminId = String(admin.id);
         card.open = openAdmins.has(card.dataset.adminId) || (firstRender && activityKind === 'admin');
         const summary = document.createElement('summary');
-        const label = String(admin.id) === botOwnerId ? 'صاحب ربات' : 'ادمین';
+        const label = ownerId && String(admin.id) === ownerId ? 'صاحب ربات' : 'ادمین';
         appendReportText(summary, 'strong', `${label} · ${admin.id}`);
         appendReportText(summary, 'span', `${admin.entries.length.toLocaleString('fa-IR')} شارژ دستی کیف پول`, 'report-meta');
         card.append(summary);
@@ -3448,7 +3563,7 @@
         heading.textContent = '🔎 سفارش‌های مالی نیازمند بررسی';
         reviewBox.append(heading);
         for (const row of reviewRows) {
-          const typeLabels = {buy:'خرید سرویس', renew:'تمدید اشتراک', topup:'شارژ کیف پول', reseller_buy:'ساخت سرویس (نماینده)', reseller_renew:'تمدید (نماینده)', trial:'تست'};
+          const typeLabels = {buy:'خرید سرویس', renew:'تمدید اشتراک', traffic:'خرید ترافیک', topup:'شارژ کیف پول', reseller_buy:'ساخت سرویس (نماینده)', reseller_renew:'تمدید (نماینده)', trial:'تست'};
           const payLabels = {wallet:'کیف پول', wallet_miniapp:'کیف پول (مینی‌اپ)', card:'کارت‌به‌کارت', card_miniapp:'کارت‌به‌کارت (مینی‌اپ)', usdt:'تتر', usdt_miniapp:'تتر (مینی‌اپ)', admin_manual:'شارژ دستی ادمین', admin_miniapp:'شارژ دستی ادمین (مینی‌اپ)'};
           const reason = String(row.reason || '');
           const reasonLine = reason.startsWith('بررسی دستی:') ? 'دلیل بررسی دستی: ' + reason.slice('بررسی دستی:'.length).trim() : 'وضعیت: ' + reason;
@@ -3464,7 +3579,6 @@
       renderApprOrders();
     }
 
-    const botOwnerId = '5842503635';
     let activityKind = 'admin';
     let activityResellerPage = 1;
     let activityRequest = 0;
@@ -3515,8 +3629,9 @@
     }
     function renderActivityResellers(page = activityResellerPage) {
       const query = document.getElementById('activityQuery').value.trim().toLowerCase().replace(/^@/, '');
+      const ownerId = String(state.admin?.owner_id || '');
       const rows = [...(state.admActiveResellers || []), ...(state.admInactiveResellers || [])]
-        .filter(row => String(row.user_id) !== botOwnerId)
+        .filter(row => !ownerId || String(row.user_id) !== ownerId)
         .filter(row => Boolean(row.sub_bot_username) === (activityKind === 'dedicated'))
         .filter(row => [row.user_id, row.username, row.sub_bot_username].some(value => String(value || '').toLowerCase().includes(query)));
       const box = document.getElementById('activityResellers');
@@ -3557,7 +3672,7 @@
         const result = await api('admin/reseller_activity', 'POST', {user_id: row.user_id, page});
         if (request !== activityRequest) return;
         list.replaceChildren();
-        const types = {buy:'خرید سرویس',renew:'تمدید اشتراک',reseller_buy:'ساخت سرویس (نماینده)',reseller_renew:'تمدید (نماینده)',topup:'شارژ کیف پول',trial:'تست'};
+        const types = {buy:'خرید سرویس',renew:'تمدید اشتراک',traffic:'خرید ترافیک',reseller_buy:'ساخت سرویس (نماینده)',reseller_renew:'تمدید (نماینده)',topup:'شارژ کیف پول',trial:'تست'};
         // One card per payment: the backend merges each wallet debit/credit
         // into its order card. A wallet row that stays separate is a real
         // manual adjustment (or an unmatchable old row), so its title must
@@ -3732,28 +3847,36 @@
       approvedOrderPage = Math.max(1, Math.min(pageCount, approvedOrderPage));
       const offset = (approvedOrderPage - 1) * pageSize;
       const shown = filtered.slice(offset, offset + pageSize);
+      if (typeof box.addEventListener === 'function' && !box._apprBound) {
+        box._apprBound = true;
+        box.addEventListener('click', ev => {
+          const btn = ev.target && ev.target.closest ? ev.target.closest('[data-revert-oid]') : null;
+          if (!btn || !box.contains(btn)) return;
+          admRevertOrder(btn.dataset.revertOid || '', Number(btn.dataset.revertAmt || 0));
+        });
+      }
       let html = shown.length ? shown.map(o => {
-        const typeLbl = {buy:'خرید سرویس', renew:'تمدید اشتراک', topup:'شارژ کیف پول', reseller_buy:'ساخت سرویس (نماینده)', reseller_renew:'تمدید (نماینده)', trial:'تست'}[o.type] || 'سفارش';
+        const typeLbl = {buy:'خرید سرویس', renew:'تمدید اشتراک', traffic:'خرید ترافیک', topup:'شارژ کیف پول', reseller_buy:'ساخت سرویس (نماینده)', reseller_renew:'تمدید (نماینده)', trial:'تست'}[o.type] || 'سفارش';
         const pmLbl = {wallet:'کیف پول', wallet_miniapp:'کیف پول (مینی‌اپ)', card:'کارت‌به‌کارت', card_miniapp:'کارت‌به‌کارت (مینی‌اپ)', usdt:'تتر', usdt_miniapp:'تتر (مینی‌اپ)', admin_manual:'شارژ دستی ادمین', admin_miniapp:'شارژ دستی ادمین (مینی‌اپ)'}[o.pay_method] || o.pay_method;
         const names = [
           ['نام کاربری اشتراک', o.panel_username],
           ['تلگرام', o.tg_username && o.tg_username !== '-' ? '@' + String(o.tg_username).replace(/^@/, '') : ''],
         ].filter(([, name]) => name)
-          .map(([label, name]) => `<div class="report-meta">${label} <b class="report-ref" dir="ltr">${String(name).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</b></div>`)
+          .map(([label, name]) => `<div class="report-meta">${label} <b class="report-ref" dir="ltr">${escHtml(name)}</b></div>`)
           .join('');
         return `<div class="approved-order">
           <div class="approved-order-line approved-order-head">
-            <strong>${typeLbl} <span class="approved-order-method">· ${pmLbl}</span></strong>
+            <strong>${escHtml(typeLbl)} <span class="approved-order-method">· ${escHtml(pmLbl)}</span></strong>
             <strong class="report-money">${fmtRialFa(Number(o.total_toman || 0))}</strong>
           </div>
           <div class="approved-order-line">
-            <span class="report-meta">آیدی کاربر <b class="report-ref" dir="ltr">${o.user_id}</b></span>
-            <strong class="report-ref" dir="ltr">#${o.id}</strong>
+            <span class="report-meta">آیدی کاربر <b class="report-ref" dir="ltr">${escHtml(o.user_id)}</b></span>
+            <strong class="report-ref" dir="ltr">#${escHtml(o.id)}</strong>
           </div>
           ${names}
           <div class="approved-order-line approved-order-footer">
-            <span class="report-meta">تاریخ ثبت سفارش: <time dir="ltr">${o.time_text || '-'}</time></span>
-            <button class="btn btn-danger btn-sm" onclick="admRevertOrder('${o.id}', ${Number(o.total_toman || 0)})">🚫 لغو سفارش</button>
+            <span class="report-meta">تاریخ ثبت سفارش: <time dir="ltr">${escHtml(o.time_text || '-')}</time></span>
+            <button class="btn btn-danger btn-sm" data-revert-oid="${escHtml(o.id)}" data-revert-amt="${Number(o.total_toman || 0)}">🚫 لغو سفارش</button>
           </div>
         </div>`;
       }).join('') : `<div class="muted">${q ? 'نتیجه‌ای یافت نشد.' : 'سفارش تاییدشده‌ای نیست.'}</div>`;
@@ -3824,8 +3947,8 @@
     function resellerUserActions(r) {
       const uid = String(r.user_id);
       if (!/^\d+$/.test(uid)) return '';
-      return `<button class="btn btn-dark btn-sm" onclick="admResellerUsersStatus('${uid}', 'disabled')">⛔ غیرفعال‌سازی کاربران</button>
-        <button class="btn btn-success btn-sm" onclick="admResellerUsersStatus('${uid}', 'active')">✅ فعال‌سازی کاربران</button>`;
+      return `<button class="btn btn-dark btn-sm" data-res-act="status" data-res-uid="${uid}" data-res-status="disabled">⛔ غیرفعال‌سازی کاربران</button>
+        <button class="btn btn-success btn-sm" data-res-act="status" data-res-uid="${uid}" data-res-status="active">✅ فعال‌سازی کاربران</button>`;
     }
 
     const resellerPages = {active: 1, deleted: 1};
@@ -3850,8 +3973,8 @@
       };
 
       const renderCard = (r, deleted = false) => {
-          const safeU = String(r.username || '').replace(/[<>&"]/g, '');
-          const safeSubU = String(r.sub_bot_username || '').replace(/[<>&"]/g, '');
+          const safeU = escHtml(r.username || '');
+          const safeSubU = escHtml(r.sub_bot_username || '');
           const format = value => Number(value || 0).toLocaleString('fa-IR');
           const rate = format((r.custom_price_per_gb || r.effective_price_per_gb) * 10);
           const subBotLine = safeSubU
@@ -3878,10 +4001,10 @@
             <div class="reseller-actions">
               ${resellerUserActions(r)}
               ${deleted
-                ? `<button class="btn btn-success btn-sm" onclick="admRestoreReseller(${Number(r.user_id)}, '${r.custom_price_per_gb ? Number(r.custom_price_per_gb) : ''}')">♻️ بازگردانی</button>
+                ? `<button class="btn btn-success btn-sm" data-res-act="restore" data-res-uid="${Number(r.user_id)}" data-res-price="${r.custom_price_per_gb ? Number(r.custom_price_per_gb) : ''}">♻️ بازگردانی</button>
                    ${r.management_removed ? '<div class="muted">حذف‌شده از مدیریت — سوابق مالی محفوظ است.</div>' : ''}
-                   ${!r.management_removed && state.user.is_admin && !state.admin?.is_tenant ? `<button class="btn btn-danger btn-sm" onclick="admRemoveReseller(${Number(r.user_id)})">حذف همیشگی</button>` : ''}`
-                : `<button class="btn btn-danger btn-sm" onclick="admDelReseller(${Number(r.user_id)})">لغو نمایندگی</button>`}
+                   ${!r.management_removed && state.user.is_admin && !state.admin?.is_tenant ? `<button class="btn btn-danger btn-sm" data-res-act="remove" data-res-uid="${Number(r.user_id)}">حذف همیشگی</button>` : ''}`
+                : `<button class="btn btn-danger btn-sm" data-res-act="del" data-res-uid="${Number(r.user_id)}">لغو نمایندگی</button>`}
             </div>
             </div>
           </details>`;
@@ -3895,6 +4018,19 @@
         const page = resellerPages[tab] = Math.min(resellerPages[tab], last);
         const list = document.getElementById(listId);
         const pager = document.getElementById(pagerId);
+        if (typeof list.addEventListener === 'function' && !list._resBound) {
+          list._resBound = true;
+          list.addEventListener('click', ev => {
+            const btn = ev.target && ev.target.closest ? ev.target.closest('[data-res-act]') : null;
+            if (!btn || !list.contains(btn)) return;
+            const act = btn.dataset.resAct;
+            const uid = btn.dataset.resUid || '';
+            if (act === 'status') admResellerUsersStatus(uid, btn.dataset.resStatus || '');
+            else if (act === 'restore') admRestoreReseller(Number(uid), btn.dataset.resPrice || '');
+            else if (act === 'remove') admRemoveReseller(Number(uid));
+            else if (act === 'del') admDelReseller(Number(uid));
+          });
+        }
         const openIds = new Set([...list.querySelectorAll('details[open][data-reseller-id]')].map(card => card.dataset.resellerId));
         list.innerHTML = rows.slice((page - 1) * 10, page * 10).map(row => renderCard(row, tab === 'deleted')).join('')
           || (q ? 'نتیجه‌ای یافت نشد.' : 'نماینده‌ای در این بخش نیست.');

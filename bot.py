@@ -80,26 +80,48 @@ BSC_RPC_URLS = [
     "https://bsc-rpc.publicnode.com",
 ]
 
+_dir_locks_guard = threading.Lock()
+_dir_locks: dict[Path, threading.RLock] = {}
+
+
+def _dir_lock(directory: Path | str) -> threading.RLock:
+    """Single re-entrant lock per data directory so all file-lock context
+    managers share one strict lock order with SQLite's BEGIN IMMEDIATE."""
+    key = Path(directory).resolve()
+    with _dir_locks_guard:
+        lk = _dir_locks.get(key)
+        if lk is None:
+            lk = threading.RLock()
+            _dir_locks[key] = lk
+        return lk
+
+
 class OrdersLock:
     def __init__(self):
-        self.thread_lock = threading.Lock()
-        self._tx = None
+        self._local = threading.local()
 
     def __enter__(self):
-        self.thread_lock.acquire()
+        lk = _dir_lock(ORDERS_PATH.parent)
+        lk.acquire()
+        tx = _store_transaction(ORDERS_PATH.parent)
         try:
-            self._tx = _store_transaction(ORDERS_PATH.parent)
-            self._tx.__enter__()
+            tx.__enter__()
         except BaseException:
-            self.thread_lock.release()
+            lk.release()
             raise
+        stack = getattr(self._local, "stack", None)
+        if stack is None:
+            stack = []
+            self._local.stack = stack
+        stack.append((lk, tx))
+        return self
 
     def __exit__(self, exc_type, exc_value, traceback):
+        lk, tx = self._local.stack.pop()
         try:
-            self._tx.__exit__(exc_type, exc_value, traceback)
+            tx.__exit__(exc_type, exc_value, traceback)
         finally:
-            self._tx = None
-            self.thread_lock.release()
+            lk.release()
 
 
 @contextmanager
@@ -113,11 +135,11 @@ def _store_transaction(directory):
 
 
 orders_lock = OrdersLock()
-settings_lock = threading.Lock()
-tickets_lock = threading.Lock()
-users_lock = threading.Lock()
-_coupons_lock = threading.Lock()
-resellers_lock = threading.Lock()
+settings_lock = threading.RLock()
+tickets_lock = threading.RLock()
+users_lock = threading.RLock()
+_coupons_lock = threading.RLock()
+resellers_lock = threading.RLock()
 rate_lock = threading.Lock()
 rate_cache: dict = {"ts": 0.0, "rate": 0}
 panel_lock = threading.Lock()
@@ -427,7 +449,7 @@ def settings_file_lock(exclusive: bool = False):
     The lock is now a SQLite transaction (store.py): a shared lock is just
     the threading lock (WAL reads are snapshot-consistent on their own),
     an exclusive lock opens a write transaction."""
-    with settings_lock:
+    with _dir_lock(SETTINGS_PATH.parent):
         if exclusive:
             with _store_transaction(SETTINGS_PATH.parent):
                 yield
@@ -440,7 +462,7 @@ def users_file_lock(users_path: Path = USERS_PATH):
     """Cross-process + in-process lock for any users.json file. Now a
     SQLite write transaction (store.py) instead of an flock: every
     read-modify-write inside the lock commits or rolls back together."""
-    with users_lock:
+    with _dir_lock(users_path.parent):
         with _store_transaction(users_path.parent):
             recover_wallet_write(users_path)
             yield
@@ -937,13 +959,13 @@ def create_personal_coupon(owner_uid: int, pct: float, code: str = "") -> dict:
 
 @contextmanager
 def coupons_file_lock():
-    with _coupons_lock, _store_transaction(COUPONS_PATH.parent):
+    with _dir_lock(COUPONS_PATH.parent), _store_transaction(COUPONS_PATH.parent):
         yield
 
 
 @contextmanager
 def tickets_file_lock():
-    with tickets_lock, _store_transaction(TICKETS_PATH.parent):
+    with _dir_lock(TICKETS_PATH.parent), _store_transaction(TICKETS_PATH.parent):
         yield
 
 
@@ -958,7 +980,7 @@ def resellers_file_lock():
     write of RESELLERS_PATH must go through this lock, like tickets.json.
     """
     RESELLERS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with resellers_lock, _store_transaction(RESELLERS_PATH.parent):
+    with _dir_lock(RESELLERS_PATH.parent), _store_transaction(RESELLERS_PATH.parent):
         yield
 
 
@@ -1277,7 +1299,7 @@ def create_panel_user(
 ) -> dict:
     if is_demo_mode(env):
         uname = next(name_candidates) if name_candidates is not None else f"demo_{order_id.lower()}"
-        duration_sec = (hours * 3600) if hours is not None else (months * 30 * 86400)
+        duration_sec = int(round((hours * 3600) if hours is not None else (float(months) * 30 * 86400)))
         return {
             "username": uname,
             "status": "active",
@@ -1288,7 +1310,7 @@ def create_panel_user(
         }
     group_id = get_panel_config(env)["group_id"]
     data_limit = gb * 1024 * 1024 * 1024
-    duration_sec = (hours * 3600) if hours is not None else (months * 30 * 86400)
+    duration_sec = int(round((hours * 3600) if hours is not None else (float(months) * 30 * 86400)))
     expire = int(time.time()) + duration_sec
     base_uname = custom_prefix or f"u_{order_id.lower()}"
     candidates = name_candidates if name_candidates is not None else (
@@ -1462,10 +1484,12 @@ class RenewalCooldownError(RuntimeError):
     pass
 
 
-def _renewal_link_signature(env: dict, username: str) -> str:
+def _renewal_link_signature(env: dict, username: str, sub_path: str = "") -> str:
     secret = env.get("BOT_TOKEN") or ""
     if not secret:
         raise RuntimeError("کلید تأیید لینک اشتراک در دسترس نیست")
+    if sub_path:
+        return "v3:" + hmac.new(secret.encode(), f"renewal-link:{username}:{sub_path}".encode(), hashlib.sha256).hexdigest()
     return "v2:" + hmac.new(secret.encode(), f"renewal-link:{username}".encode(), hashlib.sha256).hexdigest()
 
 
@@ -1477,7 +1501,7 @@ def validate_renewal_link(env: dict, link: str) -> tuple[dict, str]:
     current_path = urllib.parse.urlsplit(user.get("subscription_url") or "").path
     if not current_path:
         raise ValueError("لینک اشتراک فعال نیست")
-    return user, _renewal_link_signature(env, str(user["username"]))
+    return user, _renewal_link_signature(env, str(user["username"]), current_path)
 
 
 def can_renew_subscription(env: dict, uid: int, username: str, link_proof: str = "") -> bool:
@@ -1488,11 +1512,17 @@ def can_renew_subscription(env: dict, uid: int, username: str, link_proof: str =
         link_proof = next((
             str(order["renew_link_proof"]) for order in reversed(list(orders.values()))
             if str(order.get("user_id")) == str(uid) and order.get("status") == "approved"
-            and order.get("type") == "renew" and order.get("panel_username") == username
+            and order.get("type") in ("renew", "reseller_renew") and order.get("panel_username") == username
             and order.get("renew_link_proof")
         ), "")
         if not link_proof:
             return False
+    if link_proof.startswith("v3:"):
+        if not env.get("BOT_TOKEN"):
+            return False
+        user = panel_request(env, f"/api/user/{urllib.parse.quote(username, safe='')}")
+        path = urllib.parse.urlsplit(user.get("subscription_url") or "").path
+        return bool(path) and hmac.compare_digest(link_proof, _renewal_link_signature(env, username, path))
     if link_proof.startswith("v2:"):
         return bool(env.get("BOT_TOKEN")) and hmac.compare_digest(link_proof, _renewal_link_signature(env, username))
     user = panel_request(env, f"/api/user/{urllib.parse.quote(username, safe='')}")
@@ -1533,6 +1563,26 @@ class FreshRenewalNeedsReview(RuntimeError):
     pass
 
 
+def validate_panel_user_for_traffic(u: dict) -> int:
+    """Validate an existing panel user before adding extra traffic (S16)."""
+    cur_limit = int(u.get("data_limit") or 0)
+    if cur_limit <= 0:
+        raise ValueError("این اشتراک دارای حجم نامحدود است و نیازی به خرید ترافیک اضافه ندارد")
+    status = str(u.get("status") or "").lower()
+    exp_raw = u.get("expire")
+    exp_ts = None
+    if isinstance(exp_raw, (int, float)):
+        exp_ts = int(exp_raw)
+    elif isinstance(exp_raw, str) and exp_raw:
+        try:
+            exp_ts = int(datetime.fromisoformat(exp_raw.replace("Z", "+00:00")).timestamp())
+        except ValueError:
+            exp_ts = None
+    if status in ("expired", "disabled") or (exp_ts and exp_ts <= int(time.time())):
+        raise ValueError("این اشتراک منقضی یا غیرفعال است؛ لطفاً ابتدا اشتراک را تمدید کنید")
+    return cur_limit
+
+
 def add_traffic_to_panel_user(env: dict[str, str], target_username: str, gb: int, *, actor: str = "") -> dict:
     """Add GB to an existing panel subscription (buy-traffic). Unlike a
     renewal, this never resets the user and never touches the expiry: the
@@ -1549,8 +1599,12 @@ def add_traffic_to_panel_user(env: dict[str, str], target_username: str, gb: int
         }
     path = f"/api/user/{urllib.parse.quote(target_username, safe='')}"
     u = panel_request(env, path)
-    new_limit = int(u.get("data_limit") or 0) + gb * 1024**3
-    return panel_request(env, path, method="PUT", body={"data_limit": new_limit})
+    cur_limit = validate_panel_user_for_traffic(u)
+    new_limit = cur_limit + gb * 1024**3
+    body: dict = {"data_limit": new_limit}
+    if str(u.get("status") or "").lower() == "limited":
+        body["status"] = "active"
+    return panel_request(env, path, method="PUT", body=body)
 
 
 def traffic_preview(user: dict, gb: int) -> str:
@@ -1584,7 +1638,7 @@ def _apply_panel_renewal(env: dict[str, str], target_username: str, gb: int, mon
             "status": "active",
             "data_limit": gb * 1024**3,
             "used_traffic": 0,
-            "expire": int(time.time()) + months * 30 * 86400,
+            "expire": int(time.time()) + int(round(float(months) * 30 * 86400)),
             "subscription_url": f"https://demo-sub.example.com/sub/{secrets.token_hex(8)}",
         }
     path = f"/api/user/{urllib.parse.quote(target_username, safe='')}"
@@ -1592,7 +1646,7 @@ def _apply_panel_renewal(env: dict[str, str], target_username: str, gb: int, mon
         panel_request(env, path + "/reset", method="POST")
         return panel_request(env, path, method="PUT", body={
             "data_limit": gb * 1024**3,
-            "expire": int(time.time()) + months * 30 * 86400,
+            "expire": int(time.time()) + int(round(float(months) * 30 * 86400)),
             "status": "active",
         })
     except Exception as exc:
@@ -1771,13 +1825,18 @@ def get_wallet_balance(user_id: int) -> int:
         return int(load_json(USERS_PATH).get(str(user_id), {}).get("balance_toman", 0))
 
 
-def adjust_wallet_balance_at(users_path: Path, user_id: int, delta: int, note: str = "", allow_grace: bool = False, *, order_shares: dict[str, int] | None = None, operation_id: str = "") -> tuple[bool, int]:
+def adjust_wallet_balance_at(users_path: Path, user_id: int, delta: int, note: str = "", allow_grace: bool = False, *, order_shares: dict[str, int] | None = None, refund_shares: dict[str, int] | None = None, operation_id: str = "") -> tuple[bool, int]:
     """Cross-process file-locked wallet adjustment + ledger logging (with optional 24h reseller grace)."""
     if order_shares is not None and (
         delta >= 0 or not order_shares or any(not key or type(value) is not int or value <= 0 for key, value in order_shares.items())
         or sum(order_shares.values()) != -delta
     ):
         raise ValueError("Wallet order shares must match the debit")
+    if refund_shares is not None and (
+        delta <= 0 or not refund_shares or any(not key or type(value) is not int or value <= 0 for key, value in refund_shares.items())
+        or sum(refund_shares.values()) != delta
+    ):
+        raise ValueError("Wallet refund shares must match the credit")
     uid = str(user_id)
     now = int(time.time())
     notify_low = False
@@ -1825,6 +1884,8 @@ def adjust_wallet_balance_at(users_path: Path, user_id: int, delta: int, note: s
                 entries[-1]["operation_id"] = operation_id
             if order_shares is not None:
                 entries[-1]["order_shares"] = dict(order_shares)
+            if refund_shares is not None:
+                entries[-1]["refund_shares"] = dict(refund_shares)
             ledger[uid] = entries
             save_wallet_write(users_path, users, ledger)
 
@@ -1865,8 +1926,8 @@ def adjust_wallet_balance_at(users_path: Path, user_id: int, delta: int, note: s
     return True, new_bal
 
 
-def adjust_wallet_balance(user_id: int, delta: int, note: str = "", *, order_shares: dict[str, int] | None = None, operation_id: str = "") -> tuple[bool, int]:
-    return adjust_wallet_balance_at(USERS_PATH, user_id, delta, note=note, order_shares=order_shares, operation_id=operation_id)
+def adjust_wallet_balance(user_id: int, delta: int, note: str = "", *, order_shares: dict[str, int] | None = None, refund_shares: dict[str, int] | None = None, operation_id: str = "") -> tuple[bool, int]:
+    return adjust_wallet_balance_at(USERS_PATH, user_id, delta, note=note, order_shares=order_shares, refund_shares=refund_shares, operation_id=operation_id)
 
 
 def transfer_wallet_balance(sender_id: int, recipient_id: int, amount: int) -> tuple[bool, int, int]:
@@ -1921,7 +1982,7 @@ def _compute_sales_backfill_locked(uid: str, exclude_order_id: str = "") -> int:
         for oid, o in orders.items()
         if oid != exclude_order_id
         and o.get("status") == "approved"
-        and str(o.get("user_id")) != uid
+        and (o.get("pay_method") in ("admin_manual", "admin_miniapp") or str(o.get("user_id")) != uid)
         and (o.get("type") == "topup" or o.get("pay_method") in ("card", "usdt", "card_miniapp", "usdt_miniapp"))
     )
 
@@ -2017,6 +2078,7 @@ def adjust_admin_wallet(
             "panel_username": "",
             "sub_url": "",
             "admin_id": int(admin_uid or 0),
+            "credited_revenue_owner": int(rev_owner or 0),
         }
         save_json(ORDERS_PATH, orders)
     if rev_owner:
@@ -2173,12 +2235,6 @@ def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -
     if not get_reseller(user_id):
         return False, "دسترسی نمایندگی ندارید", 0, 0
     now_ts = int(time.time())
-    with resellers_file_lock():
-        r_data = load_json(RESELLERS_PATH)
-        r_rec = r_data.get(str(user_id)) or {}
-        recent_dels = [int(ts) for ts in r_rec.get("del_timestamps", []) if now_ts - int(ts) < 86400]
-    if len(recent_dels) >= 2:
-        return False, "سقف مجاز حذف روزانه (حداکثر ۲ بار در ۲۴ ساعت) تکمیل شده است", 0, 0
     with orders_lock:
         orders = load_json(ORDERS_PATH)
         matched = [
@@ -2203,23 +2259,54 @@ def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -
     reverse_sales = rev_owner > 0 and user_id != rev_owner
     if reverse_sales:
         get_sales_wallet_balance(rev_owner, initialize=True)
+    del_reserved = False
     try:
-        pu = panel_request(env, f"/api/user/{urllib.parse.quote(un)}")
+        pu = panel_request(env, f"/api/user/{urllib.parse.quote(un, safe='')}")
         used = int(pu.get("used_traffic") or 0)
         if used > 1024 * 1024 * 1024:
             return False, "بیش از ۱ گیگابایت مصرف شده و قابل حذف و برگشت وجه نیست", 0, 0
-        with orders_lock:
-            orders = load_json(ORDERS_PATH)
-            if any(orders.get(oid, {}).get("status") != "approved" for oid, _ in matched):
-                return False, "وضعیت سفارش تغییر کرده است", 0, 0
-            for oid, _ in matched:
-                orders[oid]["status"] = "reverting"
-            save_json(ORDERS_PATH, orders)
-        panel_request(env, f"/api/user/{urllib.parse.quote(un)}", method="DELETE")
+        with resellers_file_lock():
+            r_data = load_json(RESELLERS_PATH)
+            r_rec = r_data.get(str(user_id)) or {}
+            recent_dels = [int(ts) for ts in r_rec.get("del_timestamps", []) if now_ts - int(ts) < 86400]
+            if len(recent_dels) >= 2:
+                return False, "سقف مجاز حذف روزانه (حداکثر ۲ بار در ۲۴ ساعت) تکمیل شده است", 0, 0
+            with orders_lock:
+                orders = load_json(ORDERS_PATH)
+                if any(orders.get(oid, {}).get("status") != "approved" for oid, _ in matched):
+                    return False, "وضعیت سفارش تغییر کرده است", 0, 0
+                for oid, _ in matched:
+                    orders[oid]["status"] = "reverting"
+                save_json(ORDERS_PATH, orders)
+            r_rec["del_timestamps"] = recent_dels + [now_ts]
+            r_data[str(user_id)] = r_rec
+            save_json(RESELLERS_PATH, r_data)
+            del_reserved = True
+        panel_request(env, f"/api/user/{urllib.parse.quote(un, safe='')}", method="DELETE")
     except Exception as e:
+        if del_reserved:
+            with resellers_file_lock():
+                r_data = load_json(RESELLERS_PATH)
+                r_rec = r_data.get(str(user_id))
+                if r_rec and now_ts in (r_rec.get("del_timestamps") or []):
+                    ts_list = list(r_rec.get("del_timestamps") or [])
+                    ts_list.remove(now_ts)
+                    r_rec["del_timestamps"] = ts_list
+                    save_json(RESELLERS_PATH, r_data)
+            with orders_lock:
+                orders = load_json(ORDERS_PATH)
+                for oid, _ in matched:
+                    if orders.get(oid, {}).get("status") == "reverting":
+                        orders[oid]["status"] = "approved"
+                save_json(ORDERS_PATH, orders)
         return False, f"خطا در حذف از پنل: {e}", 0, 0
 
-    ok, new_bal = adjust_wallet_balance(user_id, refund_amt, note=f"حذف و برگشت وجه {un}")
+    refund_shares = {oid: int(o.get("total_toman") or 0) for oid, o in matched if int(o.get("total_toman") or 0) > 0}
+    ok, new_bal = adjust_wallet_balance(
+        user_id, refund_amt, note=f"حذف و برگشت وجه {un}",
+        refund_shares=refund_shares if sum(refund_shares.values()) == refund_amt and refund_amt > 0 else None,
+        operation_id=f"reseller-del-refund:{matched[0][0]}" if matched else "",
+    )
     if not ok:
         return False, "برگشت وجه نیاز به بررسی دستی دارد", 0, new_bal
     if reverse_sales:
@@ -2230,12 +2317,6 @@ def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -
             refund_upstream_chain(DATA_DIR, order_gb, note=f"برگشت حذف نماینده ({un})",
                                   rates=order.get("upstream_rates"))
     record_reseller_sale(user_id, -refund_gb, count=-1)
-    with resellers_file_lock():
-        r_data = load_json(RESELLERS_PATH)
-        if str(user_id) in r_data:
-            cur_ts = [int(ts) for ts in r_data[str(user_id)].get("del_timestamps", []) if now_ts - int(ts) < 86400]
-            r_data[str(user_id)]["del_timestamps"] = cur_ts + [now_ts]
-            save_json(RESELLERS_PATH, r_data)
     with orders_lock:
         orders = load_json(ORDERS_PATH)
         for oid, _ in matched:
@@ -2315,8 +2396,20 @@ def check_reseller_gb_limit(env: dict[str, str], user_id: int, gb: int) -> tuple
 def has_related_order_in_other_bot(env: dict[str, str], username: str) -> bool:
     root = Path(env.get("ROOT_DIR") or DATA_DIR).resolve()
     current_orders = ORDERS_PATH.resolve()
-    order_files = [root / "orders.json", *(root / "tenants").rglob("orders.json")]
-    for path in order_files:
+    tenant_root = root / "tenants"
+    candidate_dirs: dict[Path, Path] = {root: root / "orders.json"}
+    if tenant_root.exists() and not tenant_root.is_symlink():
+        tenants_resolved = tenant_root.resolve()
+        db_name = store.STORE_FILENAME if store is not None else "store.db"
+        for pattern in ("orders.json", db_name):
+            for p in tenant_root.rglob(pattern):
+                if p.is_symlink() or p.parent.is_symlink():
+                    continue
+                parent_resolved = p.parent.resolve()
+                if not parent_resolved.is_relative_to(tenants_resolved):
+                    continue
+                candidate_dirs.setdefault(parent_resolved, p.parent / "orders.json")
+    for path in candidate_dirs.values():
         if path.resolve() == current_orders:
             continue
         # load_json routes through the SQLite store when the other bot has
@@ -2628,10 +2721,37 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
                    and entry.get("delta") == topup["total_toman"]]
     if len(anchors) != 1:
         raise ValueError("بررسی دستی: ثبت شارژ در دفتر کیف پول با هیچ سفارشی تطبیق نمی‌خورد")
+    refunded_by_oid: dict[str, int] = {}
+    for entry in entries[anchors[0] + 1:]:
+        delta = int(entry.get("delta") or 0)
+        if delta <= 0:
+            continue
+        rshares = entry.get("refund_shares")
+        if (isinstance(rshares, dict) and rshares
+                and all(type(v) is int and v > 0 for v in rshares.values())
+                and sum(rshares.values()) == delta):
+            for roid, ramt in rshares.items():
+                refunded_by_oid[str(roid)] = refunded_by_oid.get(str(roid), 0) + ramt
+            continue
+        op_id = str(entry.get("operation_id") or "")
+        note_s = str(entry.get("note") or "")
+        matched_oid = ""
+        if op_id.startswith("order-refund:"):
+            matched_oid = op_id.split(":", 1)[1]
+        else:
+            m_ref = re.fullmatch(r"(?:برگشت تمدید تکراری|بازگردانی سفارش|برگشت خطای سفارش) #([0-9A-Z]+)", note_s)
+            if m_ref:
+                matched_oid = m_ref.group(1)
+        if matched_oid:
+            ref_item = orders.get(matched_oid, {})
+            if not ref_item or (str(ref_item.get("user_id")) == uid and ref_item.get("status") in ("refunded", "reverted", "cancelled") and delta == int(ref_item.get("total_toman") or delta)):
+                refunded_by_oid[matched_oid] = refunded_by_oid.get(matched_oid, 0) + delta
+
     candidates = []
     seq_by_order: dict[str, int] = {}
     seen_orders = set()
     sequence = 0
+    has_transfer = False
     for entry_index, entry in enumerate(entries[anchors[0] + 1:], start=anchors[0] + 1):
         delta = int(entry.get("delta") or 0)
         if delta >= 0:
@@ -2639,34 +2759,47 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
         shares = entry.get("order_shares")
         if not isinstance(shares, dict) or not shares or any(type(value) is not int or value <= 0 for value in shares.values()) or sum(shares.values()) != -delta:
             # Debits that are definitely not order payments (a manual admin
-            # change, a transfer, reversing another top-up, or this
-            # reversal's own reserve) must not block the cancellation.
-            if _is_non_order_debit_note(entry.get("note") or ""):
+            # change, reversing another top-up, or this reversal's own
+            # reserve) must not block the cancellation. Transfers are tracked
+            # so any uncovered shortfall routes to manual review cleanly.
+            note_s = str(entry.get("note") or "")
+            if note_s.startswith("انتقال به "):
+                has_transfer = True
+                continue
+            if _is_non_order_debit_note(note_s):
                 continue
             raise ValueError("بررسی دستی: برداشت کیف پول به هیچ سفارشی وصل نیست")
         for oid, paid in shares.items():
             item = orders.get(oid, {})
-            if (oid in seen_orders or str(item.get("user_id")) != uid or item.get("total_toman") != paid
-                    or item.get("status") != "approved"
-                    or item.get("pay_method") not in ("wallet", "wallet_miniapp", "reseller_wallet", "reseller_miniapp")
-                    or item.get("type") not in ("buy", "renew", "reseller_buy", "reseller_renew")):
+            if (oid not in seen_orders and str(item.get("user_id")) == uid and item.get("total_toman") == paid
+                    and item.get("status") == "approved"
+                    and item.get("pay_method") in ("wallet", "wallet_miniapp", "reseller_wallet", "reseller_miniapp")
+                    and item.get("type") in ("buy", "renew", "reseller_buy", "reseller_renew", "traffic")):
+                seen_orders.add(oid)
+                sequence += 1
+                seq_by_order[oid] = entry_index
+                candidates.append({"id": oid, "sequence": sequence, "paid": paid,
+                                   "gb": int(item["gb"]), "months": float(item.get("months") or 0),
+                                   "renewal": item["type"] in ("renew", "reseller_renew"),
+                                   "traffic": item["type"] == "traffic"})
+            elif refunded_by_oid.get(oid, 0) >= paid and (
+                    not item or (str(item.get("user_id")) == uid and item.get("status") in ("refunded", "reverted", "cancelled"))):
+                refunded_by_oid[oid] -= paid
+                continue
+            else:
                 raise ValueError("بررسی دستی: مبلغ برداشت کیف پول با مبلغ سفارش تاییدشده برابر نیست")
-            seen_orders.add(oid)
-            sequence += 1
-            seq_by_order[oid] = entry_index
-            candidates.append({"id": oid, "sequence": sequence, "paid": paid,
-                               "gb": int(item["gb"]), "months": int(item["months"]),
-                               "renewal": item["type"] in ("renew", "reseller_renew")})
     plan = plan_topup_recovery(int(topup["total_toman"]), balance, candidates)
     if plan["outstanding"]:
-        raise ValueError("سفارش‌های قابل تطبیق برای پوشش کسری کافی نیستند")
+        if has_transfer:
+            raise ValueError("بررسی دستی: مبلغ شارژ به کاربر دیگری منتقل شده است")
+        raise ValueError("بررسی دستی: سفارش‌های قابل تطبیق برای پوشش کسری کافی نیستند")
     # Running panel state per subscription, so several changes on one shared
     # subscription chain on each other's expected state instead of comparing
     # every item against the same queue-time snapshot.
     panel_state: dict[str, dict] = {}
     for item in plan["changes"]:
         child = orders[item["order_id"]]
-        username = child.get("panel_username")
+        username = child.get("panel_username") or child.get("target_username")
         if not username:
             raise ValueError("بررسی دستی: نام کاربری اشتراک در سفارش ثبت نشده است")
         rates = child.get("upstream_rates")
@@ -2676,10 +2809,11 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
                 or type(rate.get("ppg")) is not int or rate["ppg"] <= 0 for rate in rates))):
             raise ValueError("بررسی دستی: نرخ عمدهٔ بالادست در زمان خرید ثبت نشده است")
         item["upstream_rates"] = rates or []
+        is_traffic = item["action"] == "reverse_traffic"
         renewal = item["action"] == "reverse_renewal"
         if renewal and child.get("start_fresh") is True:
             item["action"] = "disable"
-        elif not renewal:
+        elif not renewal and not is_traffic:
             # Other live orders on the same subscription, in this bot or in
             # another tenant bot, make it shared: only this order's own
             # volume is taken back, the subscription stays active.
@@ -2715,9 +2849,10 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
             remaining = limit - item["removed_gb"] * 1024**3
             if remaining <= 0 or remaining < int(running.get("used_traffic") or 0):
                 raise ValueError("مصرف اشتراک اجازهٔ بازگردانی خودکار حجم را نمی‌دهد")
+            new_exp = int(round(float(expiry) - float(item["removed_months"]) * 86400 * 30))
             item["before"] = {"data_limit": limit, "expire": expiry}
-            item["expected"] = {"data_limit": remaining, "expire": expiry - item["removed_months"] * 86400 * 30}
-            running = {"data_limit": remaining, "expire": expiry - item["removed_months"] * 86400 * 30,
+            item["expected"] = {"data_limit": remaining, "expire": new_exp}
+            running = {"data_limit": remaining, "expire": new_exp,
                        "status": running["status"], "used_traffic": running["used_traffic"]}
         elif item["action"] == "reduce":
             limit, expiry = running["data_limit"], running["expire"]
@@ -2729,6 +2864,17 @@ def queue_spent_topup_reversal(env: dict, order_id: str, orders: dict) -> None:
             item["before"] = {"data_limit": limit, "expire": expiry}
             item["expected"] = {"data_limit": remaining, "expire": expiry}
             running = {"data_limit": remaining, "expire": expiry,
+                       "status": running["status"], "used_traffic": running["used_traffic"]}
+        elif item["action"] == "reverse_traffic":
+            limit = running["data_limit"]
+            if not isinstance(limit, int):
+                raise ValueError("حجم اشتراک قابل تطبیق نیست")
+            remaining = limit - item["removed_gb"] * 1024**3
+            if remaining <= 0 or remaining < int(running.get("used_traffic") or 0):
+                raise ValueError("مصرف اشتراک اجازهٔ بازگردانی خودکار حجم را نمی‌دهد")
+            item["before"] = {"data_limit": limit}
+            item["expected"] = {"data_limit": remaining}
+            running = {"data_limit": remaining, "expire": running["expire"],
                        "status": running["status"], "used_traffic": running["used_traffic"]}
         else:
             item["before"] = {"status": running["status"]}
@@ -2798,13 +2944,13 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
                     return True, "لغو شارژ ثبت شد؛ ربات مراحل باقی‌ماندهٔ برگشت را دوباره بررسی می‌کند"
                 return True, "شارژ لغو شد؛ مبلغ خرج‌نشدهٔ آن از کیف پول کسر شد و سفارش‌های ساخته‌شده با آن بررسی شدند"
         is_renewal = otype in ("renew", "reseller_renew")
-        if rejected_renewal and (not is_renewal or order.get("audit_status") != "pending_review"):
+        if rejected_renewal and (not (is_renewal or otype == "traffic") or order.get("audit_status") != "pending_review"):
             return False, "این تمدید دیگر در انتظار بررسی رسید نیست؛ وضعیت آن عوض شده است"
         uname = str(order.get("panel_username") or order.get("target_username") or "")
         if otype != "topup" and not uname:
             return False, "نام کاربری اشتراک در سفارش ثبت نشده است؛ لغو نیاز به بررسی دستی دارد"
-        disable_fresh = rejected_renewal and order.get("start_fresh") is True
-        if uname and otype != "topup" and not disable_fresh:
+        disable_fresh = rejected_renewal and is_renewal and order.get("start_fresh") is True
+        if uname and otype not in ("topup", "traffic") and not disable_fresh:
             try:
                 shared = has_related_order_in_other_bot(env, uname)
             except (OSError, ValueError, AttributeError):
@@ -2847,9 +2993,9 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
     # (days/30); truncating it here would subtract too little time from
     # the panel sub on reversal.
     months = float(order.get("months") or 0)
-    rev_owner = get_revenue_owner_uid(env)
+    rev_owner = int(order.get("credited_revenue_owner") or 0) or get_revenue_owner_uid(env)
     manual_credit = pm in ("admin_manual", "admin_miniapp")
-    if manual_credit and order.get("admin_id") and not is_tenant_bot(env):
+    if manual_credit and not order.get("credited_revenue_owner") and order.get("admin_id") and not is_tenant_bot(env):
         rev_owner = int(order["admin_id"])
     direct_payment = pm in ("card", "usdt", "card_miniapp", "usdt_miniapp")
     reverse_revenue = (
@@ -2878,7 +3024,7 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
                     )
         else:
             if uname:
-                user_path = f"/api/user/{urllib.parse.quote(uname)}"
+                user_path = f"/api/user/{urllib.parse.quote(uname, safe='')}"
                 if otype == "traffic":
                     # A traffic purchase only added volume (no reset, no
                     # expiry change), so reverting it just takes that
@@ -2900,7 +3046,7 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
                     side_effect_started = True
                     panel_request(env, user_path, method="PUT", body={
                         "data_limit": new_limit,
-                        "expire": int(expire) - months * 30 * 86400,
+                        "expire": int(round(float(expire) - months * 30 * 86400)),
                     })
                 else:
                     side_effect_started = True
@@ -2910,14 +3056,17 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
                         raise RuntimeError("پنل غیرفعال شدن اشتراک را تأیید نکرد")
             if pm in ("wallet", "wallet_miniapp", "reseller_wallet", "reseller_miniapp") and amt > 0 and target_uid > 0:
                 side_effect_started = True
-                ok, _ = adjust_wallet_balance(target_uid, amt, note=f"بازگردانی سفارش #{order_id}")
+                ok, _ = adjust_wallet_balance(
+                    target_uid, amt, note=f"بازگردانی سفارش #{order_id}",
+                    refund_shares={order_id: amt}, operation_id=f"order-refund:{order_id}",
+                )
                 if not ok:
                     raise RuntimeError("برگشت وجه به کیف پول کاربر انجام نشد")
             if gb > 0 and otype != "trial":
                 side_effect_started = True
                 refund_upstream_chain(DATA_DIR, gb, note=f"بازگردانی سفارش #{order_id}", rates=order.get("upstream_rates"))
                 if otype.startswith("reseller_") or get_reseller(target_uid):
-                    record_reseller_sale(target_uid, -gb, count=0 if is_renewal else -1)
+                    record_reseller_sale(target_uid, -gb, count=0 if (is_renewal or otype == "traffic") else -1)
         if reverse_revenue:
             with users_file_lock(USERS_PATH):
                 users = load_json(USERS_PATH)
@@ -2954,9 +3103,12 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
                 refund_line = "برای برگشت وجه پرداختی، با پشتیبانی در ارتباط باشید.\n"
             else:
                 refund_line = ""
-            if is_renewal and uname:
+            if otype == "traffic" and uname:
+                sub_line = (f"ترافیک اضافه‌شده به اشتراک <code>{html.escape(uname)}</code> لغو شد؛ "
+                            f"{gb:,} گیگابایت از حجم آن کم شد.\n")
+            elif is_renewal and order.get("start_fresh") is not True and uname:
                 sub_line = (f"تمدید اشتراک <code>{html.escape(uname)}</code> لغو شد؛ "
-                            f"{gb:,} گیگابایت و {months} ماه از آن کم شد.\n")
+                            f"{gb:,} گیگابایت و {months:g} ماه از آن کم شد.\n")
             elif otype not in ("topup", "trial") and uname:
                 sub_line = f"اشتراک <code>{html.escape(uname)}</code> در پنل غیرفعال شد.\n"
             else:
@@ -2984,8 +3136,10 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
                       "وجه پرداختی کاربر به‌صورت خودکار برنمی‌گردد، برای برگشت به کارت/تتر با پشتیبانی هماهنگ کنید.")
     else:
         money_line = f"مبلغ سفارش {fmt_rial(amt)} بود."
-    if is_renewal and uname:
-        sub_line = f"تمدید اشتراک {uname} لغو شد؛ {gb:,} گیگابایت و {months} ماه از اشتراک کم شد."
+    if otype == "traffic" and uname:
+        sub_line = f"ترافیک اضافه‌شده به اشتراک {uname} لغو شد؛ {gb:,} گیگابایت از حجم آن کم شد."
+    elif is_renewal and order.get("start_fresh") is not True and uname:
+        sub_line = f"تمدید اشتراک {uname} لغو شد؛ {gb:,} گیگابایت و {months:g} ماه از اشتراک کم شد."
     elif otype not in ("topup", "trial") and uname:
         sub_line = f"اشتراک {uname} در پنل غیرفعال شد."
     else:
@@ -3450,12 +3604,12 @@ def send_backup_zip(token: str, env: dict[str, str], targets: set[int] | None = 
             def add_wallet_pair(directory: Path) -> None:
                 users_path = directory / "users.json"
                 with users_file_lock(users_path):
-                    prefix = str(directory.relative_to(DATA_DIR)) + "/" if directory != DATA_DIR else ""
+                    prefix = directory.relative_to(DATA_DIR).as_posix() + "/" if directory != DATA_DIR else ""
                     if not add_store_docs(directory, ("users.json", "ledger.json"), prefix):
                         for name in ("users.json", "ledger.json"):
                             path = directory / name
                             if path.exists():
-                                zf.write(path, arcname=str(path.relative_to(DATA_DIR)))
+                                zf.write(path, arcname=path.relative_to(DATA_DIR).as_posix())
 
             def add_plain_file(path: Path, arcname: str) -> None:
                 """Write one JSON file into the zip, redacting panel
@@ -3475,20 +3629,40 @@ def send_backup_zip(token: str, env: dict[str, str], targets: set[int] | None = 
                     if p not in (USERS_PATH, LEDGER_PATH) and p.exists():
                         add_plain_file(p, p.name)
             add_wallet_pair(DATA_DIR)
-            if TENANTS_DIR.exists():
-                tenant_files = list(TENANTS_DIR.rglob("*.json"))
+            if TENANTS_DIR.exists() and not TENANTS_DIR.is_symlink():
+                tenants_resolved = TENANTS_DIR.resolve()
+                db_name = store.STORE_FILENAME if store is not None else "store.db"
+                tenant_files = [
+                    p for p in TENANTS_DIR.rglob("*.json")
+                    if not p.is_symlink() and not p.parent.is_symlink()
+                    and p.parent.resolve().is_relative_to(tenants_resolved)
+                ]
+                store_dbs = [
+                    p for p in TENANTS_DIR.rglob(db_name)
+                    if not p.is_symlink() and not p.parent.is_symlink()
+                    and p.parent.resolve().is_relative_to(tenants_resolved)
+                ]
                 tenant_wallets = {p.parent for p in tenant_files if p.name in ("users.json", "ledger.json")}
-                tenant_wallets.update(p.parent for p in TENANTS_DIR.rglob("users.wallet-pending"))
+                tenant_wallets.update(
+                    p.parent for p in TENANTS_DIR.rglob("users.wallet-pending")
+                    if not p.is_symlink() and not p.parent.is_symlink()
+                    and p.parent.resolve().is_relative_to(tenants_resolved)
+                )
+                tenant_wallets.update(p.parent for p in store_dbs)
                 for directory in sorted(tenant_wallets):
                     add_wallet_pair(directory)
-                tenant_dirs = {p.parent for p in tenant_files}
+                tenant_dirs = {p.parent for p in tenant_files} | {p.parent for p in store_dbs}
                 for directory in sorted(tenant_dirs):
-                    prefix = str(directory.relative_to(DATA_DIR)) + "/"
-                    others = [p.name for p in directory.glob("*.json") if p.name not in ("users.json", "ledger.json")]
-                    if not add_store_docs(directory, others, prefix):
+                    prefix = directory.relative_to(DATA_DIR).as_posix() + "/"
+                    disk_others = [
+                        p.name for p in directory.glob("*.json")
+                        if p.name not in ("users.json", "ledger.json") and not p.is_symlink()
+                    ]
+                    store_names = list(dict.fromkeys([*main_names, *disk_others]))
+                    if not add_store_docs(directory, store_names, prefix):
                         for p in tenant_files:
                             if p.parent == directory and p.name not in ("users.json", "ledger.json"):
-                                add_plain_file(p, str(p.relative_to(DATA_DIR)))
+                                add_plain_file(p, p.relative_to(DATA_DIR).as_posix())
         now_tehran = _fmt_jalali_dt(datetime.now(timezone.utc) + timedelta(hours=3, minutes=30))
         caption = f"🗄 <b>بکاپ خودکار دیتابیس ربات</b>\n🕒 {now_tehran}"
         for adm_id in targets:
@@ -4128,14 +4302,14 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
         send_message(token, chat_id, txt, reply_markup=kb)
 
 
-def renewal_preview(user: dict, gb: int, months: int, *, breakdown: bool = False) -> str:
+def renewal_preview(user: dict, gb: int, months: int | float, *, breakdown: bool = False) -> str:
     """Preview of a renewal. Every renewal starts from scratch now (the
     "add to remaining" mode is gone), so the preview always shows the new
     period only and notes that the previous volume/time do not carry over."""
     now = int(time.time())
     tz = timezone(timedelta(hours=3, minutes=30))
     date = lambda ts: _fmt_jalali_dt(datetime.fromtimestamp(ts, tz))
-    days = months * 30
+    days = int(round(float(months) * 30))
     return (f"📦 حجم دورهٔ جدید: {gb} گیگابایت\n"
             f"⏳ اعتبار دورهٔ جدید: {days} روز از زمان تمدید\n"
             f"📅 انقضای جدید: {date(now + days * 86400)}\n"
@@ -4206,7 +4380,7 @@ def show_invoice(
         return
     purchase_alias = invoice.get("subscription_alias") or ""
     title = f"🔄 <b>پیش‌فاکتور تمدید ({html.escape(target_username)})</b>" if is_renew else "🧾 <b>پیش‌فاکتور اشتراک جدید</b>"
-    plan_lines = f"📦 حجم: <b>{gb} گیگابایت</b>\n⏳ مدت اعتبار: <b>{months} ماه</b> ({months * 30} روز)\n"
+    plan_lines = f"📦 حجم: <b>{gb} گیگابایت</b>\n⏳ مدت اعتبار: <b>{months:g} ماه</b> ({int(round(float(months) * 30))} روز)\n"
     if is_renew:
         preview_user = None
         try:
@@ -4289,7 +4463,7 @@ def show_invoice(
             pay_rows.append([{"text": "🪙 پرداخت تتر (BEP20 - تایید خودکار)", "callback_data": f"pay:usdt:{inv_id}", "style": "success"}])
         if coupon_allowed:
             pay_rows.append([{"text": "🎟 اعمال کد تخفیف", "callback_data": f"coupon:{inv_id}"}])
-        pay_rows.append([{"text": "🔙 تغییر مدت", "callback_data": f"{prefix}_gb:{gb}"}, {"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
+    pay_rows.append([{"text": "🔙 تغییر مدت", "callback_data": f"{prefix}_gb:{gb}"}, {"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
     kb = {"inline_keyboard": pay_rows}
     if message_id is not None:
         edit_message(token, chat_id, message_id, txt, reply_markup=kb)
@@ -4509,6 +4683,7 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
         raise
     except Exception:
         refund_upstream_chain(DATA_DIR, order_gb, rates=upstream_rates)
+        finish_coupon(coupon_code, order["user_id"], coupon_ref, used=False)
         raise
 
     rev_owner = get_revenue_owner_uid(env)
@@ -4524,6 +4699,7 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
         orders = load_json(ORDERS_PATH)
         orders[order_id]["status"] = "approved"
         orders[order_id]["upstream_rates"] = upstream_rates
+        orders[order_id]["credited_revenue_owner"] = rev_owner if credits_sales else 0
         # A traffic order is not a new subscription: it only adds volume to
         # an existing one, so it must not carry a panel_username, or the
         # services list would show the same sub twice (and a trial sub
@@ -4733,8 +4909,34 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
             except Exception as e:
                 with orders_lock:
                     orders = load_json(ORDERS_PATH)
-                    if orders.get(order_id, {}).get("status") != "processing":
-                        log.exception("Order %s failed after leaving processing", order_id)
+                    cur_ord = orders.get(order_id, {})
+                    cur_st = cur_ord.get("status")
+                    if cur_st != "processing":
+                        log.exception("Order %s failed after leaving processing (status=%s)", order_id, cur_st)
+                        if cur_st in ("crediting", "renewal_review") and cur_ord.get("audit_status") == "pending_review":
+                            # Wallet was credited or panel was reset; still send audit alert so receipt is not orphaned.
+                            audit_cap = (
+                                f"⚡ <b>فعال‌سازی فوری کارت‌به‌کارت #{order_id} (نیازمند بررسی واریز — {html.escape(str(cur_st))})</b>\n\n"
+                                f"👤 کاربر: <code>{user_id}</code> (@{html.escape(username)})\n"
+                                f"💵 مبلغ یکتای واریزی: <b>{fmt_rial(p['total_toman'])}</b>\n"
+                                f"⚠️ خطا در تکمیل خودکار: {html.escape(str(e))}"
+                            )
+                            audit_kb = {
+                                "inline_keyboard": [[
+                                    {"text": "✅ واریز تایید شد", "callback_data": f"adm_audit_ok:{order_id}"},
+                                    {"text": "🚫 فیش جعلی (قطع اکانت)", "callback_data": f"adm_audit_fake:{order_id}"},
+                                ]]
+                            }
+                            for adm_id in get_admin_ids(env):
+                                try:
+                                    if "photo" in m and m["photo"]:
+                                        tg_api(token, "sendPhoto", {"chat_id": adm_id, "photo": m["photo"][-1]["file_id"], "caption": audit_cap, "parse_mode": "HTML", "reply_markup": audit_kb})
+                                    elif "document" in m:
+                                        tg_api(token, "sendDocument", {"chat_id": adm_id, "document": m["document"]["file_id"], "caption": audit_cap, "parse_mode": "HTML", "reply_markup": audit_kb})
+                                    else:
+                                        send_message(token, adm_id, audit_cap, reply_markup=audit_kb)
+                                except Exception:
+                                    pass
                         return
                     orders[order_id]["status"] = "pending"
                     orders[order_id].pop("audit_status", None)
@@ -5070,9 +5272,10 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             send_message(token, chat_id, err_up, env=env, user_id=user_id)
             return
         try:
+            trial_oid = f"TR{secrets.token_hex(3).upper()}"
             u = create_panel_user(
                 env,
-                f"TRIAL_{user_id}",
+                trial_oid,
                 user_id,
                 trial_gb,
                 1,
@@ -5082,6 +5285,25 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             )
             full_sub = normalize_sub_url(env, u.get("subscription_url") or "", is_trial=True)
             uname = u["username"]
+            with orders_lock:
+                orders = load_json(ORDERS_PATH)
+                orders[trial_oid] = {
+                    "id": trial_oid,
+                    "user_id": user_id,
+                    "username": (m.get("from") or {}).get("username") or "",
+                    "type": "trial",
+                    "gb": trial_gb,
+                    "months": 0,
+                    "total_toman": 0,
+                    "usdt_amount": 0,
+                    "pay_method": "trial",
+                    "status": "approved",
+                    "upstream_rates": upstream_rates,
+                    "panel_username": uname,
+                    "sub_url": full_sub,
+                    "created_at": now,
+                }
+                save_json(ORDERS_PATH, orders)
             caption = (
                 f"🎁 <b>اشتراک تست رایگان شما آماده است!</b>\n\n"
                 f"🆔 نام کاربری: <code>{html.escape(uname)}</code>\n"
@@ -5346,24 +5568,29 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 ppg = int(cfg.get("reseller_price_per_gb", 5000))
                 min_amt = min_gb * ppg
             # The user types Rial; the minimum/maximum are Toman internally.
-            if not clean.isdigit() or int(clean) < min_amt * 10 or int(clean) > 2000000000:
-                send_message(token, chat_id, f"❌ مبلغ باید حداقل <b>{fmt_rial(min_amt)}</b> باشد (مثلاً <code>{min_amt * 10}</code>). دوباره بفرستید:", env=env, user_id=user_id)
+            max_topup = _safe_int(cfg.get("topup_max_toman"), 10_000_000)
+            max_rial = min(2000000000, max_topup * 10) if step == "await_topup_amount" else 2000000000
+            if not clean.isdigit() or int(clean) < min_amt * 10 or int(clean) > max_rial:
+                send_message(token, chat_id, f"❌ مبلغ باید بین <b>{fmt_rial(min_amt)}</b> تا <b>{fmt_rial(max_rial // 10)}</b> باشد (مثلاً <code>{min_amt * 10}</code>). دوباره بفرستید:", env=env, user_id=user_id)
                 return
             user_states.pop(user_id, None)
             amt = rial_to_toman(clean)
-            rate = get_usdt_toman_rate()
-            usdt_amt = max(0.01, round(amt / rate, 2))
+            try:
+                rate = get_usdt_toman_rate()
+            except Exception:
+                rate = None
             card_lbl = "💳 شارژ کارت‌به‌کارت"
-            kb = {
-                "inline_keyboard": [
-                    [{"text": card_lbl, "callback_data": f"topup_pay:card:{amt}"}],
-                    [{"text": "🪙 شارژ تتر (BEP20 - تایید خودکار)", "callback_data": f"topup_pay:usdt:{amt}"}],
-                ]
-            }
+            rows = [[{"text": card_lbl, "callback_data": f"topup_pay:card:{amt}"}]]
+            usdt_note = ""
+            if rate:
+                usdt_amt = max(0.01, round(amt / rate, 2))
+                usdt_note = f" (<code>{usdt_amt} USDT</code>)"
+                rows.append([{"text": "🪙 شارژ تتر (BEP20 - تایید خودکار)", "callback_data": f"topup_pay:usdt:{amt}"}])
+            kb = {"inline_keyboard": rows}
             send_message(
                 token,
                 chat_id,
-                f"👛 <b>فاکتور شارژ کیف پول</b>\n\n💵 مبلغ: <b>{fmt_rial(amt)}</b> (<code>{usdt_amt} USDT</code>)\nروش پرداخت را انتخاب کنید:",
+                f"👛 <b>فاکتور شارژ کیف پول</b>\n\n💵 مبلغ: <b>{fmt_rial(amt)}</b>{usdt_note}\nروش پرداخت را انتخاب کنید:",
                 reply_markup=kb,
             )
             return
@@ -5584,7 +5811,9 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 send_message(token, chat_id, "❌ فرمت صحیح: <code>CODE PERCENT [MAX_USES]</code>\nمثلاً: <code>OFF20 20 50</code> (دوباره بفرستید):", env=env, user_id=user_id)
                 return
             try:
-                code = parts[0].upper()
+                code = parts[0].strip().upper()
+                if not re.fullmatch(r"[A-Z0-9_-]{2,24}", code):
+                    raise ValueError("کد تخفیف باید ۲ تا ۲۴ حرف انگلیسی، عدد، خط تیره یا زیرخط باشد")
                 pct = float(parts[1].replace("%", ""))
                 max_uses = int(parts[2]) if len(parts) >= 3 else 1
                 if pct <= 0 or pct > 90 or max_uses < 1:
@@ -5823,6 +6052,8 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                     # Price-per-GB keys are typed in Rial, stored in Toman.
                     if key in RIAL_SETTING_KEYS:
                         val = rial_to_toman(val)
+                        if val <= 0:
+                            raise ValueError("حداقل مبلغ ۱۰۰ ریال (۱۰ تومان) است")
                 elif key == "reseller_max_gb_per_acc":
                     val = int(t.replace(",", "").strip())
                     if val < 0:
@@ -5842,8 +6073,11 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                     val = nums
                 elif key in ("pct_under_threshold", "pct_over_threshold", "renew_discount_pct", "global_discount_pct", "referral_reward_pct"):
                     val = float(t.replace("%", "").strip())
-                    if val < 0 or val > 100:
-                        raise ValueError("باید بین ۰ تا ۱۰۰ باشد")
+                    max_pct = 90 if key in ("renew_discount_pct", "global_discount_pct") else 100
+                    if val < 0 or val > max_pct:
+                        raise ValueError(f"باید بین ۰ تا {max_pct} باشد")
+                elif key == "notice_banner":
+                    val = "" if t.strip() in ("", "-") else t.strip()
                 else:
                     val = t.strip()
                     if not val:
@@ -6257,7 +6491,10 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         upstream_rates = []
         ok_up, err_up = charge_upstream_chain(DATA_DIR, gb, rates=upstream_rates)
         if not ok_up:
-            adjust_wallet_balance(user_id, cost)
+            adjust_wallet_balance(
+                user_id, cost, note=f"برگشت خطای موجودی بالادست (#{order_id})",
+                refund_shares={order_id: cost}, operation_id=f"order-refund:{order_id}",
+            )
             send_message(token, chat_id, err_up, env=env, user_id=user_id)
             return
         try:
@@ -6274,9 +6511,29 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 }
                 save_json(ORDERS_PATH, orders)
             record_reseller_sale(user_id, gb, count=0)
+        except FreshRenewalNeedsReview as e:
+            with orders_lock:
+                orders = load_json(ORDERS_PATH)
+                orders[order_id] = {
+                    "id": order_id, "type": "reseller_renew", "target_username": renew_u,
+                    "user_id": user_id, "tg_username": cb["from"].get("username") or "-",
+                    "gb": gb, "months": months, "pay_method": "reseller_wallet",
+                    "upstream_rates": upstream_rates, "tx_key": f"res:{order_id}", "total_toman": cost, "usdt_amount": 0, "usdt_rate": 0,
+                    "status": "renewal_review", "review_reason": str(e),
+                    "created_at": int(time.time()), "panel_username": renew_u, "sub_url": "",
+                }
+                save_json(ORDERS_PATH, orders)
+            send_message(
+                token, chat_id,
+                f"⚠️ سفارش <code>#{order_id}</code> نیازمند بررسی دستی پنل است؛ لطفاً دوباره پرداخت نکنید.\n{html.escape(str(e))}",
+                env=env, user_id=user_id,
+            )
         except Exception as e:
             refund_upstream_chain(DATA_DIR, gb, rates=upstream_rates)
-            adjust_wallet_balance(user_id, cost)
+            adjust_wallet_balance(
+                user_id, cost, note=f"برگشت خطای سفارش #{order_id}",
+                refund_shares={order_id: cost}, operation_id=f"order-refund:{order_id}",
+            )
             send_message(token, chat_id, f"❌ خطا در تمدید (مبلغ برگشت خورد): {html.escape(str(e))}", env=env, user_id=user_id)
         else:
             try:
@@ -6306,7 +6563,10 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         upstream_rates = []
         ok_up, err_up = charge_upstream_chain(DATA_DIR, gb, rates=upstream_rates)
         if not ok_up:
-            adjust_wallet_balance(user_id, cost)
+            adjust_wallet_balance(
+                user_id, cost, note=f"برگشت خطای سفارش #{order_id}",
+                refund_shares={order_id: cost}, operation_id=f"order-refund:{order_id}",
+            )
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "موجودی بالادست کافی نیست", "show_alert": True})
             send_message(token, chat_id, err_up, env=env, user_id=user_id)
             return
@@ -6329,7 +6589,10 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             record_reseller_sale(user_id, gb, count=1)
         except Exception as e:
             refund_upstream_chain(DATA_DIR, gb, rates=upstream_rates)
-            adjust_wallet_balance(user_id, cost)
+            adjust_wallet_balance(
+                user_id, cost, note=f"برگشت خطای سفارش #{order_id}",
+                refund_shares={order_id: cost}, operation_id=f"order-refund:{order_id}",
+            )
             send_message(token, chat_id, f"❌ خطا در ساخت (مبلغ برگشت خورد): {html.escape(str(e))}", env=env, user_id=user_id)
         else:
             try:
@@ -6371,7 +6634,11 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         upstream_rates = []
         ok_up, err_up = charge_upstream_chain(DATA_DIR, cnt * gb, rates=upstream_rates)
         if not ok_up:
-            adjust_wallet_balance(user_id, cost)
+            adjust_wallet_balance(
+                user_id, cost, note=f"برگشت خرید گروهی #{inv_id}",
+                refund_shares=dict.fromkeys(order_ids, unit_cost),
+                operation_id=f"bulk-refund:{inv_id}:up",
+            )
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "موجودی بالادست کافی نیست", "show_alert": True})
             send_message(token, chat_id, err_up, env=env, user_id=user_id)
             return
@@ -6379,6 +6646,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         edit_message(token, chat_id, msg_id, f"⏳ در حال ساخت {cnt} اکانت...")
         created_items = []
         created_ok = 0
+        succeeded_oids = set()
         brand = str(inv.get("subscription_alias") or "")
         names = branded_panel_names(brand, numbered=cnt > 1)
         for oid in order_ids:
@@ -6400,13 +6668,19 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     }
                     save_json(ORDERS_PATH, orders)
                 created_ok += 1
+                succeeded_oids.add(oid)
                 created_items.append((oid, uname, full_sub, alias))
             except Exception as e:
                 log.exception("Bulk creation failed for order %s", oid)
         if created_ok < cnt:
             refund_upstream_chain(DATA_DIR, (cnt - created_ok) * gb, rates=upstream_rates)
             refund = (cnt - created_ok) * unit_cost
-            _, new_bal = adjust_wallet_balance(user_id, refund)
+            failed_oids = [oid for oid in order_ids if oid not in succeeded_oids]
+            _, new_bal = adjust_wallet_balance(
+                user_id, refund, note=f"برگشت خرید گروهی #{inv_id}",
+                refund_shares=dict.fromkeys(failed_oids, unit_cost),
+                operation_id=f"bulk-refund:{inv_id}",
+            )
         if created_ok > 0:
             record_reseller_sale(user_id, created_ok * gb, count=created_ok)
         send_message(token, chat_id, f"✅ <b>{created_ok} از {cnt} اکانت ساخته شد</b> (موجودی: <b>{fmt_rial(new_bal)}</b>)\n\n", env=env, user_id=user_id)
@@ -6657,7 +6931,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         cfg = get_settings(env)
         try:
             if action == "sub_revoke":
-                u = panel_request(env, f"/api/user/{urllib.parse.quote(uname)}/revoke_sub", method="POST")
+                u = panel_request(env, f"/api/user/{urllib.parse.quote(uname, safe='')}/revoke_sub", method="POST")
                 is_tr = any(o.get("panel_username") == uname and (o.get("type") == "trial" or (not o.get("type") and str(uname).startswith("trial"))) for o in orders.values())
                 full_sub = normalize_sub_url(env, u.get("subscription_url") or "", is_trial=is_tr)
                 with orders_lock:
@@ -6665,6 +6939,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     for o in orders.values():
                         if o.get("panel_username") == uname:
                             o["sub_url"] = full_sub
+                            if o.get("renewed_by_link"):
+                                o.pop("renew_link_proof", None)
+                                o["renewed_by_link"] = False
                     save_json(ORDERS_PATH, orders)
                 send_qr_with_sub(
                     token,
@@ -6773,11 +7050,12 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
     if data.startswith("pay:"):
         _, method, inv_id = data.split(":", 2)
         inv = get_invoice(inv_id)
-        if not inv or inv.get("user_id", user_id) != user_id:
-            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "پیش‌فاکتور منقضی شده، دوباره انتخاب کنید", "show_alert": True})
+        if not inv or inv.get("user_id", user_id) != user_id or inv.get("paid") or inv.get("cancelled"):
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "پیش‌فاکتور منقضی یا قبلاً پرداخت شده است", "show_alert": True})
             return
         gb = int(inv["gb"])
-        months = int(inv["months"])
+        raw_m = float(inv["months"])
+        months = int(raw_m) if raw_m == int(raw_m) else raw_m
         target_username = inv.get("target_username", "")
         # Every renewal starts from scratch now (no "add to remaining" mode).
         start_fresh = bool(target_username)
@@ -6848,13 +7126,24 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     send_purchase_subscription(token, chat_id, env, user_id, oid, username, sub_url,
                                                gb, months, p, alias=username if purchase_alias else "")
                 if created < qty:
-                    adjust_wallet_balance(user_id, (qty - created) * unit_cost, note=f"برگشت خرید گروهی #{inv_id}")
+                    failed_ids = order_ids[created:]
+                    adjust_wallet_balance(
+                        user_id, (qty - created) * unit_cost,
+                        note=f"برگشت خرید گروهی #{inv_id}",
+                        refund_shares=dict.fromkeys(failed_ids, unit_cost),
+                        operation_id=f"bulk-refund:{inv_id}",
+                    )
                 finish_coupon(coupon_code, user_id, inv_id, used=bool(created))
                 if created:
                     if get_reseller(user_id):
                         record_reseller_sale(user_id, created * gb, count=created)
                     grant_referral_reward(token, env, user_id)
-                edit_message(token, chat_id, msg_id, f"✅ {created} از {qty} اشتراک ساخته شد.")
+                bulk_msg = (
+                    f"✅ {created} از {qty} اشتراک ساخته شد."
+                    if created == qty
+                    else f"⚠️ {created} از {qty} اشتراک ساخته شد و مبلغ {qty - created} مورد به کیف پول برگشت."
+                )
+                edit_message(token, chat_id, msg_id, bulk_msg)
                 return
             order_id = secrets.token_hex(4).upper()
             ok_bal, new_bal = adjust_wallet_balance(user_id, -p["total_toman"], note=f"پرداخت فاکتور {gb}GB/{months}M",
@@ -6895,15 +7184,30 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "✅ از کیف پول پرداخت شد"})
             try:
                 uname = fulfill_approved_order(token, env, order_id, order)
+            except FreshRenewalNeedsReview as e:
+                log.exception("Wallet renewal %s needs panel reconciliation", order_id)
+                send_message(
+                    token, chat_id,
+                    f"⚠️ سفارش <code>#{order_id}</code> نیازمند بررسی دستی پنل است؛ لطفاً دوباره پرداخت نکنید.\n{html.escape(str(e))}",
+                    env=env, user_id=user_id,
+                )
+                return
             except Exception as e:
                 with orders_lock:
                     orders = load_json(ORDERS_PATH)
                     if orders.get(order_id, {}).get("status") != "processing":
                         log.exception("Wallet order %s failed after leaving processing", order_id)
+                        send_message(token, chat_id, f"⚠️ سفارش <code>#{order_id}</code> در وضعیت نیمه‌تمام است و نیازمند بررسی پشتیبانی است.", env=env, user_id=user_id)
                         return
-                    orders.pop(order_id, None)
+                    orders[order_id]["status"] = "refunded"
                     save_json(ORDERS_PATH, orders)
-                adjust_wallet_balance(user_id, p["total_toman"])
+                finish_coupon(coupon_code, user_id, inv_id, used=False)
+                adjust_wallet_balance(
+                    user_id, p["total_toman"],
+                    note=f"برگشت خطای سفارش #{order_id}",
+                    refund_shares={order_id: p["total_toman"]},
+                    operation_id=f"order-refund:{order_id}",
+                )
                 send_message(token, chat_id, f"❌ خطا در ساخت اشتراک (مبلغ به کیف پول برگشت خورد): {html.escape(str(e))}", env=env, user_id=user_id)
                 return
             edit_message(token, chat_id, msg_id, f"✅ پرداخت از کیف پول انجام شد (موجودی باقیمانده: <b>{fmt_rial(new_bal)}</b>). اشتراک <code>{html.escape(uname)}</code> ارسال شد.")
@@ -6920,7 +7224,12 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         # pays exactly what the invoice showed. Fall back to a fresh unique
         # amount only if the invoice somehow has none.
         stored_usdt = inv.get("usdt_amount")
-        usdt_amt = max(0.01, float(stored_usdt)) if stored_usdt else unique_usdt_amount(max(0.01, float(p["usdt_amount"])))
+        if stored_usdt:
+            usdt_amt = max(0.01, float(stored_usdt))
+        elif p["usdt_amount"] is not None:
+            usdt_amt = unique_usdt_amount(max(0.01, float(p["usdt_amount"])))
+        else:
+            usdt_amt = 0.0
         receipt_state = {
             "gb": gb,
             "months": months,
@@ -7324,12 +7633,15 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             return
         act, order_id = data.split(":", 1)
         audit_order = load_json(ORDERS_PATH).get(order_id, {})
-        if act == "adm_audit_fake" and audit_order.get("type") in ("renew", "reseller_renew"):
+        if act == "adm_audit_fake" and audit_order.get("type") in ("renew", "reseller_renew", "traffic"):
             ok, message = revert_approved_order(env, order_id, token=token, rejected_renewal=True)
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": message[:180], "show_alert": not ok})
             if ok:
                 _flag_card_manual_review(str(audit_order["user_id"]))
-                tg_api(token, "editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id, "reply_markup": {"inline_keyboard": []}})
+                try:
+                    tg_api(token, "editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id, "reply_markup": {"inline_keyboard": []}})
+                except Exception:
+                    pass
             return
         with orders_lock:
             orders = load_json(ORDERS_PATH)
@@ -7371,23 +7683,36 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     return
                 if done:
                     tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"رسید رد شد؛ شارژ #{order_id} لغو شد. کاربر مسدود نشد."})
+                    try:
+                        tg_api(token, "editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id, "reply_markup": {"inline_keyboard": []}})
+                    except Exception:
+                        pass
+                    send_message(token, chat_id, f"🚫 رسید شارژ <code>#{order_id}</code> به مبلغ {fmt_rial(int(order.get('total_toman') or 0))} رد شد و برگشت خورد.")
                     send_message(token, int(target_uid), f"رسید شارژ #{order_id} به مبلغ {fmt_rial(int(order['total_toman'] or 0))} تأیید نشد. اعتبار آن از کیف پول شما کسر شد و رسیدهای بعدی کارت‌به‌کارت نیاز به تأیید دستی دارند.")
                 else:
                     tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": message[:180], "show_alert": True})
                 return
-            order["status"] = "rejected"
-            order["audit_status"] = "fake"
-            save_json(ORDERS_PATH, orders)
+            order_copy = dict(order)
+            if order_copy.get("type") == "topup":
+                order["status"] = "rejected"
+                order["audit_status"] = "fake"
+                save_json(ORDERS_PATH, orders)
+            else:
+                gb_chk = int(order_copy.get("gb") or 0)
+                if gb_chk > 0 and missing_upstream_rates(DATA_DIR, order_copy.get("upstream_rates")):
+                    tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "نرخ عمدهٔ زمان خرید ثبت نشده است؛ نیاز به بررسی دستی", "show_alert": True})
+                    return
+                order["status"] = "reverting"
+                save_json(ORDERS_PATH, orders)
 
-        target_uid = order["user_id"]
-        _flag_card_manual_review(str(target_uid))
-
+        target_uid = order_copy["user_id"]
         action_note = ""
-        rev_owner = get_revenue_owner_uid(env)
-        if order.get("type") == "topup":
-            _, rem_b = adjust_wallet_balance_at(USERS_PATH, target_uid, -int(order["total_toman"]), note=f"کسر شارژ جعلی #{order_id}", allow_grace=True)
+        rev_owner = int(order_copy.get("credited_revenue_owner") or 0) or get_revenue_owner_uid(env)
+        if order_copy.get("type") == "topup":
+            _flag_card_manual_review(str(target_uid))
+            _, rem_b = adjust_wallet_balance_at(USERS_PATH, target_uid, -int(order_copy["total_toman"]), note=f"کسر شارژ جعلی #{order_id}", allow_grace=True)
             if rev_owner and str(target_uid) != str(rev_owner):
-                add_sales_wallet_balance(rev_owner, -int(order["total_toman"]), note=f"کسر فیش جعلی #{order_id}", exclude_order_id=order_id)
+                add_sales_wallet_balance(rev_owner, -int(order_copy["total_toman"]), note=f"کسر فیش جعلی #{order_id}", exclude_order_id=order_id)
             disabled_cnt = 0
             with orders_lock:
                 recent_subs = [
@@ -7396,31 +7721,55 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     and o.get("status") == "approved"
                     and o.get("type") in ("buy", "reseller_buy")
                     and o.get("panel_username")
-                    and int(o.get("created_at") or 0) >= int(order.get("credited_at") or order.get("created_at") or 0) - 1
+                    and int(o.get("created_at") or 0) >= int(order_copy.get("credited_at") or order_copy.get("created_at") or 0) - 1
                 ]
             for un_s in set(recent_subs):
                 try:
-                    panel_request(env, f"/api/user/{urllib.parse.quote(un_s)}", method="PUT", body={"status": "disabled"})
+                    panel_request(env, f"/api/user/{urllib.parse.quote(un_s, safe='')}", method="PUT", body={"status": "disabled"})
                     disabled_cnt += 1
                 except Exception:
                     pass
-            action_note = (f"مبلغ شارژ {fmt_rial(int(order['total_toman'] or 0))} از کیف پول کاربر کسر شد "
+            action_note = (f"مبلغ شارژ {fmt_rial(int(order_copy['total_toman'] or 0))} از کیف پول کاربر کسر شد "
                            f"(موجودی بعد: {fmt_rial(rem_b)})؛ اشتراک‌های غیرفعال‌شده: {disabled_cnt} اشتراک")
-        elif order.get("panel_username"):
-            if rev_owner and str(target_uid) != str(rev_owner) and order.get("pay_method") in ("card", "usdt", "card_miniapp", "usdt_miniapp"):
-                add_sales_wallet_balance(rev_owner, -int(order.get("total_toman") or 0), note=f"کسر فیش جعلی #{order_id}", exclude_order_id=order_id)
-            try:
-                panel_request(env, f"/api/user/{urllib.parse.quote(order['panel_username'])}", method="PUT", body={"status": "disabled"})
-                action_note = f"اشتراک <code>{html.escape(order['panel_username'])}</code> در پنل غیرفعال شد"
-            except Exception as e:
-                action_note = f"خطا در غیرفعال‌سازی اکانت: {html.escape(str(e))}"
+        else:
+            panel_uname = str(order_copy.get("panel_username") or "")
+            if panel_uname:
+                user_path = f"/api/user/{urllib.parse.quote(panel_uname, safe='')}"
+                try:
+                    panel_request(env, user_path, method="PUT", body={"status": "disabled"})
+                    pu_chk = panel_request(env, user_path)
+                    if pu_chk.get("status") != "disabled":
+                        raise RuntimeError("پنل غیرفعال شدن اشتراک را تأیید نکرد")
+                    action_note = f"اشتراک <code>{html.escape(panel_uname)}</code> در پنل غیرفعال شد"
+                except Exception as e:
+                    with orders_lock:
+                        orders = load_json(ORDERS_PATH)
+                        if orders.get(order_id, {}).get("status") == "reverting":
+                            orders[order_id]["status"] = "approved"
+                            save_json(ORDERS_PATH, orders)
+                    tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"خطا در غیرفعال‌سازی: {str(e)[:140]}", "show_alert": True})
+                    return
+            gb_val = int(order_copy.get("gb") or 0)
+            if gb_val > 0:
+                refund_upstream_chain(DATA_DIR, gb_val, note=f"کسر فیش جعلی #{order_id}", rates=order_copy.get("upstream_rates"))
+                if (order_copy.get("type") or "").startswith("reseller_") or get_reseller(int(target_uid)):
+                    record_reseller_sale(int(target_uid), -gb_val, count=-1)
+            if rev_owner and str(target_uid) != str(rev_owner) and order_copy.get("pay_method") in ("card", "usdt", "card_miniapp", "usdt_miniapp"):
+                add_sales_wallet_balance(rev_owner, -int(order_copy.get("total_toman") or 0), note=f"کسر فیش جعلی #{order_id}", exclude_order_id=order_id)
+            with orders_lock:
+                orders = load_json(ORDERS_PATH)
+                if order_id in orders:
+                    orders[order_id]["status"] = "rejected"
+                    orders[order_id]["audit_status"] = "fake"
+                    save_json(ORDERS_PATH, orders)
+            _flag_card_manual_review(str(target_uid))
 
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "🚫 رسید رد شد"})
         try:
             tg_api(token, "editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id, "reply_markup": {"inline_keyboard": []}})
         except Exception:
             pass
-        send_message(token, chat_id, f"🚫 رسید سفارش <code>#{order_id}</code> به مبلغ {fmt_rial(int(order.get('total_toman') or 0))} رد شد.\n• {action_note}\n• رسیدهای بعدی کارت‌به‌کارت کاربر <code>{target_uid}</code> نیاز به تأیید دستی دارند.")
+        send_message(token, chat_id, f"🚫 رسید سفارش <code>#{order_id}</code> به مبلغ {fmt_rial(int(order_copy.get('total_toman') or 0))} رد شد.\n• {action_note}\n• رسیدهای بعدی کارت‌به‌کارت کاربر <code>{target_uid}</code> نیاز به تأیید دستی دارند.")
         try:
             send_message(token, target_uid, f"🚫 سفارش <code>#{order_id}</code> به دلیل تأیید نشدن واریز لغو شد. رسیدهای بعدی کارت‌به‌کارت شما پس از بررسی مدیریت تأیید می‌شوند.")
         except Exception:
@@ -7928,7 +8277,7 @@ def _finalize_rejected_topup(order_id: str, orders: dict) -> tuple[bool, str]:
     order.update(status="rejected", audit_status="fake")
     save_json(ORDERS_PATH, orders)
     _flag_card_manual_review(str(order.get("user_id") or ""))
-    return True, ("رسید رد شد؛ شارژ #{order_id} لغو شد؛ مبلغ خرج‌نشدهٔ آن از کیف پول کسر شد. "
+    return True, (f"رسید رد شد؛ شارژ #{order_id} لغو شد؛ مبلغ خرج‌نشدهٔ آن از کیف پول کسر شد. "
                   "کاربر مسدود نشد، ولی رسیدهای بعدی کارت‌به‌کارت او نیاز به تأیید دستی دارند.")
 
 
@@ -8068,13 +8417,19 @@ def retry_rejected_topups(token: str, env: dict[str, str]) -> None:
     # S3: stranded top-up credits are recovered here (runs every 60s).
     recover_crediting_topups(token, env)
     with orders_lock:
-        orders = load_json(ORDERS_PATH)
-        for oid, entry in orders.items():
-            if entry.get("status") == "reverting" and entry.get("spent_topup_reversal"):
-                try:
+        reverting_ids = [
+            oid for oid, entry in load_json(ORDERS_PATH).items()
+            if entry.get("status") == "reverting" and entry.get("spent_topup_reversal")
+        ]
+    for oid in reverting_ids:
+        try:
+            with orders_lock:
+                orders = load_json(ORDERS_PATH)
+                entry = orders.get(oid)
+                if entry and entry.get("status") == "reverting" and entry.get("spent_topup_reversal"):
                     resume_spent_topup_reversal(env, oid, orders)
-                except Exception:
-                    log.exception("Could not resume spent wallet reversal %s", oid)
+        except Exception:
+            log.exception("Could not resume spent wallet reversal %s", oid)
     pending_ids = [
         oid for oid, order in load_json(ORDERS_PATH).items()
         if order.get("audit_status") == "rejecting_topup"
