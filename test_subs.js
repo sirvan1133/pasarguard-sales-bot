@@ -399,6 +399,23 @@ check('wizard has custom GB and custom days inputs, regular users only',
   && html.includes('function wzSubmitCustomDays()')
   && html.includes('wz.months = d / 30;'),
   'custom inputs must be gated on !state.isReseller and days convert to fractional months');
+check('admin settings form has the three minimum-GB inputs',
+  html.includes('id="adm_min_gb_user"') && html.includes('کف خرید کاربر (ربات مادر)')
+  && html.includes('id="adm_min_gb_reseller"') && html.includes('کف خرید نماینده عادی')
+  && html.includes('id="adm_min_gb_reseller_dedicated"') && html.includes('کف خرید نماینده اختصاصی')
+  && html.includes("'min_gb_user','min_gb_reseller','min_gb_reseller_dedicated'"),
+  'the three minima must round-trip through the fill and save key lists');
+check('shop GB pills below the minimum are hidden, custom GB clamps to it',
+  html.includes('const minGb = Math.max(1, parseInt(state.settings.min_gb) || 1);')
+  && html.includes('.filter(g => g >= minGb)')
+  && html.includes('if (!opts.length) opts = [minGb];')
+  && html.includes('if (n < minGb) {')
+  && html.includes('حداقل حجم خرید ${minGb} گیگ است.'),
+  'the bootstrap sends the effective min_gb for the current user; pills below it never show');
+check('wizard GB step and custom GB honour the same minimum',
+  html.includes("let opts = (state.settings.gb_options || [10, 20, 30, 50, 100, 200]).filter(g => g >= minGb);")
+  && html.includes('if (!n || n < minGb || n > 5000)'),
+  'the wizard pills filter by min_gb and a custom GB below it is refused with a toast');
 check('wizard option boxes are one size and one line (no wrapping)',
   html.includes('white-space: nowrap; min-height: 48px;')
   && html.includes('.wz-opt .wz-opt-label { overflow: hidden; text-overflow: ellipsis; min-width: 0; }')
@@ -434,7 +451,7 @@ function mkWzEl() {
 }
 const wzEls = { wzTitle: mkWzEl(), wzSteps: mkWzEl(), wzBody: mkWzEl(), wzBackBtn: mkWzEl(), wizardModal: mkWzEl(), wzRenewLinkInput: mkWzEl(), wzCustomGbInput: mkWzEl(), wzCustomDaysInput: mkWzEl(), wzRenewLinkBtn: mkWzEl(), renewModeFresh: mkWzEl(), renewModeAdd: mkWzEl() };
 const wzDocument = { getElementById(id) { return wzEls[id] || mkWzEl(); } };
-const wzState = { settings: { gb_options: [10, 30, 100] }, isReseller: false, subs: [
+const wzState = { settings: { gb_options: [10, 30, 100], min_gb: 20 }, isReseller: false, subs: [
   { username: 'u1', alias: 'سرویس اصلی', limit_gb: 30, expire_text: '1405-10-01', status: 'active' },
   { username: 'u2', alias: '', limit_gb: 100, expire_text: '1405-11-01', status: 'expired' },
 ] };
@@ -478,9 +495,9 @@ check('wizard opens on the action step (buy / renew / trial) with no back button
   && wzEls.wzSteps.textContent.includes('۱')
   && wzEls.wzBackBtn.style.display === 'none');
 WZ.wzPickAction('buy');
-check('buy path asks for GB (from the shop options)',
+check('buy path asks for GB (from the shop options, pills below the minimum hidden)',
   wzEls.wzTitle.textContent.includes('حجمی')
-  && wzEls.wzBody.innerHTML.includes('10 گیگ')
+  && !wzEls.wzBody.innerHTML.includes('10 گیگ')
   && wzEls.wzBody.innerHTML.includes('30 گیگ')
   && wzEls.wzBody.innerHTML.includes('100 گیگ')
   && wzEls.wzBackBtn.style.display !== 'none');
@@ -564,9 +581,17 @@ check('trial choice hands off to claimTrial',
 // Custom GB + custom days (regular users only).
 WZ.openWizard();
 WZ.wzPickAction('buy');
+check('GB step hides pills below the minimum (10 GB hidden, 30 and 100 shown)',
+  wzEls.wzBody.innerHTML.includes('30 گیگ') && wzEls.wzBody.innerHTML.includes('100 گیگ')
+  && !wzEls.wzBody.innerHTML.includes('10 گیگ'),
+  'gb_options [10,30,100] with min_gb 20 must show only 30 and 100');
 check('GB step shows the custom-volume input for a regular user',
   wzEls.wzBody.innerHTML.includes('wzCustomGbInput')
   && wzEls.wzBody.innerHTML.includes('حجم دلخواه'));
+wzEls.wzCustomGbInput.value = '10';
+WZ.wzSubmitCustomGb();
+check('a custom GB below the minimum is refused with a toast, staying on the GB step',
+  wzCalls.some(c => c[0] === 'toast') && wzEls.wzTitle.textContent.includes('حجمی'));
 wzEls.wzCustomGbInput.value = '0';
 WZ.wzSubmitCustomGb();
 check('a custom GB outside 1-5000 is refused with a toast, staying on the GB step',

@@ -1030,7 +1030,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "trial_enabled": True,
                         "trial_next_at": 0,
                     },
-                    "settings": {"gb_options": cfg.get("gb_options", bot.DEFAULT_GB_OPTIONS), "notice_banner": "🔥 نسخه نمایشی VPN VIP | تخفیف ویژه خریدهای بالای ۵۰ گیگ فعال است!"},
+                    "settings": {"gb_options": cfg.get("gb_options", bot.DEFAULT_GB_OPTIONS), "min_gb": 1, "notice_banner": "🔥 نسخه نمایشی VPN VIP | تخفیف ویژه خریدهای بالای ۵۰ گیگ فعال است!"},
                     "payment": {
                         "card_number": "6037-99**-****-1234",
                         "card_owner": "حساب نمایشی تست",
@@ -1278,7 +1278,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "trial_enabled": bool(cfg.get("trial_enabled", True)),
                     "trial_next_at": _trial_next,
                 },
-                "settings": {"gb_options": cfg.get("gb_options", bot.DEFAULT_GB_OPTIONS), "notice_banner": str(cfg.get("notice_banner") or "")},
+                "settings": {"gb_options": cfg.get("gb_options", bot.DEFAULT_GB_OPTIONS), "min_gb": bot.get_min_gb_for_user(env, uid), "notice_banner": str(cfg.get("notice_banner") or "")},
                 "payment": {
                     "card_number": str(cfg.get("card_number") or ""),
                     "card_owner": str(cfg.get("card_owner") or ""),
@@ -1601,6 +1601,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "topup_max_toman": (100000, 100_000_000),
                     "pending_alert_minutes": (0, 1440), "reseller_price_per_gb": (100, 10_000_000),
                     "reseller_min_gb": (1, 100000), "reseller_max_gb_per_acc": (1, 10000),
+                    "min_gb_user": (1, 5000), "min_gb_reseller": (1, 5000),
+                    "min_gb_reseller_dedicated": (1, 5000),
                     "reseller_max_months": (1, 12), "backup_interval_hours": (1, 720),
                     "trusted_min_orders": (0, 1000), "group_id": (0, 2 ** 31 - 1),
                 }

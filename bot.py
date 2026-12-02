@@ -665,6 +665,12 @@ def get_settings(env: dict[str, str]) -> dict:
         "reseller_min_gb": 500,
         "reseller_max_gb_per_acc": 200,
         "reseller_max_months": 3,
+        # Minimum purchasable traffic (GB) per purchase, per group:
+        # mother-bot users, regular resellers, dedicated resellers
+        # (a dedicated reseller is one with their own white-label bot).
+        "min_gb_user": 1,
+        "min_gb_reseller": 1,
+        "min_gb_reseller_dedicated": 1,
         "gb_options": list(DEFAULT_GB_OPTIONS),
         "menu_mode": "inline",
         "maintenance_mode": False,
@@ -2157,8 +2163,44 @@ def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -
     return True, f"✅ اکانت {un} حذف شد و مبلغ {refund_amt:,} تومان به کیف پول شما برگشت", refund_amt, new_bal
 
 
+def is_dedicated_reseller(user_id: int) -> bool:
+    """True when the reseller has their own white-label bot (a tenant dir
+    whose .env points back at this bot as its parent)."""
+    root = Path(DATA_DIR).resolve()
+    child = root / "tenants" / str(user_id)
+    if not child.is_dir() or child.is_symlink():
+        return False
+    env = load_env_file(child / ".env")
+    parent = env.get("PARENT_DIR") or ""
+    return bool(parent and Path(parent).resolve() == root
+                and env.get("TENANT_OWNER_ID") == str(user_id))
+
+
+def get_min_gb_for_user(env: dict[str, str], user_id: int | None) -> int:
+    """Minimum purchasable traffic (GB) for one purchase, by group:
+    dedicated resellers (own white-label bot) -> min_gb_reseller_dedicated,
+    regular resellers -> min_gb_reseller, mother-bot users -> min_gb_user.
+    A tenant bot belongs to a dedicated reseller, so its purchases use
+    the dedicated minimum from the parent settings."""
+    cfg = get_settings(env)
+    if is_tenant_bot(env):
+        p_cfg = load_json(DATA_DIR.parent.parent / "settings.json")
+        return int(p_cfg.get("min_gb_reseller_dedicated",
+                            cfg.get("min_gb_reseller_dedicated", 1)))
+    if user_id and get_reseller(user_id):
+        if is_dedicated_reseller(user_id):
+            return int(cfg.get("min_gb_reseller_dedicated", 1))
+        return int(cfg.get("min_gb_reseller", 1))
+    return int(cfg.get("min_gb_user", 1))
+
+
 def check_reseller_gb_limit(env: dict[str, str], user_id: int, gb: int) -> tuple[bool, str]:
-    """Enforce reseller_max_gb_per_acc for resellers and white-label tenant bots."""
+    """Enforce the minimum purchasable GB (everyone: mother-bot users,
+    regular and dedicated resellers, via get_min_gb_for_user) and the
+    reseller_max_gb_per_acc cap (resellers and white-label tenant bots)."""
+    min_gb = get_min_gb_for_user(env, user_id)
+    if gb < min_gb:
+        return False, f"حداقل حجم خرید {min_gb} گیگابایت است"
     if not (get_reseller(user_id) or is_tenant_bot(env)):
         return True, ""
     cfg = get_settings(env)
@@ -3920,6 +3962,7 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
             f"• قفل کانال: <code>{html.escape(fj_s)}</code> | سقف سفارش در انتظار: <code>{cfg['max_pending_orders']}</code>\n"
             f"• حالت کارت‌به‌کارت: <code>{cm_s}</code> | حالت تعمیر: <code>{maint_s}</code> | هشدار معوق: <code>{cfg['pending_alert_minutes']}m</code>\n"
             f"• نمایندگی: هر گیگ <code>{int(cfg['reseller_price_per_gb']):,}</code> ت | کف <code>{cfg['reseller_min_gb']}</code> GB | سقف تک‌اکانت <code>{cfg['reseller_max_gb_per_acc']}</code> GB | سقف اعتبار <code>{cfg.get('reseller_max_months', 3) or 'نامحدود'}</code> ماه\n"
+            f"• کف خرید ترافیک: کاربر <code>{cfg.get('min_gb_user', 1)}</code> GB | نماینده عادی <code>{cfg.get('min_gb_reseller', 1)}</code> GB | نماینده اختصاصی <code>{cfg.get('min_gb_reseller_dedicated', 1)}</code> GB\n"
             f"• بسته‌های حجم: <code>{', '.join(str(x) for x in cfg.get('gb_options', DEFAULT_GB_OPTIONS))}</code>\n"
             f"• یادآور تمدید: <code>{cfg['reminder_days']} روز</code> مانده یا زیر <code>{cfg['reminder_pct']}٪</code> حجم\n"
             f"• کارت: <code>{html.escape(str(cfg['card_number']))}</code> ({html.escape(str(cfg['card_owner']))})\n"
@@ -3950,6 +3993,8 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
         [{"text": "🔍 مدیریت کاربر", "callback_data": "adm_find_user"}, {"text": "👛 شارژ دستی کیف‌پول", "callback_data": "adm_wallet"}],
         [{"text": "💼 مدیریت نمایندگان", "callback_data": "adm_resellers"}, {"text": "💵 قیمت گیگ نماینده", "callback_data": "adm_set:reseller_price_per_gb"}],
         [{"text": "📦 حداقل گیگ نمایندگی", "callback_data": "adm_set:reseller_min_gb"}, {"text": "🎯 سقف گیگ اکانت نماینده", "callback_data": "adm_set:reseller_max_gb_per_acc"}],
+        [{"text": "📉 کف خرید کاربر (ربات مادر)", "callback_data": "adm_set:min_gb_user"}, {"text": "📉 کف خرید نماینده عادی", "callback_data": "adm_set:min_gb_reseller"}],
+        [{"text": "📉 کف خرید نماینده اختصاصی", "callback_data": "adm_set:min_gb_reseller_dedicated"}],
         [{"text": "📢 پیام همگانی", "callback_data": "adm_broadcast"}],
     ])
     if not tenant:
@@ -5664,7 +5709,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 send_message(token, chat_id, "این تنظیم در ربات مادر مدیریت می‌شود.", env=env, user_id=user_id)
                 return
             try:
-                if key in ("base_price_per_gb", "bulk_threshold_gb", "trial_gb", "trial_hours", "trial_cooldown_days", "reminder_days", "group_id", "max_pending_orders", "reseller_price_per_gb", "reseller_min_gb", "pending_alert_minutes", "backup_interval_hours"):
+                if key in ("base_price_per_gb", "bulk_threshold_gb", "trial_gb", "trial_hours", "trial_cooldown_days", "reminder_days", "group_id", "max_pending_orders", "reseller_price_per_gb", "reseller_min_gb", "pending_alert_minutes", "backup_interval_hours", "min_gb_user", "min_gb_reseller", "min_gb_reseller_dedicated"):
                     val = int(t.replace(",", "").strip())
                     if val <= 0:
                         raise ValueError("باید مثبت باشد")
@@ -7585,6 +7630,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             "group_id": "آیدی عددی گروه در پنل PasarGuard که کاربران جدید عضو آن می‌شوند (در پنل‌های تک‌گروهه همان 1 است)",
             "reseller_price_per_gb": "قیمت هر گیگ برای نماینده به تومان (مثلاً 5000)",
             "reseller_min_gb": "حداقل گیگ شرط دریافت نمایندگی (مثلاً 500)",
+            "min_gb_user": "حداقل حجم خرید (گیگ) برای کاربران ربات مادر (مثلاً 20)",
+            "min_gb_reseller": "حداقل حجم خرید (گیگ) برای نماینده عادی (مثلاً 10)",
+            "min_gb_reseller_dedicated": "حداقل حجم خرید (گیگ) برای نماینده اختصاصی (مثلاً 5)",
             "reseller_max_gb_per_acc": "حداکثر حجم هر تک‌اکانت نماینده به گیگ (0 = نامحدود)",
             "reseller_max_months": "حداکثر مدت اعتبار هر اکانت نماینده به ماه (1 تا 12، 0 = نامحدود)",
             "gb_options": "لیست حجم‌های پیش‌فرض را با کاما یا فاصله بفرستید (مثلاً: 20,30,50,100,200,400,1000)",
