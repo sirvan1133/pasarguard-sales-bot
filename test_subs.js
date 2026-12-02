@@ -484,6 +484,25 @@ check('admin settings form has the three per-group package lists, no global list
     }),
     'each help line must be a short sentence (15-220 chars)');
 }
+// --- Daily gift draw (lottery) admin form ---------------------------------
+check('admin form has the daily gift draw settings (toggle + count/GB/days/hour/cooldown)',
+  html.includes('id="adm_gift_enabled"') && html.includes("data-seg=\"adm_gift_enabled\"")
+  && html.includes('id="adm_gift_count"') && html.includes('id="adm_gift_gb"')
+  && html.includes('id="adm_gift_days"') && html.includes('id="adm_gift_hour"')
+  && html.includes('id="adm_gift_cooldown_days"'),
+  'the gift settings live in the admin form so the main admin and each dedicated reseller set their own');
+check('admin form gift settings round-trip (fill list + save list + seg toggle)',
+  html.includes("'gift_count','gift_gb','gift_days','gift_hour','gift_cooldown_days'")
+  && html.includes("['trial_enabled','gift_enabled','force_join_enabled','maintenance_mode','backup_enabled']"),
+  'the gift keys must be in numIds and the save list, and gift_enabled in the seg-control lists');
+check('admin form has a manual draw-now button calling the gift endpoint',
+  html.includes('onclick="runGiftDraw()"') && html.includes("async function runGiftDraw()")
+  && html.includes("api('admin/run_gift_draw', 'POST', {})"),
+  'the admin can run the draw whenever they want, without waiting for the automatic hour');
+check('gift settings have help lines',
+  ['gift_enabled','gift_count','gift_gb','gift_days','gift_hour','gift_cooldown_days'].every(k =>
+    html.includes(k + ': "')),
+  'ADMIN_HELP must explain the gift settings like every other setting');
 check('shop GB pills below the minimum are hidden, custom GB clamps to it',
   html.includes('const minGb = Math.max(1, parseInt(state.settings.min_gb) || 1);')
   && html.includes('.filter(g => g >= minGb)')

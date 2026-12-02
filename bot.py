@@ -653,6 +653,15 @@ def get_settings(env: dict[str, str]) -> dict:
         "trial_gb": 1,
         "trial_hours": 24,
         "trial_cooldown_days": 7,
+        # Daily free-config giveaway (lottery): N random regular users
+        # win a config each day. gift_enabled gates the automatic run;
+        # a manual draw (admin button) runs regardless of it.
+        "gift_enabled": False,
+        "gift_count": 1,
+        "gift_gb": 10,
+        "gift_days": 30,
+        "gift_hour": 12,
+        "gift_cooldown_days": 30,
         "referral_reward_pct": 20.0,
         "reminder_days": 3,
         "reminder_pct": 10,
@@ -3141,6 +3150,120 @@ def cleanup_expired_trials(env: dict[str, str], token: str = "", *, now: int | N
     return cleaned
 
 
+def run_daily_gift_draw(token: str, env: dict[str, str], *, manual: bool = False) -> tuple[bool, str, list[int]]:
+    """Daily free-config giveaway: pick N random regular users, gift each a config.
+
+    Pool: regular users only (resellers excluded), real members
+    (trial_used), not blocked (left_bot), and not a winner within
+    gift_cooldown_days. Each winner gets a panel sub (gift_gb GB,
+    gift_days days), an approved "gift" order (so it shows in their
+    services list), and a Telegram message with the sub link + QR.
+    Upstream volume is charged per winner (like trials); a panel
+    failure refunds the upstream charge and skips that winner.
+    The automatic run (manual=False) is once per Tehran day, guarded
+    by meta["last_gift_date"]; a manual draw never touches that guard.
+    Returns (ok, message, winner_ids).
+    """
+    cfg = get_settings(env)
+    count = max(1, int(cfg.get("gift_count", 1) or 1))
+    gb = max(1, int(cfg.get("gift_gb", 10) or 10))
+    days = max(1, int(cfg.get("gift_days", 30) or 30))
+    cooldown_days = max(0, int(cfg.get("gift_cooldown_days", 30) or 0))
+    now = int(time.time())
+    with users_file_lock(USERS_PATH):
+        users = load_json(USERS_PATH)
+    resellers = load_json(RESELLERS_PATH)
+    pool = []
+    for uid_s, rec in users.items():
+        try:
+            uid = int(uid_s)
+        except (TypeError, ValueError):
+            continue
+        if uid <= 0:
+            continue
+        rrec = resellers.get(str(uid))
+        if rrec and rrec.get("active"):
+            continue  # resellers (regular or dedicated) never win
+        if rec.get("left_bot"):
+            continue  # blocked the bot: the gift message cannot be delivered
+        if not rec.get("trial_used"):
+            continue  # not a real member yet (never interacted with the bot)
+        last_gift = int(rec.get("last_gift_at") or 0)
+        if cooldown_days > 0 and last_gift and (now - last_gift) < cooldown_days * 86400:
+            continue  # won too recently
+        pool.append(uid)
+    if not pool:
+        return False, "کاربر واجد شرایطی برای قرعه‌کشی نیست.", []
+    rng = random.SystemRandom()
+    winners = rng.sample(pool, min(count, len(pool)))
+    gifted: list[int] = []
+    for uid in winners:
+        oid = f"GIFT{secrets.token_hex(3).upper()}"
+        upstream_rates: list = []
+        ok_up, err_up = charge_upstream_chain(DATA_DIR, gb, note=f"هدیه روزانه {uid} ({gb}GB)", rates=upstream_rates)
+        if not ok_up:
+            log.warning("Gift draw: upstream charge failed for %s: %s", uid, err_up)
+            continue
+        try:
+            pu = create_panel_user(env, oid, uid, gb, 1, "gift", hours=days * 24, custom_prefix=f"gift_{uid}")
+            uname = pu["username"]
+            sub_url = normalize_sub_url(env, pu.get("subscription_url") or "", is_trial=True)
+        except Exception as e:
+            refund_upstream_chain(DATA_DIR, gb, note=f"برگشت هدیه روزانه {uid} (خطای پنل)", rates=upstream_rates)
+            log.warning("Gift draw: panel create failed for %s: %s", uid, e)
+            continue
+        with orders_lock:
+            orders = load_json(ORDERS_PATH)
+            orders[oid] = {
+                "id": oid, "user_id": uid,
+                "username": users.get(str(uid), {}).get("username", ""),
+                "type": "gift", "gb": gb, "months": round(days / 30, 2),
+                "gift_days": days, "total_toman": 0, "usdt_amount": 0,
+                "pay_method": "gift", "status": "approved",
+                "panel_username": uname, "sub_url": sub_url, "created_at": now,
+            }
+            save_json(ORDERS_PATH, orders)
+        with users_file_lock(USERS_PATH):
+            users = load_json(USERS_PATH)
+            if str(uid) in users:
+                users[str(uid)]["last_gift_at"] = now
+                save_json(USERS_PATH, users)
+        gifted.append(uid)
+        if token:
+            try:
+                caption = (
+                    "🎁 <b>تبریک! شما در قرعه‌کشی روزانه برنده شدید!</b>\n\n"
+                    f"🆔 نام کاربری: <code>{html.escape(uname)}</code>\n"
+                    f"📦 حجم: <b>{gb} گیگابایت</b>\n"
+                    f"⏳ اعتبار: <b>{days} روز</b>\n\n"
+                    "🔗 <b>لینک سابسکریپشن:</b>\n"
+                    f"<code>{html.escape(sub_url)}</code>"
+                )
+                send_qr_with_sub(token, uid, sub_url, caption, env, uid)
+            except Exception:
+                pass
+    if not gifted:
+        return False, "قرعه‌کشی انجام شد ولی هیچ هدیه‌ای ساخته نشد (خطای پنل یا موجودی بالادست).", []
+    if not manual:
+        today = (datetime.now(timezone.utc) + timedelta(hours=3, minutes=30)).strftime("%Y-%m-%d")
+        meta = load_json(META_PATH)
+        meta["last_gift_date"] = today
+        save_json(META_PATH, meta)
+    if token:
+        lines = ["🎲 <b>قرعه‌کشی روزانه انجام شد</b>\n"]
+        for uid in gifted:
+            urec = users.get(str(uid), {})
+            uname = urec.get("username")
+            lines.append(f"• <code>{uid}</code>" + (f" (@{html.escape(str(uname))})" if uname else ""))
+        lines.append(f"\n📦 {gb} گیگابایت / ⏳ {days} روز — {len(gifted)} برنده")
+        for adm_id in get_admin_ids(env):
+            try:
+                send_message(token, adm_id, "\n".join(lines), env=env)
+            except Exception:
+                pass
+    return True, f"قرعه‌کشی انجام شد — {len(gifted)} برنده.", gifted
+
+
 def get_reseller_price_per_gb(user_id: int, env: dict[str, str]) -> int:
     cfg = get_settings(env)
     rec = get_reseller(user_id)
@@ -3907,7 +4030,7 @@ def admin_sales_totals(orders: dict, settings: dict, resellers: dict) -> dict[st
     sales_since = int(settings.get("sales_reset_at") or 0)
     count_since = int(settings.get("approved_reset_at") or 0)
     for order in orders.values():
-        if order.get("status") not in ("approved", "reverting") or order.get("type") in ("topup", "trial"):
+        if order.get("status") not in ("approved", "reverting") or order.get("type") in ("topup", "trial", "gift"):
             continue
         is_reseller = (str(order.get("user_id") or "") in resellers
                        or str(order.get("type") or "").startswith("reseller_"))
@@ -4017,6 +4140,7 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
     except Exception:
         rate_s = "خطا"
     trial_s = f"فعال ({cfg['trial_gb']}GB / {cfg['trial_hours']}h / هر {cfg['trial_cooldown_days']} روز)" if cfg.get("trial_enabled", True) else "غیرفعال"
+    gift_s = f"فعال ({cfg['gift_count']} برنده / {cfg['gift_gb']}GB / {cfg['gift_days']} روز / ساعت {cfg['gift_hour']} تهران / فاصله {cfg['gift_cooldown_days']} روز)" if cfg.get("gift_enabled", False) else "غیرفعال"
     fj_s = f"فعال ({cfg['force_join_channel']})" if cfg.get("force_join_enabled") else "غیرفعال"
     cm_map = {"all": "فوری برای همه + بررسی بعدی", "trusted": "فوری فقط مشتریان قدیمی", "off": "تایید دستی"}
     cm_s = cm_map.get(str(cfg.get("card_instant_mode", "all")), "فوری برای همه + بررسی بعدی")
@@ -4067,6 +4191,7 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
             f"• سود ماهانه زیر {cfg['bulk_threshold_gb']}GB: <code>{cfg['pct_under_threshold']}٪</code> | {cfg['bulk_threshold_gb']}GB+: <code>{cfg['pct_over_threshold']}٪</code>\n"
             f"• تخفیف تمدید: <code>{cfg['renew_discount_pct']}٪</code> | کمپین همگانی: <code>{cfg['global_discount_pct']}٪</code> | رفرال: <code>{cfg['referral_reward_pct']}٪</code>\n"
             f"• تست رایگان: <code>{trial_s}</code>\n"
+            f"• قرعه‌کشی روزانه: <code>{gift_s}</code>\n"
             f"• قفل کانال: <code>{html.escape(fj_s)}</code> | سقف سفارش در انتظار: <code>{cfg['max_pending_orders']}</code>\n"
             f"• حالت کارت‌به‌کارت: <code>{cm_s}</code> | حالت تعمیر: <code>{maint_s}</code> | هشدار معوق: <code>{cfg['pending_alert_minutes']}m</code>\n"
             f"• نمایندگی: هر گیگ <code>{int(cfg['reseller_price_per_gb']):,}</code> ت | کف <code>{cfg['reseller_min_gb']}</code> GB | سقف تک‌اکانت <code>{cfg['reseller_max_gb_per_acc']}</code> GB | سقف اعتبار <code>{cfg.get('reseller_max_months', 3) or 'نامحدود'}</code> ماه\n"
@@ -4086,6 +4211,10 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
         [{"text": "🤝 پاداش رفرال (٪)", "callback_data": "adm_set:referral_reward_pct"}, {"text": "🛡 سقف سفارش در انتظار", "callback_data": "adm_set:max_pending_orders"}],
         [{"text": "🎁 روشن/خاموش تست", "callback_data": "adm_toggle_trial"}, {"text": "📦 حجم تست (GB)", "callback_data": "adm_set:trial_gb"}],
         [{"text": "⏱ مدت تست (ساعت)", "callback_data": "adm_set:trial_hours"}, {"text": "📆 فاصله تست (روز)", "callback_data": "adm_set:trial_cooldown_days"}],
+        [{"text": "🎲 قرعه‌کشی هدیه الان", "callback_data": "adm_gift_draw"}, {"text": "🎁 روشن/خاموش قرعه‌کشی", "callback_data": "adm_toggle_gift"}],
+        [{"text": "👥 تعداد برنده (روزانه)", "callback_data": "adm_set:gift_count"}, {"text": "📦 حجم هدیه (GB)", "callback_data": "adm_set:gift_gb"}],
+        [{"text": "⏳ اعتبار هدیه (روز)", "callback_data": "adm_set:gift_days"}, {"text": "🕛 ساعت قرعه‌کشی", "callback_data": "adm_set:gift_hour"}],
+        [{"text": "📆 فاصله برنده‌شدن مجدد (روز)", "callback_data": "adm_set:gift_cooldown_days"}],
         [{"text": "⏳ روز یادآور انقضا", "callback_data": "adm_set:reminder_days"}, {"text": "📉 درصد حجم یادآور", "callback_data": "adm_set:reminder_pct"}],
         [{"text": "📢 روشن/خاموش قفل کانال", "callback_data": "adm_toggle_force_join"}, {"text": "📢 آیدی کانال قفل", "callback_data": "adm_set:force_join_channel"}],
         [{"text": "💳 تغییر شماره کارت", "callback_data": "adm_set:card_number"}, {"text": "👤 تغییر صاحب کارت", "callback_data": "adm_set:card_owner"}],
@@ -5816,13 +5945,21 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 send_message(token, chat_id, "این تنظیم در ربات مادر مدیریت می‌شود.", env=env, user_id=user_id)
                 return
             try:
-                if key in ("base_price_per_gb", "bulk_threshold_gb", "trial_gb", "trial_hours", "trial_cooldown_days", "reminder_days", "group_id", "max_pending_orders", "reseller_price_per_gb", "reseller_min_gb", "pending_alert_minutes", "backup_interval_hours"):
+                if key in ("base_price_per_gb", "bulk_threshold_gb", "trial_gb", "trial_hours", "trial_cooldown_days", "reminder_days", "group_id", "max_pending_orders", "reseller_price_per_gb", "reseller_min_gb", "pending_alert_minutes", "backup_interval_hours", "gift_count", "gift_gb", "gift_days"):
                     val = int(t.replace(",", "").strip())
                     if val <= 0:
                         raise ValueError("باید مثبت باشد")
                     # Price-per-GB keys are typed in Rial, stored in Toman.
                     if key in RIAL_SETTING_KEYS:
                         val = rial_to_toman(val)
+                elif key == "gift_hour":
+                    val = int(t.replace(",", "").strip())
+                    if val < 0 or val > 23:
+                        raise ValueError("باید بین ۰ تا ۲۳ باشد (ساعت تهران)")
+                elif key == "gift_cooldown_days":
+                    val = int(t.replace(",", "").strip())
+                    if val < 0:
+                        raise ValueError("نباید منفی باشد (0 یعنی بدون فاصله)")
                 elif key == "reseller_max_gb_per_acc":
                     val = int(t.replace(",", "").strip())
                     if val < 0:
@@ -7600,6 +7737,25 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         show_admin_panel(token, chat_id, env, message_id=msg_id)
         return
 
+    if data == "adm_toggle_gift":
+        if user_id not in get_admin_ids(env):
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+            return
+        cur = get_settings(env).get("gift_enabled", False)
+        update_setting(env, "gift_enabled", not cur)
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "✅ وضعیت قرعه‌کشی تغییر یافت"})
+        show_admin_panel(token, chat_id, env, message_id=msg_id)
+        return
+
+    if data == "adm_gift_draw":
+        if user_id not in get_admin_ids(env):
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
+            return
+        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "🎲 در حال قرعه‌کشی…"})
+        ok_g, msg_g, _w = run_daily_gift_draw(token, env, manual=True)
+        send_message(token, chat_id, f"{'✅' if ok_g else '⚠️'} {msg_g}", env=env, user_id=user_id)
+        return
+
     if data == "adm_coupons":
         if user_id not in get_admin_ids(env):
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
@@ -7723,6 +7879,11 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             "trial_gb": "حجم تست رایگان به گیگابایت (مثلاً 1)",
             "trial_hours": "مدت تست رایگان به ساعت (مثلاً 24)",
             "trial_cooldown_days": "فاصله زمانی بین هر تست رایگان به روز (مثلاً 7)",
+            "gift_count": "تعداد برنده‌های قرعه‌کشی روزانه (مثلاً 1)",
+            "gift_gb": "حجم کانفیگ هدیه قرعه‌کشی به گیگابایت (مثلاً 10)",
+            "gift_days": "اعتبار کانفیگ هدیه قرعه‌کشی به روز (مثلاً 30)",
+            "gift_hour": "ساعت قرعه‌کشی خودکار به وقت تهران (0 تا 23، مثلاً 12)",
+            "gift_cooldown_days": "فاصله برنده‌شدن مجدد یک کاربر به روز (مثلاً 30، صفر یعنی بدون فاصله)",
             "reminder_days": "چند روز مانده به انقضا یادآوری ارسال شود (مثلاً 3)",
             "reminder_pct": "حجم باقیمانده کمتر از چند درصد باشد یادآوری ارسال شود (مثلاً 10)",
             "card_number": "شماره کارت جدید",
@@ -8137,6 +8298,18 @@ def backup_and_report_loop(token: str, env: dict[str, str]) -> None:
                         pass
                 meta["last_report_date"] = today_str
                 save_json(META_PATH, meta)
+
+            # Daily gift draw (automatic): once per Tehran day at the
+            # configured hour. The draw itself records last_gift_date.
+            cfg_g = get_settings(env)
+            if cfg_g.get("gift_enabled", False):
+                gift_hour = max(0, min(23, int(cfg_g.get("gift_hour", 12) or 12)))
+                if tehran_now.hour == gift_hour and meta.get("last_gift_date", "") != today_str:
+                    try:
+                        ok_g, msg_g, _w = run_daily_gift_draw(token, env)
+                        log.info("Daily gift draw: %s (%s)", ok_g, msg_g)
+                    except Exception:
+                        log.exception("Daily gift draw failed")
 
             cfg_b = get_settings(env)
             if not is_tenant_bot(env) and cfg_b.get("backup_enabled", True):

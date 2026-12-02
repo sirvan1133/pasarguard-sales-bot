@@ -1078,6 +1078,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             "trial_gb": 1,
                             "trial_hours": 24,
                             "trial_cooldown_days": 7,
+                            "gift_enabled": False,
+                            "gift_count": 1,
+                            "gift_gb": 10,
+                            "gift_days": 30,
+                            "gift_hour": 12,
+                            "gift_cooldown_days": 30,
                             "force_join_enabled": False,
                             "force_join_channel": "@demo_channel",
                             "reminder_days": 3,
@@ -1215,6 +1221,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "trial_gb": bot._safe_int(cfg.get("trial_gb"), 1),
                         "trial_hours": bot._safe_int(cfg.get("trial_hours"), 24),
                         "trial_cooldown_days": bot._safe_int(cfg.get("trial_cooldown_days"), 7),
+                        "gift_enabled": bool(cfg.get("gift_enabled", False)),
+                        "gift_count": bot._safe_int(cfg.get("gift_count"), 1),
+                        "gift_gb": bot._safe_int(cfg.get("gift_gb"), 10),
+                        "gift_days": bot._safe_int(cfg.get("gift_days"), 30),
+                        "gift_hour": bot._safe_int(cfg.get("gift_hour"), 12),
+                        "gift_cooldown_days": bot._safe_int(cfg.get("gift_cooldown_days"), 30),
                         "force_join_enabled": bool(cfg.get("force_join_enabled", False)),
                         "force_join_channel": str(cfg.get("force_join_channel", "")),
                         "reminder_days": bot._safe_int(cfg.get("reminder_days"), 3),
@@ -1607,13 +1619,15 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "reseller_min_gb": (1, 100000), "reseller_max_gb_per_acc": (1, 10000),
                     "reseller_max_months": (1, 12), "backup_interval_hours": (1, 720),
                     "trusted_min_orders": (0, 1000), "group_id": (0, 2 ** 31 - 1),
+                    "gift_count": (1, 50), "gift_gb": (1, 1000), "gift_days": (1, 365),
+                    "gift_hour": (0, 23), "gift_cooldown_days": (0, 365),
                 }
                 float_ranges = {
                     "pct_under_threshold": (0, 100), "pct_over_threshold": (0, 100),
                     "renew_discount_pct": (0, 90), "global_discount_pct": (0, 90),
                     "referral_reward_pct": (0, 100),
                 }
-                bool_fields = ("trial_enabled", "force_join_enabled", "maintenance_mode", "backup_enabled")
+                bool_fields = ("trial_enabled", "force_join_enabled", "maintenance_mode", "backup_enabled", "gift_enabled")
                 str_fields = ("force_join_channel", "card_number", "card_owner", "usdt_bep20", "card_instant_mode", "menu_mode", "maintenance_msg", "backup_chat_id", "backup_bot_token", "panel_url", "panel_user", "panel_pass", "notice_banner", "trial_sub_domain")
                 # Unknown keys used to be silently dropped while the client
                 # got a 200 "saved successfully" — a typo'd setting name
@@ -1768,6 +1782,13 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     _notify_order_customer(token, owner, qid,
                                            f"🚫 فاکتور پرداخت <code>#{html.escape(qid[-8:])}</code> توسط مدیریت لغو شد.\nدر صورت سوال به پشتیبانی پیام بدهید.")
                 return self._send_json(200, {"message": f"🚫 فاکتور #{qid[-8:]} لغو شد"})
+            if path == "/vpnapp/api/admin/run_gift_draw":
+                # Manual gift draw (admin button): runs now, regardless of
+                # gift_enabled, and never touches the automatic day guard.
+                ok_g, msg_g, winners = bot.run_daily_gift_draw(token, env, manual=True)
+                if not ok_g:
+                    return self._send_json(400, {"error": msg_g})
+                return self._send_json(200, {"ok": True, "message": msg_g, "winners": winners})
             if path == "/vpnapp/api/admin/revert_order":
                 oid = str(body.get("order_id") or "").strip()
                 if not oid:

@@ -1084,6 +1084,20 @@
         <input id="adm_trial_sub_domain" dir="ltr" placeholder="https://demo.freenetwork.ir" />
 
         <div class="btn-row">
+          <div style="flex:1"><label>🎲 قرعه‌کشی روزانه:</label><input type="hidden" id="adm_gift_enabled" value="0" /><div class="seg-group" data-seg="adm_gift_enabled"><div class="seg-btn active" data-val="0" onclick="setSeg('adm_gift_enabled','0')">غیرفعال</div><div class="seg-btn" data-val="1" onclick="setSeg('adm_gift_enabled','1')">فعال</div></div></div>
+          <div style="flex:1"><label>تعداد برنده (روزانه):</label><input id="adm_gift_count" type="number" /></div>
+        </div>
+        <div class="btn-row">
+          <div style="flex:1"><label>حجم هدیه (GB):</label><input id="adm_gift_gb" type="number" /></div>
+          <div style="flex:1"><label>اعتبار هدیه (روز):</label><input id="adm_gift_days" type="number" /></div>
+        </div>
+        <div class="btn-row">
+          <div style="flex:1"><label>ساعت قرعه‌کشی (تهران):</label><input id="adm_gift_hour" type="number" /></div>
+          <div style="flex:1"><label>فاصله برنده‌شدن مجدد (روز):</label><input id="adm_gift_cooldown_days" type="number" /></div>
+        </div>
+        <button class="btn" onclick="runGiftDraw()" style="margin-top:6px">🎲 قرعه‌کشی الان (دستی)</button>
+
+        <div class="btn-row">
           <div style="flex:1"><label>📢 قفل کانال:</label><input type="hidden" id="adm_force_join_enabled" value="0" /><div class="seg-group" data-seg="adm_force_join_enabled"><div class="seg-btn active" data-val="0" onclick="setSeg('adm_force_join_enabled','0')">غیرفعال</div><div class="seg-btn" data-val="1" onclick="setSeg('adm_force_join_enabled','1')">فعال</div></div></div>
           <div style="flex:1"><label>آیدی کانال:</label><input id="adm_force_join_channel" placeholder="@channel" /></div>
         </div>
@@ -3311,7 +3325,7 @@
       if (ircEl) ircEl.innerText = ((adm.inactive_resellers || []).length).toLocaleString();
       document.querySelectorAll("[data-master-only]").forEach(el => { el.hidden = !!adm.is_tenant; });
       const s = adm.settings || {};
-      const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','topup_max_toman','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','reseller_max_months','gb_options_user','gb_options_reseller','gb_options_reseller_dedicated','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'];
+      const numIds = ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','gift_count','gift_gb','gift_days','gift_hour','gift_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','topup_max_toman','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','reseller_max_months','gb_options_user','gb_options_reseller','gb_options_reseller_dedicated','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'];
       numIds.forEach(k => {
         const el = document.getElementById('adm_' + k);
         if (el && s[k] !== undefined) {
@@ -3324,7 +3338,7 @@
           setSeg('adm_' + k, s[k]);
         }
       });
-      ['trial_enabled','force_join_enabled','maintenance_mode','backup_enabled'].forEach(k => {
+      ['trial_enabled','gift_enabled','force_join_enabled','maintenance_mode','backup_enabled'].forEach(k => {
         setSeg('adm_' + k, s[k] ? '1' : '0');
       });
       const oBox = document.getElementById('admOrdersList');
@@ -3963,6 +3977,12 @@
       trial_hours: "مدت تست رایگان به ساعت. مثال: ۱ یعنی تست بعد از یک ساعت تمام می‌شود.",
       trial_cooldown_days: "فاصلهٔ بین دو تست رایگان برای یک کاربر (به روز). مثال: ۷ یعنی هر کاربر فقط هر ۷ روز یک‌بار می‌تواند تست بگیرد.",
       trial_sub_domain: "دامنه‌ای که لینک تست رایگان با آن ساخته می‌شود. اگر خالی باشد، دامنهٔ پیش‌فرض پنل استفاده می‌شود. مثال: https://demo.freenetwork.ir",
+      gift_enabled: "قرعه‌کشی روزانه روشن باشد یا نه. اگر روشن شود، هر روز در ساعت تنظیم‌شده به‌صورت خودکار قرعه‌کشی می‌شود؛ دکمهٔ «قرعه‌کشی الان» همیشه کار می‌کند.",
+      gift_count: "تعداد برنده‌های قرعه‌کشی در هر روز. مثال: ۳ یعنی هر روز ۳ نفر به‌صورت رندوم کانفیگ رایگان می‌گیرند.",
+      gift_gb: "حجم کانفیگ هدیهٔ قرعه‌کشی به گیگ. مثال: ۱۰ یعنی هر برنده ۱۰ گیگ می‌گیرد.",
+      gift_days: "اعتبار کانفیگ هدیهٔ قرعه‌کشی به روز. مثال: ۳۰ یعنی هدیه ۳۰ روز اعتبار دارد.",
+      gift_hour: "ساعت قرعه‌کشی خودکار به وقت تهران (۰ تا ۲۳). مثال: ۱۲ یعنی هر روز ساعت ۱۲ ظهر قرعه‌کشی می‌شود.",
+      gift_cooldown_days: "فاصلهٔ برنده‌شدن مجدد یک کاربر (به روز). مثال: ۳۰ یعنی هر کاربر حداکثر هر ۳۰ روز یک‌بار برنده می‌شود؛ ۰ یعنی بدون فاصله.",
       force_join_enabled: "قفل کانال: اگر روشن شود، کاربر قبل از خرید باید عضو کانال شود.",
       force_join_channel: "آیدی کانالی که کاربر باید عضوش شود تا بتواند خرید کند. مثال: @my_channel",
       reminder_days: "چند روز مانده به انقضا، یادآور تمدید برای کاربر فرستاده شود. مثال: ۳ یعنی ۳ روز قبل از انقضا یادآوری می‌آید.",
@@ -4015,18 +4035,26 @@
     async function saveAdminSettings() {
       try {
         const payload = {};
-        ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','topup_max_toman','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','reseller_max_months','gb_options_user','gb_options_reseller','gb_options_reseller_dedicated','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'].forEach(k => {
+        ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','gift_count','gift_gb','gift_days','gift_hour','gift_cooldown_days','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','topup_max_toman','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','reseller_max_months','gb_options_user','gb_options_reseller','gb_options_reseller_dedicated','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'].forEach(k => {
           const el = document.getElementById('adm_' + k);
           // Money settings are typed in Rial but stored in Toman.
           if (el) payload[k] = (k === 'base_price_per_gb' || k === 'reseller_price_per_gb' || k === 'topup_max_toman')
             ? Math.round(parseNumInput(el) / 10) : el.value;
         });
-        ['trial_enabled','force_join_enabled','maintenance_mode','backup_enabled'].forEach(k => {
+        ['trial_enabled','gift_enabled','force_join_enabled','maintenance_mode','backup_enabled'].forEach(k => {
           const el = document.getElementById('adm_' + k);
           if (el) payload[k] = (el.value === '1');
         });
         const res = await api('admin/save_settings', 'POST', payload);
         showToast(res.message);
+        await loadBootstrap();
+      } catch (e) { showToast('❌ ' + e.message); }
+    }
+
+    async function runGiftDraw() {
+      try {
+        const res = await api('admin/run_gift_draw', 'POST', {});
+        showToast(res.message || '🎲 قرعه‌کشی انجام شد');
         await loadBootstrap();
       } catch (e) { showToast('❌ ' + e.message); }
     }

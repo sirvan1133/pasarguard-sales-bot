@@ -1468,5 +1468,114 @@ check("MiniApp payment_quote makes the quote amount unique",
 check("Telegram pay handler reuses the invoice's stored unique amount",
       'stored_usdt = inv.get("usdt_amount")' in open("bot.py", encoding="utf-8").read(), "")
 
+# --- daily gift draw (lottery): random regular users win a free config ---
+# Pool: regular users only (resellers excluded), real members
+# (trial_used), not blocked (left_bot), not a recent winner. Each
+# winner gets a panel sub + an approved "gift" order + a QR message.
+print("-- run_daily_gift_draw")
+(TMP / "settings.json").write_text(json.dumps({
+    "gift_enabled": True, "gift_count": 2, "gift_gb": 10, "gift_days": 30,
+    "gift_hour": 12, "gift_cooldown_days": 30,
+}), encoding="utf-8")
+import_fixtures("settings.json")
+(TMP / "users.json").write_text(json.dumps({
+    "1001": {"username": "alice", "trial_used": True, "balance_toman": 0},
+    "1002": {"username": "bob", "trial_used": True, "balance_toman": 0},
+    "1003": {"username": "carol", "trial_used": True, "balance_toman": 0},
+    "1004": {"username": "dave", "trial_used": True, "balance_toman": 0, "left_bot": True},
+    "1005": {"username": "erin", "trial_used": True, "balance_toman": 0, "last_gift_at": now - 5 * 86400},
+    "1006": {"username": "frank", "trial_used": False, "balance_toman": 0},
+    "1007": {"username": "grace", "trial_used": True, "balance_toman": 0},
+}), encoding="utf-8")
+import_fixtures("users.json")
+(TMP / "resellers.json").write_text(json.dumps({"1003": {"active": True}}), encoding="utf-8")
+import_fixtures("resellers.json")
+(TMP / "orders.json").write_text("{}", encoding="utf-8")
+import_fixtures("orders.json")
+_gift_created = []
+_gift_sent = []
+_gift_qr = []
+
+
+def _fake_panel_gift(env, path, method="GET", body=None):
+    if method == "POST" and path == "/api/user":
+        un = (body or {}).get("username", "gift_x")
+        _gift_created.append(un)
+        return {"username": un, "status": "active",
+                "subscription_url": f"/sub/{un}_token",
+                "data_limit": (body or {}).get("data_limit", 0),
+                "expire": (body or {}).get("expire", 0)}
+    if method == "GET" and path.startswith("/api/user/"):
+        un = urllib.parse.unquote(path.rsplit("/", 1)[-1])
+        return {"username": un, "status": "active",
+                "subscription_url": f"/sub/{un}_token",
+                "data_limit": 10 * 1024 ** 3, "used_traffic": 0,
+                "expire": now + 30 * 86400}
+    return {}
+
+
+_gift_orig_send = bot.send_message
+_gift_orig_panel = bot.panel_request
+_gift_orig_qr = bot.send_qr_with_sub
+bot.send_message = lambda token, chat_id, text, **kw: _gift_sent.append((chat_id, text))
+bot.panel_request = _fake_panel_gift
+bot.send_qr_with_sub = lambda token, chat_id, sub_url, caption, env, user_id: _gift_qr.append((chat_id, sub_url, caption))
+try:
+    ok_g, msg_g, winners = bot.run_daily_gift_draw("tok", {"ADMIN_IDS": "111"}, manual=True)
+    check("gift draw picks gift_count winners from the eligible pool",
+          ok_g and len(winners) == 2 and set(winners) <= {1001, 1002, 1007},
+          f"{ok_g} {msg_g} {winners}")
+    check("gift draw creates a panel user per winner",
+          sorted(_gift_created) == sorted(f"gift_{w}" for w in winners), str(_gift_created))
+    gift_orders = [o for o in bot.load_json(TMP / "orders.json").values() if o.get("type") == "gift"]
+    check("gift draw records an approved gift order per winner",
+          len(gift_orders) == 2 and all(
+              o.get("status") == "approved" and o.get("gb") == 10 and o.get("gift_days") == 30
+              and o.get("panel_username") == f"gift_{o['user_id']}" and o.get("total_toman") == 0
+              for o in gift_orders), str(gift_orders))
+    check("gift winners get last_gift_at (cooldown starts)",
+          all(int(bot.load_json(TMP / "users.json")[str(w)].get("last_gift_at") or 0) >= now - 60 for w in winners))
+    check("gift winners get the QR + sub link message",
+          len(_gift_qr) == 2 and {c[0] for c in _gift_qr} == set(winners)
+          and all("قرعه‌کشی" in c[2] and "10 گیگابایت" in c[2] and "30 روز" in c[2] for c in _gift_qr),
+          str(_gift_qr))
+    check("gift draw notifies the admin with the winners",
+          any(c[0] == 111 and "قرعه‌کشی" in c[1] and str(winners[0]) in c[1] for c in _gift_sent),
+          str(_gift_sent))
+    check("gift order shows in the winner's subs list",
+          any(s["username"] == f"gift_{winners[0]}" for s in ms._fetch_user_subs_uncached({}, winners[0])),
+          str(ms._fetch_user_subs_uncached({}, winners[0])))
+    # Second draw: the first winners are in cooldown, only the one
+    # remaining eligible user can win now.
+    ok_g2, msg_g2, winners2 = bot.run_daily_gift_draw("tok", {"ADMIN_IDS": "111"}, manual=True)
+    remaining = ({1001, 1002, 1007} - set(winners))
+    check("second draw only picks users not in cooldown",
+          ok_g2 and winners2 == sorted(remaining), f"{ok_g2} {msg_g2} {winners2}")
+    # Third draw: nobody eligible left.
+    ok_g3, msg_g3, winners3 = bot.run_daily_gift_draw("tok", {"ADMIN_IDS": "111"}, manual=True)
+    check("draw with no eligible users reports it (no crash, no gift)",
+          not ok_g3 and winners3 == [] and "واجد شرایط" in msg_g3, f"{ok_g3} {msg_g3}")
+    # Manual draw never touches the automatic day guard.
+    check("manual draw does not set last_gift_date",
+          bot.load_json(TMP / "meta.json").get("last_gift_date") in (None, ""), "")
+    # Automatic draw sets the day guard (once per Tehran day). Make one
+    # user eligible again first (clear their cooldown). NOTE: do NOT
+    # import_fixtures here — the store already holds the draw results
+    # (last_gift_at); re-importing the stale file would clobber them.
+    with bot.users_file_lock(bot.USERS_PATH):
+        _u = bot.load_json(TMP / "users.json")
+        _u["1001"]["last_gift_at"] = 0
+        bot.save_json(TMP / "users.json", _u)
+    _gift_sent.clear()
+    ok_g4, msg_g4, w4 = bot.run_daily_gift_draw("tok", {"ADMIN_IDS": "111"})
+    check("automatic draw gifts the eligible user and records last_gift_date",
+          ok_g4 and w4 == [1001]
+          and bot.load_json(TMP / "meta.json").get("last_gift_date") not in (None, ""),
+          f"{ok_g4} {msg_g4} {w4}")
+finally:
+    bot.send_message = _gift_orig_send
+    bot.panel_request = _gift_orig_panel
+    bot.send_qr_with_sub = _gift_orig_qr
+
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL SERVER-FIX TESTS PASSED")
 sys.exit(1 if FAILED else 0)
