@@ -377,6 +377,8 @@
       margin-bottom: 10px;
     }
     .trial-cta:active { transform: scale(.98); }
+    /* Taken trial: disabled + faded until the next claim is allowed. */
+    .trial-cta:disabled { opacity: .45; }
     .wizard-card { max-width: 400px; text-align: right; }
     .wizard-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 2px; }
     .wizard-title { font-size: 15px; font-weight: 800; }
@@ -739,7 +741,7 @@
         </button>
       </div>
 
-      <button type="button" class="btn trial-cta" onclick="claimTrial()">🎁 تست رایگان — یک گیگ، یک ساعت</button>
+      <button type="button" class="btn trial-cta" id="trialBtn" onclick="claimTrial()">🎁 تست رایگان — یک گیگ، یک ساعت</button>
 
       <div class="stats-grid home-stats">
         <div class="stat-box" onclick="goTab('wallet')" style="cursor:pointer">
@@ -1514,6 +1516,7 @@
         const defaultAlias = d.default_purchase_alias || '';
         renderPurchaseDefault(defaultAlias, defaultAlias !== savedPurchaseDefault);
         state.user = d.user; state.settings = d.settings; state.payment = d.payment || {}; state.subs = d.subs || []; state.tickets = d.tickets || [];
+        updateTrialButton();
         const fullName = [d.user.first_name, d.user.last_name].map(name => String(name || '').trim()).filter(Boolean).join(' ');
         document.getElementById('uName').innerText = fullName || 'کاربر گرامی';
         const initLetter = (d.user.first_name || 'V')[0].toUpperCase();
@@ -2683,6 +2686,36 @@
         if (method === 'wallet') payWallet();
         else openPayBox(method);
       } catch (e) { showToast('❌ ' + e.message); }
+    }
+
+    // Remaining time until the next trial, in Persian (days, then hours).
+    // Same day-counting as the server's trial error (ceil, min 1 day).
+    function trialRemainText(nextAt) {
+      const rem = nextAt - Math.floor(Date.now() / 1000);
+      if (rem <= 0) return '';
+      if (rem >= 86400) return `${Math.ceil(rem / 86400).toLocaleString('fa-IR')} روز دیگر`;
+      return `${Math.ceil(rem / 3600).toLocaleString('fa-IR')} ساعت دیگر`;
+    }
+
+    // Home trial button: once the user has taken a trial it is disabled
+    // and faded, and shows when the next trial becomes available.
+    function updateTrialButton() {
+      const btn = document.getElementById('trialBtn');
+      if (!btn) return;
+      const u = state.user || {};
+      if (u.trial_enabled === false) {
+        btn.disabled = true;
+        btn.innerText = '🎁 تست رایگان — غیرفعال است';
+        return;
+      }
+      const remain = trialRemainText(Number(u.trial_next_at) || 0);
+      if (remain) {
+        btn.disabled = true;
+        btn.innerText = `🎁 تست رایگان — ${remain}`;
+        return;
+      }
+      btn.disabled = false;
+      btn.innerText = '🎁 تست رایگان — یک گیگ، یک ساعت';
     }
 
     async function claimTrial() {

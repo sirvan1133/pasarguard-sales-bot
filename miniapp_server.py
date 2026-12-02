@@ -1027,6 +1027,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "is_admin": False,
                         "is_demo_admin_preview": True,
                         "is_demo": True,
+                        "trial_enabled": True,
+                        "trial_next_at": 0,
                     },
                     "settings": {"gb_options": cfg.get("gb_options", bot.DEFAULT_GB_OPTIONS), "notice_banner": "🔥 نسخه نمایشی VPN VIP | تخفیف ویژه خریدهای بالای ۵۰ گیگ فعال است!"},
                     "payment": {
@@ -1133,6 +1135,14 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if not is_adm and urec_self.get("silent_block"):
                 return self._send_json(503, {"error": "در حال حاضر سرویس در دسترس نیست"})
             blk, blk_rem = (False, 0) if is_adm else bot.is_user_blocked(uid)
+            # Trial state for the home trial button: when the next trial
+            # becomes available (0 = available now). Same cooldown rule as
+            # the /vpnapp/api/trial endpoint (last_trial_at + cooldown).
+            _trial_cd = bot._safe_int(cfg.get("trial_cooldown_days"), 7)
+            _trial_last = int(urec_self.get("last_trial_at") or 0)
+            _trial_next = _trial_last + _trial_cd * 86400 if _trial_last else 0
+            if _trial_next and _trial_next <= int(time.time()):
+                _trial_next = 0
             adm_data = None
             if is_adm:
                 all_orders = bot.load_json(bot.ORDERS_PATH)
@@ -1265,6 +1275,8 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "is_demo": False,
                     "blocked": blk,
                     "blocked_rem_hours": max(1, (blk_rem + 3599) // 3600) if (blk and blk_rem > 0) else 0,
+                    "trial_enabled": bool(cfg.get("trial_enabled", True)),
+                    "trial_next_at": _trial_next,
                 },
                 "settings": {"gb_options": cfg.get("gb_options", bot.DEFAULT_GB_OPTIONS), "notice_banner": str(cfg.get("notice_banner") or "")},
                 "payment": {

@@ -557,6 +557,51 @@ check('home has a slim trial button back (calls the same claimTrial as the wizar
   && homeHtml.indexOf('trial-cta') > homeHtml.indexOf('hero-tiles')
   && homeHtml.indexOf('trial-cta') < homeHtml.indexOf('home-stats'),
   'the trial button sits between the hero tiles and the stats row, full-width and green-tinted');
+check('trial button has an id and a disabled+faded state driven by the bootstrap',
+  homeHtml.includes('id="trialBtn"')
+  && html.includes('function updateTrialButton()')
+  && html.includes('updateTrialButton();')
+  && html.includes('.trial-cta:disabled { opacity: .45; }')
+  && html.includes('trial_next_at'),
+  'loadBootstrap must refresh the trial button from user.trial_next_at');
+check('trial button shows the next-claim time (days, then hours)',
+  html.includes('function trialRemainText(nextAt)')
+  && html.includes('روز دیگر') && html.includes('ساعت دیگر'),
+  'the disabled button must say when the next trial is available');
+
+// Run the REAL trial-button logic against a fake DOM.
+const trialSrc = extract(html, '    // Remaining time until the next trial', '\n    async function claimTrial()', false);
+function mkTrialBtn() { return { disabled: false, innerText: '' }; }
+const trialBtn = mkTrialBtn();
+const trialDocument = { getElementById(id) { return id === 'trialBtn' ? trialBtn : null; } };
+const trialState = { user: {} };
+const trialFn = new Function('document', 'state', trialSrc + '\nreturn { trialRemainText, updateTrialButton };');
+const TR = trialFn(trialDocument, trialState);
+trialState.user = { trial_enabled: true, trial_next_at: 0 };
+TR.updateTrialButton();
+check('trial button is enabled with the normal label when the trial is available',
+  trialBtn.disabled === false && trialBtn.innerText.includes('یک گیگ، یک ساعت'),
+  trialBtn.innerText);
+const _nowS = Math.floor(Date.now() / 1000);
+trialState.user = { trial_enabled: true, trial_next_at: _nowS + 3 * 86400 };
+TR.updateTrialButton();
+check('trial button is disabled and shows the next time in cooldown',
+  trialBtn.disabled === true && trialBtn.innerText.includes('روز دیگر'),
+  trialBtn.innerText);
+trialState.user = { trial_enabled: true, trial_next_at: _nowS + 5 * 3600 };
+TR.updateTrialButton();
+check('trial button shows hours when the next trial is less than a day away',
+  trialBtn.disabled === true && trialBtn.innerText.includes('ساعت دیگر'),
+  trialBtn.innerText);
+trialState.user = { trial_enabled: false, trial_next_at: 0 };
+TR.updateTrialButton();
+check('trial button is disabled when trials are switched off',
+  trialBtn.disabled === true && trialBtn.innerText.includes('غیرفعال'),
+  trialBtn.innerText);
+trialState.user = { trial_enabled: true, trial_next_at: _nowS - 10 };
+TR.updateTrialButton();
+check('trial button is enabled again once the cooldown has passed',
+  trialBtn.disabled === false, trialBtn.innerText);
 const _wzSeg = html.slice(html.indexOf('id="wizardModal"'), html.indexOf('<div class="container">'));
 const _wzTail = _wzSeg.slice(_wzSeg.lastIndexOf('</div>') + 6);
 check('no stray content renders above the home container (QR-modal leftover)',

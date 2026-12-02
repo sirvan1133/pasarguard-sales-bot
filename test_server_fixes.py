@@ -1022,5 +1022,57 @@ import inspect as _inspect
 check("reversal uses float months (no int truncation of a custom-days order)",
       "months = float(order.get(\"months\") or 0)" in _inspect.getsource(bot.revert_approved_order))
 
+# --- Home trial button: disabled + faded with the next-claim time ---
+print("-- trial button state comes from the bootstrap")
+import time as _time
+_now = int(_time.time())
+(TMP / "settings.json").write_text(json.dumps({"trial_enabled": True, "trial_cooldown_days": 7}), encoding="utf-8")
+import_fixtures("settings.json")
+(TMP / "users.json").write_text(json.dumps({
+    "222": {"first_seen": 1, "last_seen": 2, "username": "taker",
+            "trial_used": True, "balance_toman": 0,
+            "last_trial_at": _now - 3600},
+}), encoding="utf-8")
+import_fixtures("users.json")
+
+def _bootstrap_as(uid):
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port2}/vpnapp/api/bootstrap",
+        headers={"X-Tg-Init-Data": make_init_data("real-token-123", uid)}, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+_stale_panel = bot.panel_request
+bot.panel_request = lambda *a, **k: {"status": "ok", "users": []}
+try:
+    _bst, _body = _bootstrap_as(222)
+    _u = _body.get("user") or {}
+    check("bootstrap serves trial_enabled",
+          _bst == 200 and _u.get("trial_enabled") is True, f"{_bst} {_u}")
+    check("bootstrap trial_next_at is last_trial_at + 7 days (in cooldown)",
+          _u.get("trial_next_at") == (_now - 3600) + 7 * 86400,
+          f"{_u.get('trial_next_at')}")
+    # Past the cooldown the button is available again (next_at 0).
+    (TMP / "users.json").write_text(json.dumps({
+        "222": {"first_seen": 1, "last_seen": 2, "username": "taker",
+                "trial_used": True, "balance_toman": 0,
+                "last_trial_at": _now - 8 * 86400},
+    }), encoding="utf-8")
+    import_fixtures("users.json")
+    _bst, _body = _bootstrap_as(222)
+    check("bootstrap trial_next_at is 0 once the cooldown has passed",
+          _body.get("user", {}).get("trial_next_at") == 0, f"{_body.get('user')}")
+    # Trials switched off entirely.
+    (TMP / "settings.json").write_text(json.dumps({"trial_enabled": False, "trial_cooldown_days": 7}), encoding="utf-8")
+    import_fixtures("settings.json")
+    _bst, _body = _bootstrap_as(222)
+    check("bootstrap serves trial_enabled False when trials are off",
+          _body.get("user", {}).get("trial_enabled") is False, f"{_body.get('user')}")
+finally:
+    bot.panel_request = _stale_panel
+
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL SERVER-FIX TESTS PASSED")
 sys.exit(1 if FAILED else 0)
