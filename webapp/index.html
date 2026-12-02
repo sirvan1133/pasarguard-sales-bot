@@ -379,6 +379,10 @@
     .wizard-foot { margin-top: 14px; display: flex; justify-content: flex-start; }
     .wz-link-row { display: flex; gap: 8px; }
     .wz-link-row input { flex: 1; min-width: 0; }
+    /* Custom GB / custom days (regular users only): a small section
+       under the standard pills, same row layout as the link input. */
+    .wz-custom { margin-top: 4px; border-top: 1px solid var(--card-border); padding-top: 10px; }
+    .wz-custom label { display: block; font-size: 12.5px; margin-bottom: 6px; }
     .muted { color: var(--muted); font-size: 12px; }
     #page-admin > .admin-accordion-card {
       margin-bottom: 7px; padding: 0; border-radius: 12px;
@@ -2516,16 +2520,16 @@
     // for renew, which sub or link) and hands them to the existing shop
     // flow (selectGb / selectMonth / startRenew / payWallet / openPayBox).
     // The direct home buttons stay untouched for returning users.
-    let wz = { history: [], step: '', action: '', gb: 0, months: 1, renewTarget: '', renewLink: '' };
+    let wz = { history: [], step: '', action: '', gb: 0, gbCustom: false, months: 1, days: 0, renewTarget: '', renewLink: '' };
 
     function openWizard() {
-      wz = { history: [], step: '', action: '', gb: 0, months: 1, renewTarget: '', renewLink: '' };
+      wz = { history: [], step: '', action: '', gb: 0, gbCustom: false, months: 1, days: 0, renewTarget: '', renewLink: '' };
       wzGo('action');
       document.getElementById('wizardModal').classList.add('show');
     }
     function closeWizard() {
       document.getElementById('wizardModal').classList.remove('show');
-      wz = { history: [], step: '', action: '', gb: 0, months: 1, renewTarget: '', renewLink: '' };
+      wz = { history: [], step: '', action: '', gb: 0, gbCustom: false, months: 1, days: 0, renewTarget: '', renewLink: '' };
     }
     function wzGo(step) {
       if (wz.step) wz.history.push(wz.step);
@@ -2557,14 +2561,32 @@
       } else if (wz.step === 'gb') {
         title.textContent = 'چه حجمی می‌خواهید؟';
         const opts = state.settings.gb_options || [10, 20, 30, 50, 100, 200];
-        body.innerHTML = opts.map(g => wzOpt(`${g} گیگ`, '', `wzPickGb(${g})`)).join('');
+        let html = opts.map(g => wzOpt(`${g} گیگ`, '', `wzPickGb(${g})`)).join('');
+        // Custom volume: regular users only (resellers have their own
+        // min/max GB limits, so they keep the standard pills).
+        if (!state.isReseller) {
+          html += `<div class="wz-custom"><label>📦 حجم دلخواه (گیگ):</label>
+            <div class="wz-link-row"><input id="wzCustomGbInput" type="number" min="1" max="5000" placeholder="مثلاً 75" />
+            <button type="button" class="btn btn-primary" onclick="wzSubmitCustomGb()">ادامه</button></div></div>`;
+        }
+        body.innerHTML = html;
       } else if (wz.step === 'months') {
         title.textContent = 'مدت اعتبار چقدر باشد؟';
-        body.innerHTML = [1, 2, 3, 6, 12].map(m =>
+        let html = [1, 2, 3, 6, 12].map(m =>
           wzOpt(`${m.toLocaleString('fa-IR')} ماهه`, '', `wzPickMonths(${m})`)).join('');
+        // Custom days: regular users only (resellers have a max-months
+        // cap, so they keep the standard pills). 1–720 days.
+        if (!state.isReseller) {
+          html += `<div class="wz-custom"><label>📅 روز دلخواه:</label>
+            <div class="wz-link-row"><input id="wzCustomDaysInput" type="number" min="1" max="720" placeholder="مثلاً ۴۵" />
+            <button type="button" class="btn btn-primary" onclick="wzSubmitCustomDays()">ادامه</button></div></div>`;
+        }
+        body.innerHTML = html;
       } else if (wz.step === 'pay') {
         title.textContent = 'چطور پرداخت می‌کنید؟';
+        const durTxt = wz.days ? `${wz.days.toLocaleString('fa-IR')} روز` : `${wz.months.toLocaleString('fa-IR')} ماه`;
         body.innerHTML =
+          `<div class="muted" style="font-size:12.5px">📦 ${wz.gb} گیگ · ⏳ ${durTxt}</div>` +
           wzOpt('👛 کیف پول', 'پرداخت آنی از موجودی', "wzCheckout('wallet')") +
           wzOpt('💳 کارت‌به‌کارت', 'واریز و ارسال رسید', "wzCheckout('card')") +
           wzOpt('🪙 تتر (BEP20)', 'پرداخت با USDT', "wzCheckout('usdt')");
@@ -2597,8 +2619,23 @@
       if (action === 'trial') { closeWizard(); claimTrial(); return; }
       wzGo(action === 'renew' ? 'renew-pick' : 'gb');
     }
-    function wzPickGb(g) { wz.gb = g; wzGo('months'); }
-    function wzPickMonths(m) { wz.months = m; wzGo('pay'); }
+    function wzPickGb(g) { wz.gb = g; wz.gbCustom = false; wzGo('months'); }
+    function wzPickMonths(m) { wz.months = m; wz.days = 0; wzGo('pay'); }
+    function wzSubmitCustomGb() {
+      const n = parseInt((document.getElementById('wzCustomGbInput')?.value || '').trim(), 10);
+      if (!n || n < 1 || n > 5000) { showToast('حجم دلخواه باید بین ۱ تا ۵۰۰۰ گیگ باشد.'); return; }
+      wz.gb = n; wz.gbCustom = true;
+      wzGo('months');
+    }
+    function wzSubmitCustomDays() {
+      const d = parseInt((document.getElementById('wzCustomDaysInput')?.value || '').trim(), 10);
+      if (!d || d < 1 || d > 720) { showToast('روز دلخواه باید بین ۱ تا ۷۲۰ روز باشد.'); return; }
+      // Custom days ride to the backend as fractional months (days/30):
+      // the price scales proportionally and the panel expiry lands
+      // exactly on the requested day count.
+      wz.days = d; wz.months = d / 30;
+      wzGo('pay');
+    }
     function wzPickRenewSub(username) {
       wz.renewTarget = username; wz.renewLink = '';
       wzGo('gb');
@@ -2612,15 +2649,21 @@
     }
     async function wzCheckout(method) {
       // Capture the choices BEFORE closeWizard() resets wz.
-      const { action, gb, months, renewTarget, renewLink } = wz;
+      const { action, gb, gbCustom, months, renewTarget, renewLink } = wz;
       closeWizard();
       try {
+        // A custom GB must go through onCustomGb (it fills the shop's
+        // custom-GB input); selectGb would reset a non-pill GB to the
+        // first pill via renderGbGrid. A fractional month (custom days)
+        // goes through selectMonth as-is — no pill matches, which is
+        // correct for a custom duration.
+        const setGb = () => { if (gbCustom) onCustomGb(String(gb)); else selectGb(gb); };
         if (action === 'renew') {
-          selectGb(gb); selectMonth(months);
+          setGb(); selectMonth(months);
           startRenew(renewTarget, renewLink);
         } else {
           if (state.renewTarget) clearRenewTarget();
-          selectGb(gb); selectMonth(months);
+          setGb(); selectMonth(months);
           goTab('shop');
         }
         // Wait for the price (lastPrice + the wallet button) before the

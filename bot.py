@@ -607,6 +607,18 @@ def apply_settings_patch(patch: dict) -> dict:
         return dict(cur)
 
 
+def fmt_order_duration(months) -> str:
+    """Duration label for an order: whole months as 'X ماهه', a fractional
+    (custom-days) month as 'Y روزه' (months*30, rounded)."""
+    try:
+        m = float(months or 0)
+    except (TypeError, ValueError):
+        m = 0.0
+    if m == int(m):
+        return f"{int(m)} ماهه"
+    return f"{round(m * 30)} روزه"
+
+
 def calc_price(
     gb: int,
     months: int,
@@ -2587,7 +2599,10 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
     target_uid = int(order.get("user_id") or 0)
     pm = str(order.get("pay_method") or "")
     gb = int(order.get("gb") or 0)
-    months = int(order.get("months") or 0)
+    # Float on purpose: a custom-days order stores a fractional month
+    # (days/30); truncating it here would subtract too little time from
+    # the panel sub on reversal.
+    months = float(order.get("months") or 0)
     rev_owner = get_revenue_owner_uid(env)
     manual_credit = pm in ("admin_manual", "admin_miniapp")
     if manual_credit and order.get("admin_id") and not is_tenant_bot(env):
@@ -6237,7 +6252,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         for o in my_ords:
             dt = _fmt_jalali_dt(datetime.fromtimestamp(int(o.get("created_at") or 0)))
             st_lbl = st_map.get(o.get("status"), str(o.get("status") or "-"))
-            plan_s = "شارژ کیف پول" if o.get("type") == "topup" else f"{int(o.get('gb') or 0)} گیگابایت / {int(o.get('months') or 0)} ماهه"
+            plan_s = "شارژ کیف پول" if o.get("type") == "topup" else f"{int(o.get('gb') or 0)} گیگابایت / {fmt_order_duration(o.get('months'))}"
             account = o.get("panel_username")
             account_label = f" | نام کاربری اشتراک: <code>{html.escape(str(account))}</code>" if account else ""
             lines.append(f"• <code>#{o.get('id')}</code> | {plan_s} | <b>{int(o.get('total_toman') or 0):,} تومان</b> | {st_lbl} | {dt}{account_label}")

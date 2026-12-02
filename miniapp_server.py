@@ -167,6 +167,28 @@ def _qs_int(qs: dict, key: str, default: int, minimum: int, maximum: int) -> int
     return max(minimum, min(maximum, value))
 
 
+def _parse_months(body: dict) -> float:
+    """Duration in months as a float. Whole months (1, 2, 3...) behave
+    exactly as before; a custom-days duration arrives as days/30, so
+    fractional months (e.g. 45 days = 1.5) are kept, not truncated.
+    Clamped to 1 day (1/30) .. 24 months. Invalid input falls back to 1."""
+    try:
+        value = float(body.get("months") or 1)
+    except (TypeError, ValueError):
+        value = 1.0
+    return max(1.0 / 30.0, min(24.0, value))
+
+
+def _months_out(value):
+    """Months for an API response: a whole number stays an int (3, not 3.0);
+    a fractional (custom-days) month is rounded to 2 decimals."""
+    try:
+        m = float(value or 0)
+    except (TypeError, ValueError):
+        return 0
+    return int(m) if m == int(m) else round(m, 2)
+
+
 TENANT_BLOCKED_ADMIN_ACTIONS = frozenset({
     "backup_now", "restore_backup", "update_bot", "reset_sales", "restore_sales",
 })
@@ -341,7 +363,7 @@ def _admin_approved_orders() -> list[dict]:
             "pay_method": o.get("pay_method") or "",
             "total_toman": int(o.get("total_toman") or 0),
             "gb": int(o.get("gb") or 0),
-            "months": int(o.get("months") or 0),
+            "months": _months_out(o.get("months")),
             "panel_username": o.get("panel_username") or "",
             "time_text": fmt_ts(int(o.get("created_at") or 0)),
         }
@@ -1268,7 +1290,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "status": o.get("status") or "",
                         "total_toman": int(o.get("total_toman") or 0),
                         "gb": int(o.get("gb") or 0),
-                        "months": int(o.get("months") or 0),
+                        "months": _months_out(o.get("months")),
                         "panel_username": o.get("panel_username") or "",
                         "time_text": fmt_ts(int(o.get("created_at") or 0)),
                     }
@@ -1999,7 +2021,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
 
         if path == "/vpnapp/api/calc":
             gb = max(1, min(5000, int(body.get("gb") or 30)))
-            months = max(1, min(24, int(body.get("months") or 1)))
+            months = _parse_months(body)
             max_m = bot.get_reseller_max_months(env, uid)
             if (bot.get_reseller(uid) or bot.is_tenant_bot(env)) and months > max_m:
                 return self._send_json(400, {"error": f"حداکثر مدت مجاز برای نماینده {max_m} ماه است"})
@@ -2052,7 +2074,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
 
         if path == "/vpnapp/api/buy_wallet":
             gb = max(1, min(5000, int(body.get("gb") or 30)))
-            months = max(1, min(24, int(body.get("months") or 1)))
+            months = _parse_months(body)
             max_m = bot.get_reseller_max_months(env, uid)
             if (bot.get_reseller(uid) or bot.is_tenant_bot(env)) and months > max_m:
                 return self._send_json(400, {"error": f"حداکثر مدت مجاز برای نماینده {max_m} ماه است"})
@@ -2222,7 +2244,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 if not bot.check_force_join(token, env, uid, uid, notify=False):
                     return self._send_json(403, {"error": "عضویت در کانال برای خرید لازم است"})
                 gb = max(1, min(5000, int(body.get("gb") or 30)))
-                months = max(1, min(24, int(body.get("months") or 1)))
+                months = _parse_months(body)
                 target = str(body.get("target_username") or "").strip()
                 link = str(body.get("renew_link") or "").strip()
                 proof = ""
@@ -2305,7 +2327,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
 
         if path == "/vpnapp/api/create_order":
             gb = max(1, min(5000, int(body.get("gb") or 30)))
-            months = max(1, min(24, int(body.get("months") or 1)))
+            months = _parse_months(body)
             max_m = bot.get_reseller_max_months(env, uid)
             if (bot.get_reseller(uid) or bot.is_tenant_bot(env)) and months > max_m:
                 return self._send_json(400, {"error": f"حداکثر مدت مجاز برای نماینده {max_m} ماه است"})
@@ -2345,7 +2367,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
         if path == "/vpnapp/api/submit_receipt":
             import base64
             gb = max(1, min(5000, int(body.get("gb") or 30)))
-            months = max(1, min(24, int(body.get("months") or 1)))
+            months = _parse_months(body)
             max_m = bot.get_reseller_max_months(env, uid)
             if (bot.get_reseller(uid) or bot.is_tenant_bot(env)) and months > max_m:
                 return self._send_json(400, {"error": f"حداکثر مدت مجاز برای نماینده {max_m} ماه است"})

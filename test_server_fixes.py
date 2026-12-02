@@ -985,5 +985,42 @@ check("S8 absurd cap value is rejected",
       st == 400 and bot.load_json(TMP / "settings.json").get("topup_max_toman") == 1000000,
       f"{st} {r}")
 
+# --- Custom days (fractional months) for the Start wizard ---
+print("-- Custom days: fractional months are kept, not truncated")
+check("parse_months keeps whole months as floats",
+      ms._parse_months({"months": 3}) == 3.0 and ms._parse_months({"months": 1}) == 1.0)
+check("parse_months keeps a custom-days fraction (45d = 1.5)",
+      ms._parse_months({"months": 45 / 30}) == 1.5)
+check("parse_months clamps to 1 day .. 24 months",
+      ms._parse_months({"months": 0.001}) == 1.0 / 30.0 and ms._parse_months({"months": 100}) == 24.0)
+check("parse_months falls back to 1 on bad input",
+      ms._parse_months({}) == 1.0 and ms._parse_months({"months": "abc"}) == 1.0)
+check("months_out keeps whole months as ints and rounds fractions",
+      ms._months_out(3) == 3 and ms._months_out(3.0) == 3 and ms._months_out(1.5) == 1.5
+      and ms._months_out(7 / 30) == 0.23)
+check("fmt_order_duration shows whole months and custom days",
+      bot.fmt_order_duration(3) == "3 ماهه" and bot.fmt_order_duration(1.5) == "45 روزه"
+      and bot.fmt_order_duration(7 / 30) == "7 روزه")
+# The calc endpoint must keep a fractional month end to end (not int() it).
+st, r = post_as("/vpnapp/api/calc",
+                {"gb": 30, "months": 1.5}, "real-token-123", 222)
+check("calc keeps a fractional month (45 days = 1.5)",
+      st == 200 and r.get("months") == 1.5, f"{st} {r}")
+st1, r1 = post_as("/vpnapp/api/calc",
+                  {"gb": 30, "months": 1}, "real-token-123", 222)
+st2, r2 = post_as("/vpnapp/api/calc",
+                  {"gb": 30, "months": 2}, "real-token-123", 222)
+check("calc price for 45 days sits between the 1m and 2m prices",
+      st1 == 200 and st2 == 200 and r1.get("total_toman", 0) < r.get("total_toman", 0) < r2.get("total_toman", 0),
+      f"1m={r1.get('total_toman')} 1.5m={r.get('total_toman')} 2m={r2.get('total_toman')}")
+st, r = post_as("/vpnapp/api/calc",
+                {"gb": 30, "months": 3}, "real-token-123", 222)
+check("calc keeps whole months unchanged (backward compat)",
+      st == 200 and r.get("months") == 3, f"{st} {r}")
+# The reversal must subtract the exact (fractional) duration, not int() it.
+import inspect as _inspect
+check("reversal uses float months (no int truncation of a custom-days order)",
+      "months = float(order.get(\"months\") or 0)" in _inspect.getsource(bot.revert_approved_order))
+
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL SERVER-FIX TESTS PASSED")
 sys.exit(1 if FAILED else 0)

@@ -344,12 +344,21 @@ check('wizard modal exists with title, step counter, body and back button',
   && html.includes('id="wzBackBtn"') && html.includes('onclick="wzBack()"'));
 check('wizard reuses the shop flow for checkout (no duplicate buy logic)',
   html.includes('function wzCheckout(method)')
-  && html.includes('const { action, gb, months, renewTarget, renewLink } = wz;')
-  && html.includes('selectGb(gb); selectMonth(months);')
+  && html.includes('const { action, gb, gbCustom, months, renewTarget, renewLink } = wz;')
+  && html.includes('if (gbCustom) onCustomGb(String(gb)); else selectGb(gb);')
+  && html.includes('selectMonth(months);')
   && html.includes('startRenew(renewTarget, renewLink)')
   && html.includes("if (method === 'wallet') payWallet();")
   && html.includes('else openPayBox(method)')
   && html.includes('await calcPrice()'));
+check('wizard has custom GB and custom days inputs, regular users only',
+  html.includes('id="wzCustomGbInput"') && html.includes('حجم دلخواه')
+  && html.includes('id="wzCustomDaysInput"') && html.includes('روز دلخواه')
+  && html.includes("if (!state.isReseller) {")
+  && html.includes('function wzSubmitCustomGb()')
+  && html.includes('function wzSubmitCustomDays()')
+  && html.includes('wz.months = d / 30;'),
+  'custom inputs must be gated on !state.isReseller and days convert to fractional months');
 check('wizard trial choice reuses claimTrial',
   html.includes("if (action === 'trial') { closeWizard(); claimTrial(); return; }"));
 check('wizard has a back step and a close button',
@@ -363,9 +372,9 @@ const wzSrc = extract(html, "    // --- Guided \"شروع کنید\" wizard", '\
 function mkWzEl() {
   return { textContent: '', innerHTML: '', value: '', style: {}, classList: { add() {}, remove() {} } };
 }
-const wzEls = { wzTitle: mkWzEl(), wzSteps: mkWzEl(), wzBody: mkWzEl(), wzBackBtn: mkWzEl(), wizardModal: mkWzEl(), wzRenewLinkInput: mkWzEl() };
+const wzEls = { wzTitle: mkWzEl(), wzSteps: mkWzEl(), wzBody: mkWzEl(), wzBackBtn: mkWzEl(), wizardModal: mkWzEl(), wzRenewLinkInput: mkWzEl(), wzCustomGbInput: mkWzEl(), wzCustomDaysInput: mkWzEl() };
 const wzDocument = { getElementById(id) { return wzEls[id] || mkWzEl(); } };
-const wzState = { settings: { gb_options: [10, 30, 100] }, subs: [
+const wzState = { settings: { gb_options: [10, 30, 100] }, isReseller: false, subs: [
   { username: 'u1', alias: 'سرویس اصلی', limit_gb: 30, expire_text: '1405-10-01', status: 'active' },
   { username: 'u2', alias: '', limit_gb: 100, expire_text: '1405-11-01', status: 'expired' },
 ] };
@@ -376,6 +385,7 @@ const wzStubs = {
   showToast: msg => wzCalls.push(['toast', msg]),
   claimTrial: () => wzCalls.push(['claimTrial']),
   selectGb: g => wzCalls.push(['selectGb', g]),
+  onCustomGb: v => wzCalls.push(['onCustomGb', v]),
   selectMonth: m => wzCalls.push(['selectMonth', m]),
   startRenew: (u, l) => wzCalls.push(['startRenew', u, l]),
   clearRenewTarget: () => wzCalls.push(['clearRenewTarget']),
@@ -385,11 +395,11 @@ const wzStubs = {
   openPayBox: m => wzCalls.push(['openPayBox', m]),
 };
 const wzFn = new Function('document', 'state', 'ticketText', 'showToast', 'claimTrial',
-  'selectGb', 'selectMonth', 'startRenew', 'clearRenewTarget', 'goTab', 'calcPrice',
+  'selectGb', 'onCustomGb', 'selectMonth', 'startRenew', 'clearRenewTarget', 'goTab', 'calcPrice',
   'payWallet', 'openPayBox',
-  wzSrc + '\nreturn { openWizard, closeWizard, wzGo, wzBack, wzPickAction, wzPickGb, wzPickMonths, wzPickRenewSub, wzSubmitRenewLink, wzCheckout, getWz: () => wz };');
+  wzSrc + '\nreturn { openWizard, closeWizard, wzGo, wzBack, wzPickAction, wzPickGb, wzPickMonths, wzPickRenewSub, wzSubmitRenewLink, wzSubmitCustomGb, wzSubmitCustomDays, wzCheckout, getWz: () => wz };');
 const WZ = wzFn(wzDocument, wzState, wzStubs.ticketText, wzStubs.showToast, wzStubs.claimTrial,
-  wzStubs.selectGb, wzStubs.selectMonth, wzStubs.startRenew, wzStubs.clearRenewTarget,
+  wzStubs.selectGb, wzStubs.onCustomGb, wzStubs.selectMonth, wzStubs.startRenew, wzStubs.clearRenewTarget,
   wzStubs.goTab, wzStubs.calcPrice, wzStubs.payWallet, wzStubs.openPayBox);
 
 WZ.openWizard();
@@ -457,6 +467,44 @@ WZ.openWizard();
 WZ.wzPickAction('trial');
 check('trial choice hands off to claimTrial',
   wzCalls.some(c => c[0] === 'claimTrial'));
+
+// Custom GB + custom days (regular users only).
+WZ.openWizard();
+WZ.wzPickAction('buy');
+check('GB step shows the custom-volume input for a regular user',
+  wzEls.wzBody.innerHTML.includes('wzCustomGbInput')
+  && wzEls.wzBody.innerHTML.includes('حجم دلخواه'));
+wzEls.wzCustomGbInput.value = '0';
+WZ.wzSubmitCustomGb();
+check('a custom GB outside 1-5000 is refused with a toast, staying on the GB step',
+  wzCalls.some(c => c[0] === 'toast') && wzEls.wzTitle.textContent.includes('حجمی'));
+wzEls.wzCustomGbInput.value = '75';
+WZ.wzSubmitCustomGb();
+check('a custom GB of 75 goes to the duration step',
+  wzEls.wzTitle.textContent.includes('مدت اعتبار') && WZ.getWz().gb === 75 && WZ.getWz().gbCustom === true);
+check('duration step shows the custom-days input for a regular user',
+  wzEls.wzBody.innerHTML.includes('wzCustomDaysInput')
+  && wzEls.wzBody.innerHTML.includes('روز دلخواه'));
+wzEls.wzCustomDaysInput.value = '999';
+WZ.wzSubmitCustomDays();
+check('custom days outside 1-720 are refused with a toast, staying on the duration step',
+  wzCalls.some(c => c[0] === 'toast') && wzEls.wzTitle.textContent.includes('مدت اعتبار'));
+wzEls.wzCustomDaysInput.value = '45';
+WZ.wzSubmitCustomDays();
+check('45 custom days become 1.5 months and the pay step shows "۴۵ روز"',
+  WZ.getWz().days === 45 && WZ.getWz().months === 1.5
+  && wzEls.wzTitle.textContent.includes('پرداخت')
+  && wzEls.wzBody.innerHTML.includes('۴۵ روز')
+  && wzEls.wzBody.innerHTML.includes('75 گیگ'));
+WZ.openWizard();
+wzState.isReseller = true;
+WZ.wzPickAction('buy');
+check('a reseller sees no custom GB input (standard pills only)',
+  !wzEls.wzBody.innerHTML.includes('wzCustomGbInput'));
+WZ.wzPickGb(30);
+check('a reseller sees no custom days input either',
+  !wzEls.wzBody.innerHTML.includes('wzCustomDaysInput'));
+wzState.isReseller = false;
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
