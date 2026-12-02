@@ -35,7 +35,10 @@ while [[ -z "$ADMIN_IDS" ]]; do
   ADMIN_IDS="$(read_input '👤 Enter Admin Numeric Telegram ID (comma-separated for multiple): ')"
 done
 
-MINIAPP_DOMAIN="$(read_input '🌐 Mini App domain (DNS-only A record to this server, e.g. vpn.example.com — Enter to skip): ')"
+MINIAPP_DOMAIN=""
+while [[ -z "$MINIAPP_DOMAIN" ]]; do
+  MINIAPP_DOMAIN="$(read_input '🌐 Mini App domain (DNS-only A record to this server, e.g. vpn.example.com): ')"
+done
 BOT_USERNAME="$(read_input '🤖 Bot username without @ (optional, e.g. myvpnbot — Enter to skip): ')"
 DEMO_BOT_TOKEN="$(read_input '🎭 Demo bot token (optional — a separate showcase bot, Enter to skip the demo service): ')"
 
@@ -59,8 +62,8 @@ if [[ -n "${MINIAPP_DOMAIN:-}" ]]; then
   # Normalise: strip any scheme/path the user pasted, lowercase.
   MINIAPP_DOMAIN="$(echo "$MINIAPP_DOMAIN" | sed -E 's|^[a-zA-Z][a-zA-Z0-9+.-]*://||; s|/.*$||; s|\.$||' | tr 'A-Z' 'a-z')"
   if [[ ! "$MINIAPP_DOMAIN" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$ ]]; then
-    echo "❌ '$MINIAPP_DOMAIN' does not look like a domain name — skipping the Mini App domain (the bot still installs; set MINIAPP_URL in .env later)."
-    MINIAPP_DOMAIN=""
+    echo "❌ '$MINIAPP_DOMAIN' does not look like a domain name — aborting the install (the Mini App is required)."
+    exit 1
   fi
 fi
 if [[ -n "${MINIAPP_DOMAIN:-}" ]]; then
@@ -72,8 +75,8 @@ if [[ -n "${MINIAPP_DOMAIN:-}" ]]; then
     SERVER_IP=""
   done
   if [[ -z "$SERVER_IP" ]]; then
-    echo "❌ Could not determine this server's public IP — skipping the Mini App domain (set MINIAPP_URL in .env later)."
-    MINIAPP_DOMAIN=""
+    echo "❌ Could not determine this server's public IP — aborting the install (the Mini App is required)."
+    exit 1
   fi
 fi
 if [[ -n "${MINIAPP_DOMAIN:-}" ]]; then
@@ -144,9 +147,9 @@ EOF
     systemctl enable --now miniapp-cert-renew.timer
     echo "✅ Mini App is live at $MINIAPP_URL (certificate auto-renews every 80 days)."
   else
-    echo "⚠️ Certificate issue failed for $MINIAPP_DOMAIN — the bot still installs, but the Mini App stays off."
-    echo "   Fix it later (open ports 80/443, then run: certbot --nginx -d $MINIAPP_DOMAIN) and set MINIAPP_URL=https://$MINIAPP_DOMAIN/vpnapp/ in $INSTALL_DIR/.env"
-    MINIAPP_DOMAIN=""
+    echo "❌ Certificate issue failed for $MINIAPP_DOMAIN — aborting the install (the Mini App is required)."
+    echo "   Check that ports 80/443 are open and DNS points to this server, then re-run the installer."
+    exit 1
   fi
 fi
 
@@ -336,7 +339,7 @@ echo ""
 echo "📌 Next steps:"
 echo "  1. If this is a fresh server, set PANEL_URL, PANEL_USER, PANEL_PASS in $INSTALL_DIR/.env and run: systemctl restart sales-bot.service"
 echo "  2. Card number, wallet address, prices, discounts, and trial settings can all be configured inside Telegram via 👑 پنل ادمین."
-echo "  3. The Mini App domain, HTTPS certificate and its 80-day auto-renewal were set up above when a domain was given (nginx + certbot). If the domain was skipped, set MINIAPP_URL in $INSTALL_DIR/.env after configuring the reverse proxy for /vpnapp/ to http://127.0.0.1:8765."
+echo "  3. The Mini App domain, HTTPS certificate and its 80-day auto-renewal were set up above (nginx + certbot) — the install cannot complete without them."
 echo "  4. Fresh installs can update to GitHub main from Telegram or the Mini App admin panel."
 echo "  5. Services run as the unprivileged user 'salesbot'. The automatic Nginx/certbot setup for a trial subdomain needs root and must be run manually (see README)."
 echo "  6. The demo (advertising showcase) bot is installed only when a separate demo token is given at install time; it runs the same code with its own data in $DEMO_DIR and never touches live customers."
