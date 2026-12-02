@@ -1613,5 +1613,50 @@ check("winner without a username falls back to first name",
 check("winners list is capped at 10",
       len(ms._recent_gift_winners({}, limit=2)) == 2, "")
 
+# --- gift subs NEVER get the renew discount ---
+# owns_subscription only counts buy/reseller_buy/trial orders, so a
+# gift sub renews at full price — even after it has already been
+# renewed once (count_sub_renewals >= 1 must not rescue it).
+print("-- gift sub gets no renew discount")
+(TMP / "orders.json").write_text(json.dumps({
+    "G1": {"id": "G1", "user_id": 1001, "username": "alice", "type": "gift",
+           "gb": 10, "gift_days": 30, "status": "approved",
+           "panel_username": "gift_1001", "created_at": now - 86400},
+    "R1": {"id": "R1", "user_id": 1001, "username": "alice", "type": "renew",
+           "gb": 10, "months": 1, "status": "approved",
+           "target_username": "gift_1001", "panel_username": "gift_1001",
+           "created_at": now - 3600},
+}), encoding="utf-8")
+import_fixtures("orders.json")
+(TMP / "settings.json").write_text(json.dumps({
+    "base_price_per_gb": 15000, "renew_discount_pct": 10.0,
+    "global_discount_pct": 0.0,
+}), encoding="utf-8")
+import_fixtures("settings.json")
+_gift_orders = bot.load_json(TMP / "orders.json")
+check("a gift sub is not owned (owns_subscription excludes gift)",
+      not bot.owns_subscription(_gift_orders, 1001, "gift_1001"), "")
+check("a gift sub renewed once still counts its renewal (count is real)",
+      bot.count_sub_renewals(_gift_orders, 1001, "gift_1001") == 1, "")
+_p = bot.calc_price(10, 1, env={}, is_renew=True, coupon_pct=0.0,
+                   user_id=1001, renew_username="gift_1001")
+check("gift sub renewal gets NO renew discount (full price)",
+      _p["discount_pct"] == 0 and _p["total_toman"] == 150000, str(_p))
+# Control: the same user renewing a bought sub DOES get the discount.
+(TMP / "orders.json").write_text(json.dumps({
+    "B1": {"id": "B1", "user_id": 1001, "username": "alice", "type": "buy",
+           "gb": 10, "months": 1, "status": "approved",
+           "panel_username": "u_buy1", "created_at": now - 86400},
+    "R2": {"id": "R2", "user_id": 1001, "username": "alice", "type": "renew",
+           "gb": 10, "months": 1, "status": "approved",
+           "target_username": "u_buy1", "panel_username": "u_buy1",
+           "created_at": now - 3600},
+}), encoding="utf-8")
+import_fixtures("orders.json")
+_p2 = bot.calc_price(10, 1, env={}, is_renew=True, coupon_pct=0.0,
+                    user_id=1001, renew_username="u_buy1")
+check("bought sub second renewal DOES get the discount (control)",
+      _p2["discount_pct"] == 10 and _p2["total_toman"] == 135000, str(_p2))
+
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL SERVER-FIX TESTS PASSED")
 sys.exit(1 if FAILED else 0)
