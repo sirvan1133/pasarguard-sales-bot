@@ -950,6 +950,13 @@ const _wzTail = _wzSeg.slice(_wzSeg.lastIndexOf('</div>') + 6);
 check('no stray content renders above the home container (QR-modal leftover)',
   !html.includes('ارسال در تلگرام') && !_wzTail.includes('<button'),
   'a leftover QR button row used to sit loose in <body> before the container and show at the top of home');
+// --- toggleAutoRenew must not re-render the subs list --------------------
+// A full renderSubs() rebuilds the reseller <details> cards (closed by
+// default), so tapping the auto-renew toggle collapsed the open card.
+const toggleAutoRenewSrc = extract(html, 'async function toggleAutoRenew', '\n    async function deleteResellerSub', false);
+check('toggleAutoRenew updates the button in place (no renderSubs, reseller card stays open)',
+  !toggleAutoRenewSrc.includes('renderSubs()') && toggleAutoRenewSrc.includes("querySelectorAll('[data-sub-act=\"autorenew\"]')"),
+  'toggleAutoRenew still re-renders the list');
 
 wizardFlow.then(() => {
   console.log(`\n${pass} passed, ${fail} failed`);

@@ -2678,8 +2678,16 @@
       const next = !(sub && sub.auto_renew);
       try {
         const res = await api('auto_renew', 'POST', { username: uname, enabled: next });
-        if (sub) sub.auto_renew = !!res.enabled;
-        renderSubs();
+        const enabled = !!res.enabled;
+        if (sub) sub.auto_renew = enabled;
+        // Update the toggle button in place instead of re-rendering the
+        // whole list: a full re-render rebuilds the reseller <details>
+        // cards and would collapse the one the user just opened.
+        document.querySelectorAll('[data-sub-act="autorenew"]').forEach(btn => {
+          if (btn.dataset.subUser === uname) {
+            btn.textContent = enabled ? '🔄 تمدید خودکار از کیف پول: ✅ فعال' : '🔄 تمدید خودکار از کیف پول: ❌ غیرفعال';
+          }
+        });
         showToast(next ? '✅ تمدید خودکار فعال شد — ۲۴ ساعت پیش از انقضا از کیف پول تمدید می‌شود' : 'تمدید خودکار غیرفعال شد');
       } catch (e) { showToast('❌ ' + e.message); }
     }
