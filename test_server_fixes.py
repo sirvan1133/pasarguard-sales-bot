@@ -1163,23 +1163,29 @@ try:
 finally:
     bot.panel_request = _stale_panel
 
-# --- minimum purchasable traffic (GB) per group ---
-# Admin sets three minima: mother-bot users, regular resellers, dedicated
-# resellers (one with their own white-label bot). The backend enforces
-# them in check_reseller_gb_limit (every MiniApp buy endpoint calls it)
-# and the bootstrap sends the effective minimum to the MiniApp, which
-# hides pills below it and clamps custom GB.
-print("-- minimum purchasable GB per group")
+# --- volume packages (GB) per group ---
+# Each group has its own comma-separated package list: mother-bot users,
+# regular resellers, dedicated resellers (one with their own white-label
+# bot). The smallest entry of a group's list is its minimum purchasable
+# GB. The global gb_options list is gone. The backend enforces the
+# minimum in check_reseller_gb_limit (every MiniApp buy endpoint calls
+# it) and the bootstrap sends the group's list + minimum to the MiniApp.
+print("-- volume packages per group")
 (TMP / "settings.json").write_text(json.dumps({
-    "min_gb_user": 20, "min_gb_reseller": 10, "min_gb_reseller_dedicated": 5,
+    "gb_options_user": [20, 30, 50], "gb_options_reseller": [10, 20, 50],
+    "gb_options_reseller_dedicated": [5, 10, 20],
 }), encoding="utf-8")
 import_fixtures("settings.json")
-# A regular user (not a reseller) gets the mother-bot minimum.
-check("get_min_gb_for_user: regular user gets min_gb_user",
+# A regular user (not a reseller) gets the mother-bot packages.
+check("get_gb_options_for_user: regular user gets gb_options_user",
+      bot.get_gb_options_for_user({}, 999) == [20, 30, 50])
+check("get_min_gb_for_user: regular user minimum is the smallest package",
       bot.get_min_gb_for_user({}, 999) == 20)
 # Make 777 a regular reseller (no tenant dir -> not dedicated).
 bot.set_reseller(777, active=True)
-check("get_min_gb_for_user: regular reseller gets min_gb_reseller",
+check("get_gb_options_for_user: regular reseller gets gb_options_reseller",
+      bot.get_gb_options_for_user({}, 777) == [10, 20, 50])
+check("get_min_gb_for_user: regular reseller minimum is the smallest package",
       bot.get_min_gb_for_user({}, 777) == 10)
 check("is_dedicated_reseller is False without a tenant bot",
       bot.is_dedicated_reseller(777) is False)
@@ -1189,14 +1195,16 @@ check("is_dedicated_reseller is False without a tenant bot",
     f"PARENT_DIR={TMP}\nTENANT_OWNER_ID=777\n", encoding="utf-8")
 check("is_dedicated_reseller is True with a tenant bot",
       bot.is_dedicated_reseller(777) is True)
-check("get_min_gb_for_user: dedicated reseller gets min_gb_reseller_dedicated",
+check("get_gb_options_for_user: dedicated reseller gets gb_options_reseller_dedicated",
+      bot.get_gb_options_for_user({}, 777) == [5, 10, 20])
+check("get_min_gb_for_user: dedicated reseller minimum is the smallest package",
       bot.get_min_gb_for_user({}, 777) == 5)
 # The limit check rejects below the minimum and accepts at/above it.
 ok, msg = bot.check_reseller_gb_limit({}, 999, 10)
-check("check_reseller_gb_limit rejects a user buy below min_gb_user",
+check("check_reseller_gb_limit rejects a user buy below the smallest package",
       ok is False and "20" in msg, msg)
 ok, _ = bot.check_reseller_gb_limit({}, 999, 20)
-check("check_reseller_gb_limit accepts a user buy at min_gb_user", ok is True)
+check("check_reseller_gb_limit accepts a user buy at the smallest package", ok is True)
 ok, msg = bot.check_reseller_gb_limit({}, 777, 4)
 check("check_reseller_gb_limit rejects a dedicated reseller below its minimum",
       ok is False and "5" in msg, msg)
@@ -1206,20 +1214,26 @@ check("calc endpoint refuses GB below the user minimum",
       st == 400 and "20" in str(r.get("error", "")), f"{st} {r}")
 st, r = post_as("/vpnapp/api/calc", {"gb": 20, "months": 1}, "real-token-123", 999)
 check("calc endpoint accepts GB at the user minimum", st == 200, f"{st} {r}")
-# The bootstrap sends the effective minimum to the MiniApp.
+# The bootstrap sends the group's packages and minimum to the MiniApp.
 _bst, _body = _bootstrap_as(999)
-check("bootstrap sends min_gb in settings",
-      _bst == 200 and (_body.get("settings") or {}).get("min_gb") == 20, f"{_bst} {_body.get('settings')}")
-# The admin save endpoint accepts the three new keys.
+check("bootstrap sends the user package list in settings",
+      _bst == 200 and (_body.get("settings") or {}).get("gb_options") == [20, 30, 50], f"{_bst} {_body.get('settings')}")
+check("bootstrap sends min_gb as the smallest package",
+      (_body.get("settings") or {}).get("min_gb") == 20, f"{_body.get('settings')}")
+# The admin save endpoint accepts the three new list keys (comma strings).
 st, r = post_as("/vpnapp/api/admin/save_settings",
-                {"min_gb_user": 25, "min_gb_reseller": 12, "min_gb_reseller_dedicated": 6},
+                {"gb_options_user": "25,30,60", "gb_options_reseller": "12,20",
+                 "gb_options_reseller_dedicated": "6,10"},
                 "real-token-123", 111)
-check("admin save_settings accepts the three min-GB keys",
+check("admin save_settings accepts the three package-list keys",
       st == 200, f"{st} {r}")
-check("saved min-GB values round-trip",
-      bot.get_settings({}).get("min_gb_user") == 25
-      and bot.get_settings({}).get("min_gb_reseller") == 12
-      and bot.get_settings({}).get("min_gb_reseller_dedicated") == 6)
+check("saved package lists round-trip",
+      bot.get_settings({}).get("gb_options_user") == [25, 30, 60]
+      and bot.get_settings({}).get("gb_options_reseller") == [12, 20]
+      and bot.get_settings({}).get("gb_options_reseller_dedicated") == [6, 10])
+# The global gb_options key is gone (no longer a setting).
+check("the global gb_options setting is gone",
+      "gb_options" not in bot.get_settings({}))
 
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL SERVER-FIX TESTS PASSED")
 sys.exit(1 if FAILED else 0)

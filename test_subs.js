@@ -399,12 +399,13 @@ check('wizard has custom GB and custom days inputs, regular users only',
   && html.includes('function wzSubmitCustomDays()')
   && html.includes('wz.months = d / 30;'),
   'custom inputs must be gated on !state.isReseller and days convert to fractional months');
-check('admin settings form has the three minimum-GB inputs',
-  html.includes('id="adm_min_gb_user"') && html.includes('کف خرید کاربر (ربات مادر)')
-  && html.includes('id="adm_min_gb_reseller"') && html.includes('کف خرید نماینده عادی')
-  && html.includes('id="adm_min_gb_reseller_dedicated"') && html.includes('کف خرید نماینده اختصاصی')
-  && html.includes("'min_gb_user','min_gb_reseller','min_gb_reseller_dedicated'"),
-  'the three minima must round-trip through the fill and save key lists');
+check('admin settings form has the three per-group package lists, no global list',
+  !html.includes('id="adm_gb_options"') && !html.includes('id="adm_min_gb_user"')
+  && html.includes('id="adm_gb_options_user"') && html.includes('بسته‌های کاربر (ربات مادر) — با کاما جدا کنید')
+  && html.includes('id="adm_gb_options_reseller"') && html.includes('بسته‌های نماینده عادی — با کاما جدا کنید')
+  && html.includes('id="adm_gb_options_reseller_dedicated"') && html.includes('بسته‌های نماینده اختصاصی — با کاما جدا کنید')
+  && html.includes("'gb_options_user','gb_options_reseller','gb_options_reseller_dedicated'"),
+  'the three per-group lists must round-trip through the fill and save key lists; the global gb_options is gone');
 check('shop GB pills below the minimum are hidden, custom GB clamps to it',
   html.includes('const minGb = Math.max(1, parseInt(state.settings.min_gb) || 1);')
   && html.includes('.filter(g => g >= minGb)')

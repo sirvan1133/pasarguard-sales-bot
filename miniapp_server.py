@@ -1030,7 +1030,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "trial_enabled": True,
                         "trial_next_at": 0,
                     },
-                    "settings": {"gb_options": cfg.get("gb_options", bot.DEFAULT_GB_OPTIONS), "min_gb": 1, "notice_banner": "🔥 نسخه نمایشی VPN VIP | تخفیف ویژه خریدهای بالای ۵۰ گیگ فعال است!"},
+                    "settings": {"gb_options": list(bot.DEFAULT_GB_OPTIONS), "min_gb": min(bot.DEFAULT_GB_OPTIONS), "notice_banner": "🔥 نسخه نمایشی VPN VIP | تخفیف ویژه خریدهای بالای ۵۰ گیگ فعال است!"},
                     "payment": {
                         "card_number": "6037-99**-****-1234",
                         "card_owner": "حساب نمایشی تست",
@@ -1071,7 +1071,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             "renew_discount_pct": 10,
                             "global_discount_pct": 5,
                             "referral_reward_pct": 20,
-                            "gb_options": "20,30,50,100,200,400,1000",
+                            "gb_options_user": "20,30,50,100,200,400,1000",
+                            "gb_options_reseller": "20,30,50,100,200,400,1000",
+                            "gb_options_reseller_dedicated": "20,30,50,100,200,400,1000",
                             "trial_enabled": True,
                             "trial_gb": 1,
                             "trial_hours": 24,
@@ -1206,7 +1208,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         "renew_discount_pct": bot._safe_float(cfg.get("renew_discount_pct"), 10),
                         "global_discount_pct": bot._safe_float(cfg.get("global_discount_pct"), 0),
                         "referral_reward_pct": bot._safe_float(cfg.get("referral_reward_pct"), 20),
-                        "gb_options": ",".join(str(x) for x in cfg.get("gb_options", bot.DEFAULT_GB_OPTIONS)),
+                        "gb_options_user": ",".join(str(x) for x in bot._clean_gb_options(cfg.get("gb_options_user"))),
+                        "gb_options_reseller": ",".join(str(x) for x in bot._clean_gb_options(cfg.get("gb_options_reseller"))),
+                        "gb_options_reseller_dedicated": ",".join(str(x) for x in bot._clean_gb_options(cfg.get("gb_options_reseller_dedicated"))),
                         "trial_enabled": bool(cfg.get("trial_enabled", True)),
                         "trial_gb": bot._safe_int(cfg.get("trial_gb"), 1),
                         "trial_hours": bot._safe_int(cfg.get("trial_hours"), 24),
@@ -1278,7 +1282,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "trial_enabled": bool(cfg.get("trial_enabled", True)),
                     "trial_next_at": _trial_next,
                 },
-                "settings": {"gb_options": cfg.get("gb_options", bot.DEFAULT_GB_OPTIONS), "min_gb": bot.get_min_gb_for_user(env, uid), "notice_banner": str(cfg.get("notice_banner") or "")},
+                "settings": {"gb_options": bot.get_gb_options_for_user(env, uid), "min_gb": bot.get_min_gb_for_user(env, uid), "notice_banner": str(cfg.get("notice_banner") or "")},
                 "payment": {
                     "card_number": str(cfg.get("card_number") or ""),
                     "card_owner": str(cfg.get("card_owner") or ""),
@@ -1601,8 +1605,6 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     "topup_max_toman": (100000, 100_000_000),
                     "pending_alert_minutes": (0, 1440), "reseller_price_per_gb": (100, 10_000_000),
                     "reseller_min_gb": (1, 100000), "reseller_max_gb_per_acc": (1, 10000),
-                    "min_gb_user": (1, 5000), "min_gb_reseller": (1, 5000),
-                    "min_gb_reseller_dedicated": (1, 5000),
                     "reseller_max_months": (1, 12), "backup_interval_hours": (1, 720),
                     "trusted_min_orders": (0, 1000), "group_id": (0, 2 ** 31 - 1),
                 }
@@ -1617,7 +1619,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 # got a 200 "saved successfully" — a typo'd setting name
                 # looked saved but never took effect. Fail fast with 400
                 # before anything is written.
-                known_keys = set(int_ranges) | set(float_ranges) | set(bool_fields) | set(str_fields) | {"gb_options"}
+                known_keys = set(int_ranges) | set(float_ranges) | set(bool_fields) | set(str_fields) | {"gb_options_user", "gb_options_reseller", "gb_options_reseller_dedicated"}
                 unknown_keys = sorted(set(body) - known_keys)
                 if unknown_keys:
                     log.warning("save_settings rejected unknown keys: %s", ", ".join(unknown_keys))
@@ -1653,10 +1655,11 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         if k in ("panel_pass", "backup_bot_token") and not str(body[k]).strip():
                             continue
                         patch[k] = str(body[k]).strip()
-                if "gb_options" in body:
-                    opts = [int(x.strip()) for x in str(body["gb_options"]).split(",") if x.strip().isdigit() and int(x.strip()) > 0]
-                    if opts:
-                        patch["gb_options"] = opts
+                for _k in ("gb_options_user", "gb_options_reseller", "gb_options_reseller_dedicated"):
+                    if _k in body:
+                        opts = [int(x.strip()) for x in str(body[_k]).split(",") if x.strip().isdigit() and int(x.strip()) > 0]
+                        if opts:
+                            patch[_k] = sorted(set(opts))
                 cur_cfg = bot.apply_settings_patch(patch)
                 new_trial_dom = str(cur_cfg.get("trial_sub_domain") or "").strip()
                 extra_msg = ""
