@@ -511,7 +511,7 @@ webapp = HERE / "webapp" / "index.html"
 if not webapp.exists():
     webapp = HERE / "index.html"
 check("admin pending list has a cancel button",
-      "admOrderAct('${o.id}','cancel')" in webapp.read_text(encoding="utf-8"))
+      'data-adm-act="cancel"' in webapp.read_text(encoding="utf-8"))
 check("cancelled status has a Persian label in the MiniApp",
       "cancelled: ['لغوشده', 'b-closed']" in webapp.read_text(encoding="utf-8"))
 
@@ -1464,7 +1464,7 @@ check("Telegram pay message shows the full 6-decimal USDT amount",
       "{usdt_amt:.6f}" in open("bot.py", encoding="utf-8").read()
       and "{usdt_amt:.2f}" not in open("bot.py", encoding="utf-8").read(), "")
 check("MiniApp payment_quote makes the quote amount unique",
-      "bot.unique_usdt_amount(round(amount / rate, 2))" in open("miniapp_server.py", encoding="utf-8").read(), "")
+      "bot.unique_usdt_amount(max(0.01, round(amount / rate, 2)))" in open("miniapp_server.py", encoding="utf-8").read(), "")
 check("Telegram pay handler reuses the invoice's stored unique amount",
       'stored_usdt = inv.get("usdt_amount")' in open("bot.py", encoding="utf-8").read(), "")
 

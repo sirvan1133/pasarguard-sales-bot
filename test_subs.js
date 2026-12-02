@@ -73,10 +73,10 @@ check('non-active subs render compact (2 sub-expired cards)',
   count(out, 'sub-expired') === 2, `got ${count(out, 'sub-expired')}`);
 check('full cards only for active subs (2 prog-wrap)',
   count(out, 'prog-wrap') === 2, `got ${count(out, 'prog-wrap')}`);
-check('QR button only on active subs (2 openQr)',
-  count(out, 'openQr(') === 2, `got ${count(out, 'openQr(')}`);
+check('QR button only on active subs (2 QR buttons)',
+  count(out, 'data-sub-act="qr"') === 2, `got ${count(out, 'data-sub-act="qr"')}`);
 check('compact card keeps the renew button',
-  out.includes("startRenew('u_exp1')") && out.includes("startRenew('u_dis1')"));
+  out.includes('data-sub-act="renew" data-sub-user="u_exp1"') && out.includes('data-sub-act="renew" data-sub-user="u_dis1"'));
 check('compact card shows the expiry date',
   out.includes('1405-09-08 17:24'));
 check('compact card has no import buttons',
@@ -388,7 +388,7 @@ check('top-up sends Toman to the API (Rial input divided by 10)',
   html.includes("amount: Math.round(amt / 10)") && html.includes('if (amt < 100000)'),
   'refreshTopupInfo/submitTopup must divide the Rial input by 10 and enforce the 100,000 Rial minimum');
 check('copy buttons copy the Rial amount, not the Toman one',
-  html.includes("copyText('${state.exactToman * 10}')") && html.includes("copyText('${topupExactToman * 10}')"),
+  html.includes('data-copy="${escHtml(Number(state.exactToman || 0) * 10)}"') && html.includes('data-copy="${escHtml(Number(topupExactToman || 0) * 10)}"'),
   'pasting the Toman number into the bank app would transfer 10x too little');
 check('transfer sends Toman to the API (Rial input divided by 10)',
   html.includes('amount: Math.round(amount / 10)') && html.includes('placeholder="حداقل 100,000"'),
@@ -625,7 +625,7 @@ check('shop wallet and card/USDT pay use the traffic endpoints in traffic mode',
   && html.includes("months: isTraffic ? 0 : state.months,"),
   'wallet buys traffic via buy_traffic_wallet; card/USDT quote kind=traffic with months 0');
 check('each active sub has a Buy Traffic button next to Renew',
-  html.includes("onclick=\"startTraffic('${s.username}')\">📦 خرید ترافیک</button>"),
+  html.includes('data-sub-act="traffic"') && html.includes('📦 خرید ترافیک</button>'),
   'the subs list must offer traffic on each active sub');
 check('wizard has a back step and a close button',
   html.includes('function wzBack()') && html.includes('onclick="closeWizard()"'));

@@ -6228,7 +6228,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                     if key in RIAL_SETTING_KEYS:
                         val = rial_to_toman(val)
                         if val <= 0:
-                            raise ValueError("حداقل مبلغ ۱۰۰ ریال (۱۰ تومان) است")
+                            raise ValueError("حداقل مبلغ ۱٬۰۰۰ ریال است")
                 elif key == "gift_hour":
                     val = int(t.replace(",", "").strip())
                     if val < 0 or val > 23:
