@@ -593,7 +593,9 @@ finally:
 # The 10% renew discount used to apply to every renewal, including an
 # old sub pasted by link and a sub someone else created and handed over
 # (Ali builds it, Hossein renews it). calc_price now grants it only
-# when the renewing user owns the subscription in this bot's orders.
+# when the renewing user owns the subscription in this bot's orders,
+# AND only from the sub's SECOND renewal on: a sub's first renewal is
+# always full price, even when the user created it in this bot.
 print("-- renew discount eligibility")
 (TMP / "settings.json").write_text(json.dumps({"renew_discount_pct": 10}), encoding="utf-8")
 import_fixtures("settings.json")
@@ -601,16 +603,30 @@ import_fixtures("settings.json")
     "OWN": {"id": "OWN", "user_id": 111, "type": "buy", "gb": 30, "months": 1,
             "status": "approved", "panel_username": "u_own",
             "sub_url": "https://panel.example/sub/own", "created_at": now - 30 * 86400},
+    "OWN2": {"id": "OWN2", "user_id": 111, "type": "buy", "gb": 30, "months": 1,
+             "status": "approved", "panel_username": "u_own2",
+             "sub_url": "https://panel.example/sub/own2", "created_at": now - 60 * 86400},
+    "OWN2R": {"id": "OWN2R", "user_id": 111, "type": "renew", "gb": 30, "months": 1,
+              "status": "approved", "panel_username": "u_own2", "target_username": "u_own2",
+              "sub_url": "https://panel.example/sub/own2", "created_at": now - 30 * 86400},
     "ALI": {"id": "ALI", "user_id": 222, "type": "buy", "gb": 30, "months": 1,
             "status": "approved", "panel_username": "u_ali",
             "sub_url": "https://panel.example/sub/ali", "created_at": now - 30 * 86400},
 }), encoding="utf-8")
 import_fixtures("orders.json")
 base = bot.calc_price(30, 1, env={}, is_renew=False, user_id=111)
-own = bot.calc_price(30, 1, env={}, is_renew=True, user_id=111, renew_username="u_own")
-check("own in-bot sub renew gets the 10% discount", own["discount_pct"] == 10, str(own))
-check("own renew is cheaper than a new buy",
-      own["total_toman"] < base["total_toman"], f'{own["total_toman"]} vs {base["total_toman"]}')
+own_first = bot.calc_price(30, 1, env={}, is_renew=True, user_id=111, renew_username="u_own")
+check("a sub's FIRST renewal gets no discount, even when the user created it",
+      own_first["discount_pct"] == 0, str(own_first))
+own_second = bot.calc_price(30, 1, env={}, is_renew=True, user_id=111, renew_username="u_own2")
+check("the SECOND renewal of your own in-bot sub gets the 10% discount",
+      own_second["discount_pct"] == 10, str(own_second))
+check("second renew is cheaper than a new buy",
+      own_second["total_toman"] < base["total_toman"], f'{own_second["total_toman"]} vs {base["total_toman"]}')
+check("count_sub_renewals counts only approved renews of that sub by that user",
+      bot.count_sub_renewals(bot.load_json(bot.ORDERS_PATH), 111, "u_own") == 0
+      and bot.count_sub_renewals(bot.load_json(bot.ORDERS_PATH), 111, "u_own2") == 1
+      and bot.count_sub_renewals(bot.load_json(bot.ORDERS_PATH), 222, "u_own2") == 0)
 check("someone else's sub renews at full price",
       bot.calc_price(30, 1, env={}, is_renew=True, user_id=111, renew_username="u_ali")["discount_pct"] == 0)
 check("external sub (no order) renews at full price",
@@ -618,7 +634,7 @@ check("external sub (no order) renews at full price",
 check("renew without a named sub gets no discount",
       bot.calc_price(30, 1, env={}, is_renew=True, user_id=111)["discount_pct"] == 0)
 check("a new buy never gets the renew discount",
-      bot.calc_price(30, 1, env={}, is_renew=False, user_id=111, renew_username="u_own")["discount_pct"] == 0)
+      bot.calc_price(30, 1, env={}, is_renew=False, user_id=111, renew_username="u_own2")["discount_pct"] == 0)
 
 
 def _fake_panel_renew(env, path, method="GET", body=None):
@@ -634,7 +650,12 @@ try:
     st, r = post_as("/vpnapp/api/calc",
                     {"gb": 30, "months": 1, "is_renew": True, "target_username": "u_own"},
                     "real-token-123", 111)
-    check("calc endpoint gives the discount for your own sub",
+    check("calc endpoint gives no discount on a sub's first renewal",
+          st == 200 and r.get("discount_pct") == 0, f"{st} {r}")
+    st, r = post_as("/vpnapp/api/calc",
+                    {"gb": 30, "months": 1, "is_renew": True, "target_username": "u_own2"},
+                    "real-token-123", 111)
+    check("calc endpoint gives the discount from the second renewal on",
           st == 200 and r.get("discount_pct") == 10, f"{st} {r}")
     st, r = post_as("/vpnapp/api/calc",
                     {"gb": 30, "months": 1, "is_renew": True, "target_username": "u_ali"},

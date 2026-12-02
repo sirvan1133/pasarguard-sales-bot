@@ -754,12 +754,18 @@ def calc_price(
         pct_over = float(cfg["pct_over_threshold"])
         # The renew discount is only for a subscription this user created
         # in this bot: an old/external sub pasted by link, or a sub someone
-        # else created and handed over, renews at full price. Ownership
-        # is checked here (the single choke point), so every caller —
-        # MiniApp quote, wallet buy, invoice, receipt — enforces it.
+        # else created and handed over, renews at full price. And it is
+        # withheld on a sub's FIRST renewal: the discount only starts from
+        # the second renewal of that sub. Ownership and the renewal count
+        # are both checked here (the single choke point), so every caller
+        # — MiniApp quote, wallet buy, invoice, receipt — enforces it.
         if is_renew and renew_username and user_id:
-            renew_pct = float(cfg["renew_discount_pct"]) if owns_subscription(
-                load_json(ORDERS_PATH), int(user_id), renew_username) else 0.0
+            _orders = load_json(ORDERS_PATH)
+            if owns_subscription(_orders, int(user_id), renew_username) \
+                    and count_sub_renewals(_orders, int(user_id), renew_username) >= 1:
+                renew_pct = float(cfg["renew_discount_pct"])
+            else:
+                renew_pct = 0.0
         else:
             renew_pct = 0.0
         global_pct = float(cfg.get("global_discount_pct", 0.0) or 0.0)
@@ -1285,6 +1291,21 @@ def owns_subscription(orders: dict, user_id: int, username: str) -> bool:
         and (order.get("panel_username") == username or
              (isinstance(order.get("panel_usernames"), list) and username in order["panel_usernames"]))
         for order in orders.values()
+    )
+
+
+def count_sub_renewals(orders: dict, user_id: int, username: str) -> int:
+    """How many times this user has already renewed this subscription in
+    this bot (approved renew orders only). The renew discount is withheld
+    on a sub's first renewal and only applies from the second one on."""
+    return sum(
+        1
+        for order in orders.values()
+        if str(order.get("user_id")) == str(user_id)
+        and order.get("status") == "approved"
+        and order.get("type") in ("renew", "reseller_renew")
+        and (order.get("panel_username") == username
+             or order.get("target_username") == username)
     )
 
 

@@ -104,7 +104,7 @@ check('renew guide box explains the 3 steps',
   html.includes('کپی لینک')
   && html.includes('همان اشتراک قبلی تمدید می‌شود'));
 check('renew guide states the discount rule',
-  html.includes('تخفیف تمدید فقط برای سرویس‌هایی است که با همین حساب در همین ربات ساخته شده‌اند'));
+  html.includes('تخفیف تمدید فقط برای سرویس‌هایی است که با همین حساب در همین ربات ساخته شده‌اند، و فقط از دومین تمدید به بعد — اولین تمدید تخفیف ندارد.'));
 check('shop renewal has no add-to-remaining choice; it states the renewal starts from scratch',
   !html.includes('id="renewModeAdd"') && !html.includes('id="renewModeFresh"')
   && !html.includes('افزودن به مانده')
@@ -117,7 +117,7 @@ check('shop renew row has the link-renew note element',
 check('startRenew toggles the note for link renews',
   html.includes("renewLinkNote').style.display = link ? 'block' : 'none'"));
 check('admin renew-discount label names the rule',
-  html.includes('تخفیف تمدید (٪، فقط سرویس‌های خود ربات)'));
+  html.includes('تخفیف تمدید (٪، فقط سرویس‌های خود ربات، از تمدید دوم)'));
 
 // --- 6. Profile tab is tidy: no duplicate identity card ----------------
 // The identity lives in the topbar (full name, @handle, ID, tap-to-copy)

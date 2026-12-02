@@ -812,7 +812,7 @@
           <span class="muted">اکانت: </span><strong id="renewTargetName"></strong>
           <div class="muted" style="font-size:12px;margin-top:6px">🔄 تمدید از صفر شروع می‌شود؛ ماندهٔ حجم و اعتبار قبلی به دورهٔ جدید منتقل نمی‌شود.</div>
           <div id="renewalPreview" class="report-stack" aria-live="polite" style="margin-top:6px"></div>
-          <div id="renewLinkNote" class="muted" style="display:none;font-size:12px;margin-top:6px">تخفیف تمدید فقط برای سرویس‌هایی است که با همین حساب در همین ربات ساخته شده‌اند.</div>
+          <div id="renewLinkNote" class="muted" style="display:none;font-size:12px;margin-top:6px">تخفیف تمدید فقط برای سرویس‌هایی است که با همین حساب در همین ربات ساخته شده‌اند، و فقط از دومین تمدید به بعد — اولین تمدید تخفیف ندارد.</div>
           <button class="btn btn-sm" style="margin-block-start:10px;margin-inline-start:8px;color:#fda4af" onclick="clearRenewTarget()">لغو تمدید</button>
         </div>
         <div id="trafficTargetRow" style="display:none;margin-bottom:8px">
@@ -901,7 +901,7 @@
             ۱. لینک سابسکریپشن را از برنامه‌تان کپی کنید (در Hiddify و V2RayNG از بخش اشتراک‌ها، گزینه‌ی «کپی لینک»).<br>
             ۲. لینک را بالا بگذارید و «تمدید» را بزنید.<br>
             ۳. حجم و مدت را انتخاب کنید و پرداخت کنید؛ همان اشتراک قبلی تمدید می‌شود و نیازی به نصب دوباره نیست.<br>
-            تخفیف تمدید فقط برای سرویس‌هایی است که با همین حساب در همین ربات ساخته شده‌اند.
+            تخفیف تمدید فقط برای سرویس‌هایی است که با همین حساب در همین ربات ساخته شده‌اند، و فقط از دومین تمدید به بعد — اولین تمدید تخفیف ندارد.
           </div>
         </details>
         <div id="resellerSubSearch" hidden>
@@ -1061,7 +1061,7 @@
         </div>
         <div class="btn-row">
           <div style="flex:1"><label>📦 آستانه عمده (GB):</label><input id="adm_bulk_threshold_gb" type="number" /></div>
-          <div style="flex:1"><label>🔄 تخفیف تمدید (٪، فقط سرویس‌های خود ربات):</label><input id="adm_renew_discount_pct" type="number" step="0.5" /></div>
+          <div style="flex:1"><label>🔄 تخفیف تمدید (٪، فقط سرویس‌های خود ربات، از تمدید دوم):</label><input id="adm_renew_discount_pct" type="number" step="0.5" /></div>
         </div>
         <div class="btn-row">
           <div style="flex:1"><label>🏷 تخفیف کمپین (٪):</label><input id="adm_global_discount_pct" type="number" step="0.5" /></div>
@@ -3938,7 +3938,7 @@
       pct_under_threshold: "سود ماهانه (٪) برای خریدهای کوچک‌تر از «آستانه عمده»؛ برای هر ماه اضافه به قیمت هر گیگ اضافه می‌شود. مثال: ۱٪ یعنی ۳۰ گیگ سه‌ماهه، هر گیگ ۲٪ گران‌تر می‌شود.",
       pct_over_threshold: "سود ماهانه (٪) برای خریدهای برابر یا بزرگ‌تر از «آستانه عمده». مثال: ۰٫۵٪ یعنی خرید عمده سود ماهانهٔ کمتری دارد.",
       bulk_threshold_gb: "مرز بین خرید معمولی و خرید عمده (به گیگ). مثال: ۱۰۰ یعنی خرید ۱۰۰ گیگ به بالا، سود «بالای سقف» می‌خورد.",
-      renew_discount_pct: "تخفیفی که فقط موقع تمدید سرویس‌هایی داده می‌شود که همین کاربر در همین ربات ساخته است. مثال: ۱۰٪ یعنی تمدید ۱۰٪ ارزان‌تر از خرید تازه است.",
+      renew_discount_pct: "تخفیفی که فقط از دومین تمدید یک سرویس به بعد داده می‌شود و فقط برای سرویس‌هایی که همین کاربر در همین ربات ساخته است. مثال: ۱۰٪ یعنی از تمدید دوم به بعد، تمدید ۱۰٪ ارزان‌تر از خرید تازه است؛ اولین تمدید تخفیف ندارد.",
       global_discount_pct: "تخفیف همگانی (کمپین) روی همهٔ خریدها. مثال: ۵ یعنی همهٔ قیمت‌ها ۵٪ کمتر می‌شوند؛ ۰ یعنی تخفیف همگانی خاموش است.",
       referral_reward_pct: "پاداش معرف: درصدی از خرید مشتری جدید که به کیف پول معرفش اضافه می‌شود. مثال: ۲۰٪ یعنی اگر دوستت ۱۰۰٬۰۰۰ تومان بخرد، ۲۰٬۰۰۰ تومان به تو می‌رسد.",
       trial_enabled: "تست رایگان روشن باشد یا نه. اگر خاموش شود، دکمهٔ تست در خانهٔ مینی‌اپ «غیرفعال است» نشان می‌دهد.",
