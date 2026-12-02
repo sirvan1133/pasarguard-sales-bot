@@ -550,6 +550,9 @@ check('winners list never clutters the home tab: latest 5 by default, toggle for
   && html.includes('نمایش همهٔ برندگان')
   && html.includes('نمایش کمتر'),
   'with 10 winners only 5 rows show until the user expands the list');
+check('winners card has a gap above it (not stuck to the stats row)',
+  html.includes('#giftWinnersCard { margin-top: 8px; }'),
+  'the stats grid has margin-bottom 0, so the card needs its own top margin');
 check('shop GB pills below the minimum are hidden, custom GB clamps to it',
   html.includes('const minGb = Math.max(1, parseInt(state.settings.min_gb) || 1);')
   && html.includes('.filter(g => g >= minGb)')
