@@ -807,13 +807,7 @@
         <div class="card-title"><span>🧾 خلاصه سفارش</span><span id="renewBadge" class="badge b-ans" style="display:none">تمدید</span></div>
         <div id="renewTargetRow" style="display:none;margin-bottom:8px">
           <span class="muted">اکانت: </span><strong id="renewTargetName"></strong>
-          <fieldset class="renew-mode" onchange="closePayBox(); calcPrice()">
-            <legend>نوع تمدید</legend>
-            <div class="renew-mode-options">
-              <label><input type="radio" name="renewMode" id="renewModeAdd" value="add" checked><span>افزودن به مانده</span></label>
-              <label><input type="radio" name="renewMode" id="renewModeFresh" value="fresh"><span>شروع از صفر</span></label>
-            </div>
-          </fieldset>
+          <div class="muted" style="font-size:12px;margin-top:6px">🔄 تمدید از صفر شروع می‌شود؛ ماندهٔ حجم و اعتبار قبلی به دورهٔ جدید منتقل نمی‌شود.</div>
           <div id="renewalPreview" class="report-stack" aria-live="polite" style="margin-top:6px"></div>
           <div id="renewLinkNote" class="muted" style="display:none;font-size:12px;margin-top:6px">تخفیف تمدید فقط برای سرویس‌هایی است که با همین حساب در همین ربات ساخته شده‌اند.</div>
           <button class="btn btn-sm" style="margin-block-start:10px;margin-inline-start:8px;color:#fda4af" onclick="clearRenewTarget()">لغو تمدید</button>
@@ -1719,7 +1713,7 @@
         if (qWrap) qWrap.style.display = isRen ? 'none' : 'block';
         const qty = isRen ? 1 : Math.max(1, Math.min(20, parseInt(state.qty || 1)));
         const quote = { gb: state.gb, months: state.months, is_renew: isRen, coupon, qty,
-          start_fresh: isRen && document.getElementById('renewModeFresh').checked,
+          start_fresh: isRen,
           renew_link: state.renewLink, target_username: state.renewLink ? '' : state.renewTarget };
         let p;
         try {
@@ -1835,7 +1829,7 @@
         const coupon = document.getElementById('couponInput').value.trim();
         const qty = state.renewTarget ? 1 : Math.max(1, Math.min(20, parseInt(state.qty || 1)));
         const idemKey = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('k-' + Date.now() + '-' + Math.random().toString(36).slice(2));
-        const res = await api('buy_wallet', 'POST', { gb: state.gb, months: state.months, target_username: state.renewLink ? '' : state.renewTarget, renew_link: state.renewLink, coupon, qty, subscription_alias: purchaseAliasValue(), start_fresh: document.getElementById('renewModeFresh').checked, idempotency_key: idemKey });
+        const res = await api('buy_wallet', 'POST', { gb: state.gb, months: state.months, target_username: state.renewLink ? '' : state.renewTarget, renew_link: state.renewLink, coupon, qty, subscription_alias: purchaseAliasValue(), start_fresh: !!state.renewTarget, idempotency_key: idemKey });
         showToast('✅ ' + res.message);
         selectQty(1);
         clearRenewTarget();
@@ -1864,7 +1858,7 @@
         quote = await api('payment_quote', 'POST', {
           kind: 'buy', method, gb: state.gb, months: state.months,
           subscription_alias: purchaseAliasValue(),
-          start_fresh: document.getElementById('renewModeFresh').checked,
+          start_fresh: !!state.renewTarget,
           target_username: state.renewLink ? '' : state.renewTarget, renew_link: state.renewLink, coupon,
         });
       } catch (error) {
@@ -2504,7 +2498,6 @@
       state.renewLink = link;
       state.renewTarget = uname;
       document.getElementById('renewLinkNote').style.display = link ? 'block' : 'none';
-      document.getElementById('renewModeAdd').checked = true;
       document.getElementById('renewBadge').style.display = 'inline-block';
       document.getElementById('renewTargetRow').style.display = 'block';
       document.getElementById('purchaseAliasRow').style.display = 'none';
@@ -2565,16 +2558,16 @@
     // for renew, which sub or link) and hands them to the existing shop
     // flow (selectGb / selectMonth / startRenew / payWallet / openPayBox).
     // The direct home buttons stay untouched for returning users.
-    let wz = { history: [], step: '', action: '', gb: 0, gbCustom: false, months: 1, days: 0, renewTarget: '', renewLink: '', renewInfo: null, startFresh: false };
+    let wz = { history: [], step: '', action: '', gb: 0, gbCustom: false, months: 1, days: 0, renewTarget: '', renewLink: '', renewInfo: null };
 
     function openWizard() {
-      wz = { history: [], step: '', action: '', gb: 0, gbCustom: false, months: 1, days: 0, renewTarget: '', renewLink: '', renewInfo: null, startFresh: false };
+      wz = { history: [], step: '', action: '', gb: 0, gbCustom: false, months: 1, days: 0, renewTarget: '', renewLink: '', renewInfo: null };
       wzGo('action');
       document.getElementById('wizardModal').classList.add('show');
     }
     function closeWizard() {
       document.getElementById('wizardModal').classList.remove('show');
-      wz = { history: [], step: '', action: '', gb: 0, gbCustom: false, months: 1, days: 0, renewTarget: '', renewLink: '', renewInfo: null, startFresh: false };
+      wz = { history: [], step: '', action: '', gb: 0, gbCustom: false, months: 1, days: 0, renewTarget: '', renewLink: '', renewInfo: null };
     }
     function wzGo(step) {
       if (wz.step) wz.history.push(wz.step);
@@ -2662,8 +2655,9 @@
       } else if (wz.step === 'renew-info') {
         // Sub info, resolved from the link the user just entered. The
         // renewal-type choice only appears when the sub still has volume
-        // left; otherwise the renewal just continues (the shop's default,
-        // "add to remaining", applies).
+        // Every renewal starts from scratch: the previous volume and time
+        // do not carry over. The step only shows the sub's current info
+        // plus that note, then continues to GB — no mode question.
         title.textContent = 'اطلاعات اشتراک';
         const info = wz.renewInfo || {};
         const remTxt = info.limit_gb
@@ -2677,13 +2671,9 @@
         let html = `<div class="stat-box wz-sub-info">` +
           `<div>🆔 <bdi dir="ltr">${ticketText(info.username || '')}</bdi></div>` +
           `<div>📦 ${remTxt}</div>` +
-          `<div>📅 انقضا: ${expTxt}</div></div>`;
-        if (info.has_remaining) {
-          html += wzOpt('➕ افزودن به مانده', 'حجم جدید به ماندهٔ فعلی اضافه می‌شود', "wzPickRenewMode(false)") +
-                  wzOpt('🆕 شروع از صفر', 'ماندهٔ قبلی پاک می‌شود؛ دورهٔ تازه شروع می‌شود', "wzPickRenewMode(true)");
-        } else {
-          html += wzOpt('ادامه', '', "wzGo('gb')");
-        }
+          `<div>📅 انقضا: ${expTxt}</div></div>` +
+          `<div class="muted" style="font-size:12px">🔄 تمدید از صفر شروع می‌شود؛ ماندهٔ حجم و اعتبار قبلی به دورهٔ جدید منتقل نمی‌شود.</div>`;
+        html += wzOpt('ادامه', '', "wzGo('gb')");
         body.innerHTML = html;
       }
     }
@@ -2726,7 +2716,6 @@
         wz.renewInfo = await api('renew_resolve', 'POST', { link: value });
         wz.renewTarget = 'تمدید با لینک اشتراک';
         wz.renewLink = value;
-        wz.startFresh = false;
         wzGo('renew-info');
       } catch (e) {
         showToast('❌ ' + e.message);
@@ -2734,10 +2723,9 @@
         if (btn) btn.disabled = false;
       }
     }
-    function wzPickRenewMode(fresh) { wz.startFresh = !!fresh; wzGo('gb'); }
     async function wzCheckout(method) {
       // Capture the choices BEFORE closeWizard() resets wz.
-      const { action, gb, gbCustom, months, renewTarget, renewLink, startFresh } = wz;
+      const { action, gb, gbCustom, months, renewTarget, renewLink } = wz;
       closeWizard();
       try {
         // A custom GB must go through onCustomGb (it fills the shop's
@@ -2749,14 +2737,8 @@
         if (action === 'renew') {
           setGb(); selectMonth(months);
           startRenew(renewTarget, renewLink);
-          // The wizard's renewal-type choice (picked on the renew-info
-          // step) overrides the shop's default "add to remaining".
-          // startRenew resets the radios to Add, so set them after it.
-          // The calcPrice inside startRenew is async and its response is
-          // discarded by the priceRequest counter once the awaited
-          // calcPrice below runs, so the user only sees the right price.
-          document.getElementById('renewModeFresh').checked = !!startFresh;
-          document.getElementById('renewModeAdd').checked = !startFresh;
+          // Renewals always start from scratch now (no mode choice);
+          // the awaited calcPrice below sends start_fresh for the renew.
         } else {
           if (state.renewTarget) clearRenewTarget();
           setGb(); selectMonth(months);

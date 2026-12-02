@@ -644,6 +644,60 @@ try:
 finally:
     bot.panel_request = orig_panel_request
 
+# --- renewals always start from scratch (no "add to remaining" mode) ---
+# The "add to remaining" option is gone: every renewal resets the panel
+# user and gives it exactly the purchased volume and a fresh expiry from
+# now. The previous volume/time never carry over, so leftover volume from
+# an expired sub can no longer be rescued by a minimum renewal.
+print("-- renewals always start from scratch")
+_fake_user = {"username": "u1", "status": "active",
+              "data_limit": 100 * 1024**3, "used_traffic": 10 * 1024**3,
+              "expire": now + 20 * 86400,
+              "subscription_url": "https://panel.example/sub/u1"}
+check("renewal_preview always shows the fresh period and the no-carry-over note",
+      "ماندهٔ حجم و اعتبار دورهٔ قبلی به دورهٔ جدید منتقل نمی‌شود" in
+      bot.renewal_preview(_fake_user, 30, 1)
+      and "30 گیگابایت" in bot.renewal_preview(_fake_user, 30, 1)
+      and "باقی‌مانده =" not in bot.renewal_preview(_fake_user, 30, 1),
+      bot.renewal_preview(_fake_user, 30, 1))
+_calls = []
+def _fake_panel_apply(env, path, method="GET", body=None):
+    _calls.append((path, method, body))
+    if method == "GET":
+        return dict(_fake_user)
+    return {"username": "u1", "status": "active", "data_limit": 30 * 1024**3,
+            "expire": now + 30 * 86400, "subscription_url": "https://panel.example/sub/u1"}
+_orig_pr = bot.panel_request
+bot.panel_request = _fake_panel_apply
+try:
+    before = int(time.time())
+    res = bot._apply_panel_renewal({}, "u1", 30, 1)
+    after = int(time.time())
+    reset_calls = [c for c in _calls if c[0].endswith("/reset") and c[1] == "POST"]
+    put_calls = [c for c in _calls if c[1] == "PUT"]
+    check("_apply_panel_renewal resets the panel user first",
+          len(reset_calls) == 1, str(_calls))
+    check("_apply_panel_renewal gives exactly the purchased volume (no leftover added)",
+          len(put_calls) == 1 and put_calls[0][2].get("data_limit") == 30 * 1024**3,
+          str(put_calls))
+    check("_apply_panel_renewal sets a fresh expiry from now (not old expiry + months)",
+          len(put_calls) == 1 and before + 30 * 86400 <= put_calls[0][2].get("expire", 0) <= after + 30 * 86400,
+          str(put_calls))
+    check("_apply_panel_renewal reactivates the sub",
+          len(put_calls) == 1 and put_calls[0][2].get("status") == "active", str(put_calls))
+finally:
+    bot.panel_request = _orig_pr
+# The calc endpoint's renewal preview is the fresh one too.
+bot.panel_request = _fake_panel_renew
+try:
+    st, r = post_as("/vpnapp/api/calc",
+                    {"gb": 30, "months": 1, "is_renew": True, "target_username": "u_own"},
+                    "real-token-123", 111)
+    check("calc renewal preview states the renewal starts from scratch",
+          st == 200 and "ماندهٔ حجم و اعتبار دورهٔ قبلی به دورهٔ جدید منتقل نمی‌شود" in str(r.get("renewal_preview", "")), f"{st} {r}")
+finally:
+    bot.panel_request = orig_panel_request
+
 # --- renew_resolve endpoint (wizard renew-by-link: sub info after the link) ---
 _orig_validate = bot.validate_renewal_link
 def _fake_validate(env, link):

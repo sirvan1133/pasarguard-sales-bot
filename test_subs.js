@@ -105,6 +105,13 @@ check('renew guide box explains the 3 steps',
   && html.includes('همان اشتراک قبلی تمدید می‌شود'));
 check('renew guide states the discount rule',
   html.includes('تخفیف تمدید فقط برای سرویس‌هایی است که با همین حساب در همین ربات ساخته شده‌اند'));
+check('shop renewal has no add-to-remaining choice; it states the renewal starts from scratch',
+  !html.includes('id="renewModeAdd"') && !html.includes('id="renewModeFresh"')
+  && !html.includes('افزودن به مانده')
+  && html.includes('🔄 تمدید از صفر شروع می‌شود؛ ماندهٔ حجم و اعتبار قبلی به دورهٔ جدید منتقل نمی‌شود.')
+  && html.includes('start_fresh: isRen,')
+  && html.includes('start_fresh: !!state.renewTarget,'),
+  'renewals are always from scratch now: no mode radios, the note is shown in the renew row, and calc/buy/quote send start_fresh for a renewal target');
 check('shop renew row has the link-renew note element',
   html.includes('id="renewLinkNote"'));
 check('startRenew toggles the note for link renews',
@@ -375,12 +382,11 @@ check('wizard modal exists with title, step counter, body and back button',
   && html.includes('id="wzBackBtn"') && html.includes('onclick="wzBack()"'));
 check('wizard reuses the shop flow for checkout (no duplicate buy logic)',
   html.includes('function wzCheckout(method)')
-  && html.includes('const { action, gb, gbCustom, months, renewTarget, renewLink, startFresh } = wz;')
+  && html.includes('const { action, gb, gbCustom, months, renewTarget, renewLink } = wz;')
   && html.includes('if (gbCustom) onCustomGb(String(gb)); else selectGb(gb);')
   && html.includes('selectMonth(months);')
   && html.includes('startRenew(renewTarget, renewLink)')
-  && html.includes("document.getElementById('renewModeFresh').checked = !!startFresh;")
-  && html.includes("document.getElementById('renewModeAdd').checked = !startFresh;")
+  && !html.includes('renewModeFresh') && !html.includes('renewModeAdd')
   && html.includes("if (method === 'wallet') payWallet();")
   && html.includes('else openPayBox(method)')
   && html.includes('await calcPrice()'));
@@ -388,10 +394,10 @@ check('wizard renew-by-link resolves the link first and shows the sub info step'
   html.includes("wz.renewInfo = await api('renew_resolve', 'POST', { link: value });")
   && html.includes("wzGo('renew-info')")
   && html.includes("} else if (wz.step === 'renew-info') {")
-  && html.includes('function wzPickRenewMode(fresh)')
-  && html.includes("if (info.has_remaining) {")
-  && html.includes('افزودن به مانده') && html.includes('شروع از صفر'),
-  'after the link is entered the wizard must show the sub info and, when it has volume left, the add-to-remaining / start-from-zero choice');
+  && !html.includes('function wzPickRenewMode(fresh)')
+  && !html.includes('افزودن به مانده')
+  && html.includes('تمدید از صفر شروع می‌شود؛ ماندهٔ حجم و اعتبار قبلی به دورهٔ جدید منتقل نمی‌شود.'),
+  'after the link is entered the wizard must show the sub info and the note that the renewal starts from scratch (no mode question)');
 check('wizard has custom GB and custom days inputs, regular users only',
   html.includes('id="wzCustomGbInput"') && html.includes('حجم دلخواه')
   && html.includes('id="wzCustomDaysInput"') && html.includes('روز دلخواه')
@@ -473,7 +479,7 @@ const wzSrc = extract(html, "    // --- Guided \"شروع کنید\" wizard", '\
 function mkWzEl() {
   return { textContent: '', innerHTML: '', value: '', style: {}, classList: { add() {}, remove() {} } };
 }
-const wzEls = { wzTitle: mkWzEl(), wzSteps: mkWzEl(), wzBody: mkWzEl(), wzBackBtn: mkWzEl(), wizardModal: mkWzEl(), wzRenewLinkInput: mkWzEl(), wzCustomGbInput: mkWzEl(), wzCustomDaysInput: mkWzEl(), wzRenewLinkBtn: mkWzEl(), renewModeFresh: mkWzEl(), renewModeAdd: mkWzEl() };
+const wzEls = { wzTitle: mkWzEl(), wzSteps: mkWzEl(), wzBody: mkWzEl(), wzBackBtn: mkWzEl(), wizardModal: mkWzEl(), wzRenewLinkInput: mkWzEl(), wzCustomGbInput: mkWzEl(), wzCustomDaysInput: mkWzEl(), wzRenewLinkBtn: mkWzEl() };
 const wzDocument = { getElementById(id) { return wzEls[id] || mkWzEl(); } };
 const wzState = { settings: { gb_options: [10, 30, 100], min_gb: 20 }, isReseller: false, subs: [
   { username: 'u1', alias: 'سرویس اصلی', limit_gb: 30, expire_text: '1405-10-01', status: 'active' },
@@ -505,7 +511,7 @@ const wzStubs = {
 const wzFn = new Function('document', 'state', 'ticketText', 'showToast', 'claimTrial', 'api',
   'selectGb', 'onCustomGb', 'selectMonth', 'startRenew', 'clearRenewTarget', 'goTab', 'calcPrice',
   'payWallet', 'openPayBox',
-  wzSrc + '\nreturn { openWizard, closeWizard, wzGo, wzBack, wzPickAction, wzPickGb, wzPickMonths, wzPickRenewSub, wzSubmitRenewLink, wzPickRenewMode, wzSubmitCustomGb, wzSubmitCustomDays, wzCheckout, getWz: () => wz };');
+  wzSrc + '\nreturn { openWizard, closeWizard, wzGo, wzBack, wzPickAction, wzPickGb, wzPickMonths, wzPickRenewSub, wzSubmitRenewLink, wzSubmitCustomGb, wzSubmitCustomDays, wzCheckout, getWz: () => wz };');
 const WZ = wzFn(wzDocument, wzState, wzStubs.ticketText, wzStubs.showToast, wzStubs.claimTrial, wzStubs.api,
   wzStubs.selectGb, wzStubs.onCustomGb, wzStubs.selectMonth, wzStubs.startRenew, wzStubs.clearRenewTarget,
   wzStubs.goTab, wzStubs.calcPrice, wzStubs.payWallet, wzStubs.openPayBox);
@@ -578,24 +584,24 @@ check('the sub info card is full-width and right-aligned, with the Latin usernam
   html.includes('.wz-sub-info { width: 100%; box-sizing: border-box; text-align: right;')
   && wzEls.wzBody.innerHTML.includes('class="stat-box wz-sub-info"'),
   'the username line used to flip to LTR (🆔 on the wrong side) and the card looked left-aligned');
-check('when the sub has volume left, the info step offers add-to-remaining and start-from-zero',
-  wzEls.wzBody.innerHTML.includes('افزودن به مانده') && wzEls.wzBody.innerHTML.includes('شروع از صفر'));
-WZ.wzPickRenewMode(true);
-check('picking start-from-zero goes to the GB step and remembers the choice',
-  wzEls.wzTitle.textContent.includes('حجمی') && WZ.getWz().startFresh === true);
+check('the info step states the renewal starts from scratch (no mode question)',
+  wzEls.wzBody.innerHTML.includes('تمدید از صفر شروع می‌شود؛ ماندهٔ حجم و اعتبار قبلی به دورهٔ جدید منتقل نمی‌شود.')
+  && wzEls.wzBody.innerHTML.includes('ادامه')
+  && !wzEls.wzBody.innerHTML.includes('افزودن به مانده'));
 WZ.wzPickGb(30); WZ.wzPickMonths(1);
-WZ.wzCheckout('wallet');
-check('checkout hands the start-from-zero choice to the shop radio',
-  wzEls.renewModeFresh.checked === true && wzEls.renewModeAdd.checked === false
-  && wzCalls.some(c => c[0] === 'startRenew' && c[1] === 'تمدید با لینک اشتراک'));
+await WZ.wzCheckout('wallet');
+check('checkout hands the renewal to the shop (startRenew, then the shop pays)',
+  wzCalls.some(c => c[0] === 'startRenew' && c[1] === 'تمدید با لینک اشتراک')
+  && wzCalls.some(c => c[0] === 'calcPrice')
+  && wzCalls.some(c => c[0] === 'payWallet'));
 WZ.openWizard();
 WZ.wzPickAction('renew'); WZ.wzGo('renew-link');
 WZ.getWz().renewInfo = { username: 'u0', status: 'expired', limit_gb: 30, used_gb: 30, remaining_gb: 0, has_remaining: false, expire_text: '' };
 WZ.wzGo('renew-info');
-check('when the sub has no volume left, the info step shows no add/fresh choice, just Continue',
+check('when the sub has no volume left, the info step still shows the from-scratch note and Continue',
   wzEls.wzBody.innerHTML.includes('u0')
+  && wzEls.wzBody.innerHTML.includes('تمدید از صفر شروع می‌شود؛ ماندهٔ حجم و اعتبار قبلی به دورهٔ جدید منتقل نمی‌شود.')
   && !wzEls.wzBody.innerHTML.includes('افزودن به مانده')
-  && !wzEls.wzBody.innerHTML.includes('شروع از صفر')
   && wzEls.wzBody.innerHTML.includes('ادامه'));
 WZ.openWizard();
 WZ.wzPickAction('trial');

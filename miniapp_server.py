@@ -2115,7 +2115,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     if panel_user is None:
                         raise ValueError
                     p["renewal_preview"] = bot.renewal_preview(
-                        panel_user, gb, months, breakdown=True, start_fresh=body.get("start_fresh") is True)
+                        panel_user, gb, months, breakdown=True)
                 except Exception:
                     p["renewal_preview"] = "اطلاعات فعلی اشتراک در دسترس نیست."
             return self._send_json(200, p)
@@ -2139,7 +2139,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     return self._send_json(400, {"error": "لینک فعال اشتراک این پنل را وارد کنید"})
             elif target_un and not bot.owns_subscription(bot.load_json(bot.ORDERS_PATH), uid, target_un):
                 return self._send_json(403, {"error": "اشتراک متعلق به این حساب نیست"})
-            start_fresh = bool(target_un) and body.get("start_fresh") is True
+            # Every renewal starts from scratch now (no "add to remaining"
+            # mode any more), so a renewal target always means start_fresh.
+            start_fresh = bool(target_un)
             try:
                 purchase_alias = "" if target_un else bot.normalize_purchase_alias(str(body.get("subscription_alias") or ""))
             except ValueError as error:
@@ -2215,7 +2217,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             }
                             bot.save_json(bot.ORDERS_PATH, orders)
                         renewal_started = True
-                        pu = bot.renew_panel_user(env, target_un, gb, months, actor=str(u.get("username") or ""), start_fresh=start_fresh)
+                        pu = bot.renew_panel_user(env, target_un, gb, months, actor=str(u.get("username") or ""))
                         sub_url = bot.normalize_sub_url(env, pu.get("subscription_url") or "")
                         uname = target_un
                     else:
@@ -2325,7 +2327,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     return self._send_json(503, {"error": "نرخ لحظه‌ای تتر در دسترس نیست؛ لطفاً دقایقی دیگر تلاش کنید"})
                 extra = {"gb": gb, "months": months, "target_username": target, "coupon": coupon,
                          "coupon_pct": pct, "renew_link_proof": proof,
-                         "start_fresh": bool(target) and body.get("start_fresh") is True}
+                         "start_fresh": bool(target)}
                 try:
                     extra["subscription_alias"] = "" if target else bot.normalize_purchase_alias(str(body.get("subscription_alias") or ""))
                 except ValueError as error:
@@ -2460,7 +2462,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 except Exception:
                     return self._send_json(403, {"error": "لینک معتبر همین اشتراک لازم است. اگر واریز کرده‌اید، دوباره پرداخت نکنید."})
                 proof = refreshed_proof
-            start_fresh = bool(target_un) and quote.get("start_fresh") is True
+            start_fresh = bool(target_un)
             purchase_alias = "" if target_un else str(quote.get("subscription_alias") or "")
             p = {"total_toman": quote["card_toman"] if method == "card" else quote["total_toman"],
                  "usdt_amount": quote["usdt_amount"]}
@@ -2530,7 +2532,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         return self._send_json(409, {"error": f"پرداخت سفارش #{oid} ثبت شد و نیاز به بررسی مدیریت دارد"})
                     try:
                         if target_un:
-                            pu = bot.renew_panel_user(env, target_un, gb, months, actor=str(u.get("username") or ""), start_fresh=start_fresh)
+                            pu = bot.renew_panel_user(env, target_un, gb, months, actor=str(u.get("username") or ""))
                             uname, sub_url = target_un, bot.normalize_sub_url(env, pu.get("subscription_url") or "")
                         else:
                             pu = bot.create_panel_user(env, oid, uid, gb, months, "usdt_miniapp", name_candidates=bot.branded_panel_names(purchase_alias))

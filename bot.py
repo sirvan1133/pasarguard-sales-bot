@@ -1436,9 +1436,9 @@ def can_renew_subscription(env: dict, uid: int, username: str, link_proof: str =
     return bool(path) and secrets.compare_digest(hashlib.sha256(path.encode()).hexdigest(), link_proof)
 
 
-def renew_panel_user(env: dict[str, str], target_username: str, gb: int, months: int, *, actor: str = "", start_fresh: bool = False) -> dict:
+def renew_panel_user(env: dict[str, str], target_username: str, gb: int, months: int, *, actor: str = "") -> dict:
     if is_demo_mode(env):
-        return _apply_panel_renewal(env, target_username, gb, months, start_fresh=start_fresh)
+        return _apply_panel_renewal(env, target_username, gb, months)
     if fcntl is None:
         raise RuntimeError("قفل مشترک تمدید در دسترس نیست")
     directory = Path(env.get("ROOT_DIR") or DATA_DIR) / "renewal-cooldowns"
@@ -1458,7 +1458,7 @@ def renew_panel_user(env: dict[str, str], target_username: str, gb: int, months:
                 f"این اشتراک اخیراً توسط {last.get('actor') or 'یک کاربر'} تمدید شده است. "
                 f"{minutes} دقیقه و {seconds} ثانیه دیگر دوباره تلاش کنید."
             )
-        result = _apply_panel_renewal(env, target_username, gb, months, start_fresh=start_fresh)
+        result = _apply_panel_renewal(env, target_username, gb, months)
         name = actor.strip().lstrip("@")
         save_json(shared_state, {"until": int(time.time()) + 1200,
                                  "actor": f"@{name[:2]}•••" if len(name) > 2 else "یک کاربر"})
@@ -1469,7 +1469,11 @@ class FreshRenewalNeedsReview(RuntimeError):
     pass
 
 
-def _apply_panel_renewal(env: dict[str, str], target_username: str, gb: int, months: int, *, start_fresh: bool = False) -> dict:
+def _apply_panel_renewal(env: dict[str, str], target_username: str, gb: int, months: int) -> dict:
+    """Apply a renewal. Every renewal starts from scratch now (the "add to
+    remaining" mode is gone): the panel user is reset, then given the new
+    volume and a fresh expiry from now. The previous volume/time never
+    carry over."""
     if is_demo_mode(env):
         return {
             "username": target_username,
@@ -1479,41 +1483,16 @@ def _apply_panel_renewal(env: dict[str, str], target_username: str, gb: int, mon
             "expire": int(time.time()) + months * 30 * 86400,
             "subscription_url": f"https://demo-sub.example.com/sub/{secrets.token_hex(8)}",
         }
-    if start_fresh:
-        path = f"/api/user/{urllib.parse.quote(target_username, safe='')}"
-        try:
-            panel_request(env, path + "/reset", method="POST")
-            return panel_request(env, path, method="PUT", body={
-                "data_limit": gb * 1024**3,
-                "expire": int(time.time()) + months * 30 * 86400,
-                "status": "active",
-            })
-        except Exception as exc:
-            raise FreshRenewalNeedsReview("نتیجهٔ ریست پنل نیازمند بررسی است؛ دوباره پرداخت نکنید") from exc
-    u = panel_request(env, f"/api/user/{urllib.parse.quote(target_username)}")
-    cur_limit = int(u.get("data_limit") or 0)
-    cur_used = int(u.get("used_traffic") or 0)
-    remaining = max(0, cur_limit - cur_used) if cur_limit > 0 else 0
-    new_limit = cur_used + remaining + gb * 1024 * 1024 * 1024
-
-    now = int(time.time())
-    cur_exp_raw = u.get("expire")
-    cur_exp_ts = now
-    if isinstance(cur_exp_raw, (int, float)):
-        cur_exp_ts = int(cur_exp_raw)
-    elif isinstance(cur_exp_raw, str) and cur_exp_raw:
-        try:
-            cur_exp_ts = int(datetime.fromisoformat(cur_exp_raw.replace("Z", "+00:00")).timestamp())
-        except Exception:
-            cur_exp_ts = now
-    new_expire = max(now, cur_exp_ts) + months * 30 * 86400
-
-    return panel_request(
-        env,
-        f"/api/user/{urllib.parse.quote(target_username)}",
-        method="PUT",
-        body={"data_limit": new_limit, "expire": new_expire, "status": "active"},
-    )
+    path = f"/api/user/{urllib.parse.quote(target_username, safe='')}"
+    try:
+        panel_request(env, path + "/reset", method="POST")
+        return panel_request(env, path, method="PUT", body={
+            "data_limit": gb * 1024**3,
+            "expire": int(time.time()) + months * 30 * 86400,
+            "status": "active",
+        })
+    except Exception as exc:
+        raise FreshRenewalNeedsReview("نتیجهٔ ریست پنل نیازمند بررسی است؛ دوباره پرداخت نکنید") from exc
 
 
 def tg_api(token: str, method: str, payload: dict | None = None, timeout: int = 35) -> dict:
@@ -4035,37 +4014,18 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
         send_message(token, chat_id, txt, reply_markup=kb)
 
 
-def renewal_preview(user: dict, gb: int, months: int, *, breakdown: bool = False, start_fresh: bool = False) -> str:
-    limit = int(user.get("data_limit") or 0)
-    remaining = max(0, limit - int(user.get("used_traffic") or 0))
-    raw = user.get("expire")
-    try:
-        expiry = int(raw) if isinstance(raw, (int, float)) else int(datetime.fromisoformat(str(raw).replace("Z", "+00:00")).timestamp())
-    except (ValueError, TypeError):
-        expiry = 0
+def renewal_preview(user: dict, gb: int, months: int, *, breakdown: bool = False) -> str:
+    """Preview of a renewal. Every renewal starts from scratch now (the
+    "add to remaining" mode is gone), so the preview always shows the new
+    period only and notes that the previous volume/time do not carry over."""
     now = int(time.time())
     tz = timezone(timedelta(hours=3, minutes=30))
     date = lambda ts: _fmt_jalali_dt(datetime.fromtimestamp(ts, tz))
-    if start_fresh:
-        days = months * 30
-        return (f"📦 حجم دورهٔ جدید: {gb} گیگابایت\n"
-                f"⏳ اعتبار دورهٔ جدید: {days} روز از زمان تمدید\n"
-                f"📅 انقضای جدید: {date(now + days * 86400)}\n"
-                "ماندهٔ حجم و اعتبار دورهٔ قبلی به دورهٔ جدید منتقل نمی‌شود.")
-    if breakdown:
-        added_days = months * 30
-        remaining_days = max(0, expiry - now) / 86400
-        remaining_gb = remaining / 1024**3
-        quota = (f"{gb} گیگابایت + {remaining_gb:.2f} گیگابایت باقی‌مانده = {gb + remaining_gb:.2f} گیگابایت"
-                 if limit else f"حجم فعلی نامحدود؛ پس از تمدید {gb} گیگابایت باقی‌مانده")
-        duration = (f"{months} ماه ({added_days} روز) + {remaining_days:.2f} روز باقی‌مانده = "
-                    f"{added_days + remaining_days:.2f} روز" if expiry else
-                    f"انقضای فعلی ثبت نشده؛ {added_days} روز از زمان تمدید")
-        return f"📦 حجم: {quota}\n⏳ مدت اعتبار: {duration}\n📅 انقضای جدید: {date(max(now, expiry) + added_days * 86400)}"
-    return (
-        f"فعلی: {f'{remaining / 1024**3:g} گیگ باقی‌مانده' if limit else 'حجم نامحدود'} · انقضا: {date(expiry) if expiry else 'بدون تاریخ'}\n"
-        f"پس از تمدید: {remaining / 1024**3 + gb:g} گیگ باقی‌مانده · انقضا: {date(max(now, expiry) + months * 30 * 86400)}"
-    )
+    days = months * 30
+    return (f"📦 حجم دورهٔ جدید: {gb} گیگابایت\n"
+            f"⏳ اعتبار دورهٔ جدید: {days} روز از زمان تمدید\n"
+            f"📅 انقضای جدید: {date(now + days * 86400)}\n"
+            "ماندهٔ حجم و اعتبار دورهٔ قبلی به دورهٔ جدید منتقل نمی‌شود.")
 
 
 def show_invoice(
@@ -4124,7 +4084,6 @@ def show_invoice(
             edit_message(token, chat_id, message_id, text, reply_markup=keyboard)
         return
     purchase_alias = invoice.get("subscription_alias") or ""
-    start_fresh = is_renew and (get_invoice(inv_id) or {}).get("start_fresh") is True
     title = f"🔄 <b>پیش‌فاکتور تمدید ({html.escape(target_username)})</b>" if is_renew else "🧾 <b>پیش‌فاکتور اشتراک جدید</b>"
     plan_lines = f"📦 حجم: <b>{gb} گیگابایت</b>\n⏳ مدت اعتبار: <b>{months} ماه</b> ({months * 30} روز)\n"
     if is_renew:
@@ -4140,7 +4099,7 @@ def show_invoice(
             preview_user = snapshot[3]
             title += "\nبر اساس آخرین استعلام این لینک:"
         if preview_user is not None:
-            plan_lines = html.escape(renewal_preview(preview_user, gb, months, breakdown=True, start_fresh=start_fresh)) + "\n"
+            plan_lines = html.escape(renewal_preview(preview_user, gb, months, breakdown=True)) + "\n"
         else:
             title += "\nاطلاعات فعلی اشتراک در دسترس نیست. لینک ساب را دوباره وارد کنید."
     if not is_renew and purchase_alias:
@@ -4210,12 +4169,6 @@ def show_invoice(
         if coupon_allowed:
             pay_rows.append([{"text": "🎟 اعمال کد تخفیف", "callback_data": f"coupon:{inv_id}"}])
         pay_rows.append([{"text": "🔙 تغییر مدت", "callback_data": f"{prefix}_gb:{gb}"}, {"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
-    if is_renew:
-        mode_row = [
-            {"text": ("✓ " if not start_fresh else "") + "افزودن به مانده", "callback_data": f"renewmode:add:{inv_id}"},
-            {"text": ("✓ " if start_fresh else "") + "شروع از صفر", "callback_data": f"renewmode:fresh:{inv_id}"},
-        ]
-        pay_rows.insert(0, mode_row)
     kb = {"inline_keyboard": pay_rows}
     if message_id is not None:
         edit_message(token, chat_id, message_id, txt, reply_markup=kb)
@@ -4383,8 +4336,7 @@ def fulfill_approved_order(token: str, env: dict[str, str], order_id: str, order
     try:
         if order.get("type") == "renew" and order.get("target_username"):
             u = renew_panel_user(env, order["target_username"], order["gb"], order["months"],
-                                 actor=str(order.get("username") or order.get("tg_username") or ""),
-                                 start_fresh=order.get("start_fresh") is True)
+                                 actor=str(order.get("username") or order.get("tg_username") or ""))
             full_sub = normalize_sub_url(env, u.get("subscription_url") or "")
             uname = u["username"]
             new_gb = round((u.get("data_limit") or 0) / (1024**3), 2)
@@ -4571,7 +4523,7 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
         order = {
             "id": order_id,
             "type": "topup" if is_topup else ("renew" if is_renew else "buy"),
-            "start_fresh": is_renew and st.get("start_fresh") is True,
+            "start_fresh": is_renew,
             "subscription_alias": st.get("subscription_alias", "") if not is_renew and not is_topup else "",
             "target_username": target_username,
             "renew_link_proof": st.get("renew_link_proof", ""),
@@ -6672,21 +6624,6 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                          reply_markup={"inline_keyboard": [[{"text": "نام خودکار", "callback_data": f"purchase_auto:{inv_id}"}]]})
         return
 
-    if data.startswith("renewmode:"):
-        _, mode, inv_id = data.split(":", 2)
-        invoice = get_invoice(inv_id)
-        if (mode not in ("add", "fresh") or not invoice or invoice.get("user_id") != user_id
-                or not invoice.get("target_username") or invoice.get("paid")
-                or time.time() - int(invoice.get("ts") or 0) >= PAYMENT_QUOTE_TTL):
-            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "فاکتور قابل تغییر نیست"})
-            return
-        new_id = save_invoice({**invoice, "start_fresh": mode == "fresh"})
-        tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
-        show_invoice(token, chat_id, int(invoice["gb"]), int(invoice["months"]), message_id=msg_id, env=env,
-                     target_username=invoice["target_username"], coupon_code=invoice.get("coupon_code", ""),
-                     coupon_pct=invoice.get("coupon_pct", 0), inv_id=new_id)
-        return
-
     if data.startswith("pay:"):
         _, method, inv_id = data.split(":", 2)
         inv = get_invoice(inv_id)
@@ -6696,7 +6633,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         gb = int(inv["gb"])
         months = int(inv["months"])
         target_username = inv.get("target_username", "")
-        start_fresh = bool(target_username) and inv.get("start_fresh") is True
+        # Every renewal starts from scratch now (no "add to remaining" mode).
+        start_fresh = bool(target_username)
         purchase_alias = str(inv.get("subscription_alias") or "") if not target_username else ""
         link_proof = str(inv.get("renew_link_proof") or "")
         if target_username and not can_renew_subscription(env, user_id, target_username, link_proof):
