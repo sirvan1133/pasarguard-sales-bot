@@ -3305,7 +3305,12 @@
 
     function setSeg(id, val) {
       const inp = document.getElementById(id);
-      if (inp) inp.value = String(val);
+      // Only the segmented controls use a hidden input; a plain text or
+      // number input with the same id (e.g. a Rial price field) must keep
+      // its own value. Writing the raw value here used to clobber the
+      // admin form's Rial display with the Toman value, so every save
+      // divided the price by 10 again (15000 -> 1500 -> 150...).
+      if (inp && inp.type === 'hidden') inp.value = String(val);
       document.querySelectorAll(`.seg-group[data-seg="${id}"] .seg-btn`).forEach(el => {
         el.classList.toggle('active', el.dataset.val === String(val));
       });

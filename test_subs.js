@@ -517,6 +517,15 @@ check('saving settings clears the dirty flag so the next refresh fills again',
   html.includes('admSettingsDirty = false;')
   && html.includes("onclick=\"admSettingsDirty=false; loadBootstrap()\""),
   'saveAdminSettings clears the flag, and the manual refresh button discards unsaved edits and reloads');
+// --- setSeg must not clobber Rial price fields --------------------------------
+// The admin fill loop calls setSeg for every key after filling the Rial
+// display (Toman x10). setSeg used to write the raw Toman value into ANY
+// input with that id, so the price field showed Toman and the next save
+// divided it by 10 again (15000 -> 1500 -> 150...); the reseller price
+// eventually fell below its 100 floor and the whole save was rejected.
+check('setSeg only writes hidden (segmented-control) inputs, never price fields',
+  /function setSeg\(id, val\) \{[\s\S]*?if \(inp && inp\.type === 'hidden'\) inp\.value = String\(val\);/.test(html),
+  'the Rial display (Toman x10) survives the fill, so prices are never divided twice');
 // --- Gift winners card on the home tab ------------------------------------
 // After a draw, every member must be able to see who won the prize.
 check('home tab has a gift winners card (hidden until the first draw)',
