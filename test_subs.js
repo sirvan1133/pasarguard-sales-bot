@@ -148,13 +148,13 @@ check('home topbar identity is frameless: plain text lines, no box, no divider',
   'the id-box must carry no border/background and the divider must be gone');
 check('balance is a row inside the identity block (no separate pill column)',
   !html.includes('.pill-bal') && !html.includes('class="pill-bal"')
-  && html.includes('<div class="bal-row" id="topBal"><span class="bal-tag">موجودی</span><span id="topBalAmt">')
+  && html.includes('<div class="bal-row" id="topBal" dir="rtl"><span class="bal-tag">موجودی</span><span id="topBalAmt">')
   && html.includes('.bal-row { display: flex; align-items: baseline; gap: 6px;'),
   'one tidy stack — name, username, ID, balance — instead of a floating balance column');
 check('balance row keeps its amount wiring (JS fills it, colour loop targets it)',
   html.includes('id="topBalAmt"') && html.includes("getElementById('topBalAmt').innerText = balStr;")
   && html.includes("#topBalAmt { display: inline; margin-top: 0; cursor: default; color: inherit;")
-  && html.includes(".bal-row .bal-tag { font-size: .8em; font-weight: 700; color: var(--muted); }"),
+  && html.includes(".bal-row .bal-tag { font-size: .8em; font-weight: 700; color: var(--muted); cursor: default; }"),
   'the amount still gets its text and colour from the same JS; the label stays muted like USER / ID');
 check('username and ID carry small ID / USER labels, 20% smaller than the value',
   html.includes('<span class="id-tag">USER</span>') && html.includes('<span class="id-tag">ID</span>')
@@ -174,11 +174,11 @@ check('long usernames truncate with dots inside the box',
   html.includes('#uUsernameHandle { overflow: hidden; text-overflow: ellipsis;'));
 check('copy items have a tap motion',
   html.includes('.id-box .id-line:active') && html.includes('transform: scale(.97)'));
-check('home topbar avatar is compact (56px) so the topbar takes less room',
-  html.includes('width: 56px; height: auto; align-self: stretch;') && html.includes('font-size: 20px;')
+check('home topbar avatar is a fixed square (56px) so the topbar takes less room',
+  html.includes('width: 56px; height: 56px; flex: none; border-radius: 8px;') && html.includes('font-size: 20px;')
   && html.includes('.user-meta h1 { margin: 0; font-size: 16px;'));
-check('home topbar photo height equals the identity box height',
-  html.includes('.brand { display: flex; align-items: stretch;')
+check('home topbar photo is a fixed square, centred next to the two text rows',
+  html.includes('.brand { display: flex; align-items: center;')
   && html.includes('.avatar img { position: absolute; inset: 0; }'));
 check('home topbar stays put across tabs (sticky header)',
   html.includes('.topbar {\n      position: sticky; top: 0; z-index: 20; background: var(--bg);'));
@@ -203,16 +203,19 @@ check('topbar avatar does not shift sideways between tabs',
   html.includes('html { scrollbar-gutter: stable; overflow-x: hidden; }'));
 check('home topbar identity block does not stretch (one tidy unit)',
   html.includes('.topbar {\n      position: sticky; top: 0; z-index: 20; background: var(--bg);\n      display: flex; align-items: center; justify-content: flex-start; gap: 8px;')
-  && html.includes('.brand { display: flex; align-items: stretch; gap: 8px; flex: none;')
+  && html.includes('.brand { display: flex; align-items: center; gap: 8px; flex: none;')
   && html.includes('.user-meta { flex: none; min-width: 0; }')
   && html.includes('.id-box {\n      display: flex; flex-direction: column;'),
   'the brand no longer stretches, so nothing is pushed to the far edge');
-check('home topbar stacks name, username, ID and balance top to bottom in the box',
+check('username, ID and balance share one horizontal row under the name',
   html.includes('.id-box {\n      display: flex; flex-direction: column;')
   && html.includes('<div class="id-box" dir="ltr">\n            <h1 id="uName">')
+  && html.includes('.id-hrow { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }')
+  && html.includes('<div class="id-hrow">')
   && html.includes('class="id-line" onclick="copyUsername()"')
   && html.includes('class="id-line" onclick="copyUid()"')
-  && html.includes('class="bal-row" id="topBal"'));
+  && html.includes('class="bal-row" id="topBal" dir="rtl"'),
+  'two rows total (name + one horizontal row) instead of four stacked rows');
 check('no copy icon in the topbar (tapping a row still copies)',
   !html.slice(html.indexOf('<div class="topbar">'), html.indexOf('id="blockedBanner"')).includes('copy-ico')
   && !html.slice(html.indexOf('<div class="topbar">'), html.indexOf('id="blockedBanner"')).includes('📋')

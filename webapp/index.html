@@ -49,12 +49,12 @@
       display: flex; align-items: center; justify-content: flex-start; gap: 8px;
       padding: 8px 2px 10px; margin-bottom: 4px;
     }
-    .brand { display: flex; align-items: stretch; gap: 8px; flex: none; min-width: 0; }
+    .brand { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
     .avatar {
-      width: 56px; height: auto; align-self: stretch; border-radius: 14px;
+      width: 56px; height: 56px; flex: none; border-radius: 8px;
       background: var(--accent);
       display: grid; place-items: center; font-weight: 800; font-size: 20px;
-      overflow: hidden; position: relative; flex: none;
+      overflow: hidden; position: relative;
       transition: opacity .25s ease;
     }
     .avatar img, .prof-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; }
@@ -110,9 +110,13 @@
        column): one tidy stack — name, username, ID, balance. The row
        inherits the colour the JS sets on #topBal; the label stays muted
        like the USER / ID tags. */
-    .bal-row { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; margin-top: 1px; font-size: 11.5px; font-weight: 800; }
-    .bal-row .bal-tag { font-size: .8em; font-weight: 700; color: var(--muted); }
+    .bal-row { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; font-size: 11.5px; font-weight: 800; }
+    .bal-row .bal-tag { font-size: .8em; font-weight: 700; color: var(--muted); cursor: default; }
     #topBalAmt { display: inline; margin-top: 0; cursor: default; color: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    /* Username / ID / balance on one horizontal row (fills the width,
+       two rows total instead of four). The row is LTR like the id-box;
+       the balance chip itself is RTL so "موجودی" reads correctly. */
+    .id-hrow { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
 
     /* Sections / Tabs */
     .page { display: none; }
@@ -687,10 +691,12 @@
         <div class="user-meta">
           <div class="id-box" dir="ltr">
             <h1 id="uName">در حال بارگذاری...</h1>
-            <span id="uUsernameCopy" class="id-line" onclick="copyUsername()" hidden><span class="id-text"><span class="id-tag">USER</span> <bdi dir="ltr" id="uUsernameHandle">@...</bdi></span></span>
-            <span id="uIdCopy" class="id-line" onclick="copyUid()"><span class="id-text"><span class="id-tag">ID</span> <bdi dir="ltr" id="uIdNum">...</bdi></span></span>
+            <div class="id-hrow">
+              <span id="uUsernameCopy" class="id-line" onclick="copyUsername()" hidden><span class="id-text"><span class="id-tag">USER</span> <bdi dir="ltr" id="uUsernameHandle">@...</bdi></span></span>
+              <span id="uIdCopy" class="id-line" onclick="copyUid()"><span class="id-text"><span class="id-tag">ID</span> <bdi dir="ltr" id="uIdNum">...</bdi></span></span>
+              <div class="bal-row" id="topBal" dir="rtl"><span class="bal-tag">موجودی</span><span id="topBalAmt">0 تومان</span></div>
+            </div>
           </div>
-          <div class="bal-row" id="topBal"><span class="bal-tag">موجودی</span><span id="topBalAmt">0 تومان</span></div>
         </div>
       </div>
     </div>
