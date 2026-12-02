@@ -359,6 +359,23 @@ check('wizard has custom GB and custom days inputs, regular users only',
   && html.includes('function wzSubmitCustomDays()')
   && html.includes('wz.months = d / 30;'),
   'custom inputs must be gated on !state.isReseller and days convert to fractional months');
+check('wizard option boxes are one size and one line (no wrapping)',
+  html.includes('white-space: nowrap; min-height: 48px;')
+  && html.includes('.wz-opt .wz-opt-label { overflow: hidden; text-overflow: ellipsis; min-width: 0; }')
+  && html.includes('.wz-opt .wz-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; text-align: left; }'),
+  'option labels and sub-labels must truncate with ellipsis, never wrap to a second line');
+check('wizard inputs get the row width (the button no longer eats the row)',
+  html.includes('.wz-link-row .btn { width: auto; flex: none; }'),
+  'the .btn width:100% rule squeezes the input to a sliver inside a flex row');
+check('the Start button is gold, not the purple of the other buttons',
+  html.includes('background: linear-gradient(135deg, #f59e0b, #fbbf24);')
+  && html.includes('color: #1a1200;')
+  && html.includes('box-shadow: 0 6px 20px rgba(251, 191, 36, .35);'),
+  'the start-cta must be a gold gradient with dark text, distinct from btn-primary purple');
+check('custom days start at 30 (not 1)',
+  html.includes('min="30" max="720"') && html.includes('d < 30 || d > 720')
+  && html.includes('روز دلخواه باید بین ۳۰ تا ۷۲۰ روز باشد.'),
+  'custom days are 30-720');
 check('wizard trial choice reuses claimTrial',
   html.includes("if (action === 'trial') { closeWizard(); claimTrial(); return; }"));
 check('wizard has a back step and a close button',
@@ -487,7 +504,11 @@ check('duration step shows the custom-days input for a regular user',
   && wzEls.wzBody.innerHTML.includes('روز دلخواه'));
 wzEls.wzCustomDaysInput.value = '999';
 WZ.wzSubmitCustomDays();
-check('custom days outside 1-720 are refused with a toast, staying on the duration step',
+check('custom days outside 30-720 are refused with a toast, staying on the duration step',
+  wzCalls.some(c => c[0] === 'toast') && wzEls.wzTitle.textContent.includes('مدت اعتبار'));
+wzEls.wzCustomDaysInput.value = '15';
+WZ.wzSubmitCustomDays();
+check('custom days below 30 are refused too (minimum is 30 days)',
   wzCalls.some(c => c[0] === 'toast') && wzEls.wzTitle.textContent.includes('مدت اعتبار'));
 wzEls.wzCustomDaysInput.value = '45';
 WZ.wzSubmitCustomDays();

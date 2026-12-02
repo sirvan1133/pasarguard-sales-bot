@@ -171,12 +171,13 @@ def _parse_months(body: dict) -> float:
     """Duration in months as a float. Whole months (1, 2, 3...) behave
     exactly as before; a custom-days duration arrives as days/30, so
     fractional months (e.g. 45 days = 1.5) are kept, not truncated.
-    Clamped to 1 day (1/30) .. 24 months. Invalid input falls back to 1."""
+    Clamped to 1 .. 24 months (custom days start at 30). Invalid input
+    falls back to 1."""
     try:
         value = float(body.get("months") or 1)
     except (TypeError, ValueError):
         value = 1.0
-    return max(1.0 / 30.0, min(24.0, value))
+    return max(1.0, min(24.0, value))
 
 
 def _months_out(value):

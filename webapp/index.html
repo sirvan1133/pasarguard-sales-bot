@@ -359,8 +359,9 @@
        it hands the collected choices to the existing shop flow. */
     .start-cta {
       width: 100%; padding: 14px; font-size: 16px; font-weight: 800;
-      background: linear-gradient(135deg, #7c3aed, #4f46e5); border: none;
-      box-shadow: 0 6px 20px rgba(124, 58, 237, .35);
+      background: linear-gradient(135deg, #f59e0b, #fbbf24); border: none;
+      color: #1a1200;
+      box-shadow: 0 6px 20px rgba(251, 191, 36, .35);
     }
     .start-cta:active { transform: scale(.98); }
     .wizard-card { max-width: 400px; text-align: right; }
@@ -373,12 +374,21 @@
       font-family: inherit; background: rgba(255,255,255,.05); border: 1px solid var(--card-border);
       border-radius: 12px; color: var(--text); cursor: pointer;
       display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      /* One size, one line: no wrapping anywhere, so every option box
+         is the same height; long text truncates with "…" instead of
+         spilling onto a second line. */
+      white-space: nowrap; min-height: 48px;
     }
     .wz-opt:active { transform: scale(.98); background: rgba(124, 58, 237, .18); }
-    .wz-opt .wz-sub { font-size: 11.5px; color: var(--muted); }
+    .wz-opt .wz-opt-label { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .wz-opt .wz-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; text-align: left; }
     .wizard-foot { margin-top: 14px; display: flex; justify-content: flex-start; }
     .wz-link-row { display: flex; gap: 8px; }
     .wz-link-row input { flex: 1; min-width: 0; }
+    /* The .btn rule is width: 100%; inside a flex row that makes the
+       button eat the whole row and squeezes the input to a sliver.
+       The button only needs its content width; the input takes the rest. */
+    .wz-link-row .btn { width: auto; flex: none; }
     /* Custom GB / custom days (regular users only): a small section
        under the standard pills, same row layout as the link input. */
     .wz-custom { margin-top: 4px; border-top: 1px solid var(--card-border); padding-top: 10px; }
@@ -2543,7 +2553,7 @@
       wzRender();
     }
     function wzOpt(label, sub, onclick) {
-      return `<button type="button" class="wz-opt" onclick="${onclick}"><span>${label}</span>${sub ? `<span class="wz-sub">${sub}</span>` : ''}</button>`;
+      return `<button type="button" class="wz-opt" onclick="${onclick}"><span class="wz-opt-label">${label}</span>${sub ? `<span class="wz-sub">${sub}</span>` : ''}</button>`;
     }
     function wzRender() {
       const title = document.getElementById('wzTitle');
@@ -2555,7 +2565,7 @@
       if (wz.step === 'action') {
         title.textContent = 'چه کاری می‌خواهید انجام دهید؟';
         body.innerHTML =
-          wzOpt('🛒 خرید سرویس جدید', 'سرویس تازه با حجم و مدت دلخواه', "wzPickAction('buy')") +
+          wzOpt('🛒 خرید سرویس جدید', 'با حجم و مدت دلخواه', "wzPickAction('buy')") +
           wzOpt('🔄 تمدید سرویس', 'تمدید سرویس فعلی یا با لینک', "wzPickAction('renew')") +
           wzOpt('🎁 تست رایگان', 'یک گیگ، یک ساعت، رایگان', "wzPickAction('trial')");
       } else if (wz.step === 'gb') {
@@ -2575,10 +2585,10 @@
         let html = [1, 2, 3, 6, 12].map(m =>
           wzOpt(`${m.toLocaleString('fa-IR')} ماهه`, '', `wzPickMonths(${m})`)).join('');
         // Custom days: regular users only (resellers have a max-months
-        // cap, so they keep the standard pills). 1–720 days.
+        // cap, so they keep the standard pills). 30–720 days.
         if (!state.isReseller) {
           html += `<div class="wz-custom"><label>📅 روز دلخواه:</label>
-            <div class="wz-link-row"><input id="wzCustomDaysInput" type="number" min="1" max="720" placeholder="مثلاً ۴۵" />
+            <div class="wz-link-row"><input id="wzCustomDaysInput" type="number" min="30" max="720" placeholder="مثلاً ۴۵" />
             <button type="button" class="btn btn-primary" onclick="wzSubmitCustomDays()">ادامه</button></div></div>`;
         }
         body.innerHTML = html;
@@ -2629,7 +2639,7 @@
     }
     function wzSubmitCustomDays() {
       const d = parseInt((document.getElementById('wzCustomDaysInput')?.value || '').trim(), 10);
-      if (!d || d < 1 || d > 720) { showToast('روز دلخواه باید بین ۱ تا ۷۲۰ روز باشد.'); return; }
+      if (!d || d < 30 || d > 720) { showToast('روز دلخواه باید بین ۳۰ تا ۷۲۰ روز باشد.'); return; }
       // Custom days ride to the backend as fractional months (days/30):
       // the price scales proportionally and the panel expiry lands
       // exactly on the requested day count.

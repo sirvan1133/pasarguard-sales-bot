@@ -991,8 +991,8 @@ check("parse_months keeps whole months as floats",
       ms._parse_months({"months": 3}) == 3.0 and ms._parse_months({"months": 1}) == 1.0)
 check("parse_months keeps a custom-days fraction (45d = 1.5)",
       ms._parse_months({"months": 45 / 30}) == 1.5)
-check("parse_months clamps to 1 day .. 24 months",
-      ms._parse_months({"months": 0.001}) == 1.0 / 30.0 and ms._parse_months({"months": 100}) == 24.0)
+check("parse_months clamps to 1 .. 24 months (custom days start at 30)",
+      ms._parse_months({"months": 0.001}) == 1.0 and ms._parse_months({"months": 100}) == 24.0)
 check("parse_months falls back to 1 on bad input",
       ms._parse_months({}) == 1.0 and ms._parse_months({"months": "abc"}) == 1.0)
 check("months_out keeps whole months as ints and rounds fractions",
