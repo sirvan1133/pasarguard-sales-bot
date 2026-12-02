@@ -542,13 +542,19 @@ check('home stats are one slim row: balance + active services, no header, no act
   && !homeHtml.includes('تست رایگان') && !homeHtml.includes('پشتیبانی تیکتی')
   && html.includes('.home-stats .stat-box { padding: 8px 12px; }'),
   'home keeps only the two status numbers, in a slim row without a section header');
-check('the Telegram menu card moved from home to the profile tab',
+check('the Telegram menu card is gone entirely (not home, not profile)',
   !homeHtml.includes('ربات تلگرام') && !homeHtml.includes('sendBotMenu()')
-  && profileHtml.includes('ربات تلگرام') && profileHtml.includes('sendBotMenu()'),
-  'the Telegram menu card must live on the profile tab, not home');
+  && !profileHtml.includes('ربات تلگرام') && !profileHtml.includes('sendBotMenu()')
+  && !html.includes('function sendBotMenu()'),
+  'the user asked to delete the Telegram menu card outright; it is not needed anywhere');
 check('home still has the gold Start button and the three direct tiles',
   homeHtml.includes('start-cta') && homeHtml.includes('خرید سرویس')
   && homeHtml.includes('سرویس‌های من') && homeHtml.includes('تمدید سرویس'));
+const _wzSeg = html.slice(html.indexOf('id="wizardModal"'), html.indexOf('<div class="container">'));
+const _wzTail = _wzSeg.slice(_wzSeg.lastIndexOf('</div>') + 6);
+check('no stray content renders above the home container (QR-modal leftover)',
+  !html.includes('ارسال در تلگرام') && !_wzTail.includes('<button'),
+  'a leftover QR button row used to sit loose in <body> before the container and show at the top of home');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

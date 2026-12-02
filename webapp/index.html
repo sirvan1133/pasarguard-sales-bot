@@ -661,13 +661,6 @@
       </div>
     </div>
   </div>
-      <button type="button" class="btn btn-primary btn-sm" style="width:100%;margin-bottom:6px" onclick="shareQrSubscription()">ارسال در تلگرام</button>
-      <div class="btn-row">
-        <button class="btn btn-primary btn-sm" style="flex:1" onclick="copyText(document.getElementById('qrSubUrl').innerText)">📋 کپی لینک</button>
-        <button class="btn btn-sm" style="flex:1" onclick="closeQr()">بستن</button>
-      </div>
-    </div>
-  </div>
 
   <div class="container">
     <div class="topbar">
@@ -1308,11 +1301,6 @@
       <div id="resellerCard" class="card">
         <div class="card-title"><span id="resCardTitle">🤝 درخواست نمایندگی</span></div>
         <div id="resCardBody" class="muted" style="line-height:1.7">در حال بارگذاری...</div>
-      </div>
-
-      <div class="card">
-        <div class="card-title"><span>💬 ربات تلگرام</span></div>
-        <button class="btn btn-primary" onclick="sendBotMenu()">💬 ارسال منوی ربات در چت</button>
       </div>
 
       <div class="sec-hdr">🧾 تاریخچه خرید و سفارش‌ها</div>
@@ -2691,14 +2679,6 @@
         const res = await api('trial', 'POST', {});
         showToast('🎁 ' + res.message);
         await loadBootstrap(); goTab('subs');
-      } catch (e) { showToast('❌ ' + e.message); }
-    }
-
-    async function sendBotMenu() {
-      try {
-        await api('send_menu', 'POST', {});
-        showToast('📌 منو در چت ربات ارسال شد');
-        if (tg) setTimeout(() => tg.close(), 500);
       } catch (e) { showToast('❌ ' + e.message); }
     }
 
