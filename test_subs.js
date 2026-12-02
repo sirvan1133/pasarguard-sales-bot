@@ -200,9 +200,11 @@ check('profile photo caption (name) sits on the left, filling the empty space',
 check('topbar avatar does not shift sideways between tabs',
   html.includes('html { scrollbar-gutter: stable; overflow-x: hidden; }'));
 check('home topbar identity block does not stretch, so the balance stays next to it',
-  html.includes('.brand { display: flex; align-items: stretch; gap: 8px; flex: none;')
+  html.includes('.topbar {\n      position: sticky; top: 0; z-index: 20; background: var(--bg);\n      display: flex; align-items: center; justify-content: flex-start; gap: 8px;')
+  && html.includes('.brand { display: flex; align-items: stretch; gap: 8px; flex: none;')
   && html.includes('.user-meta { flex: none; min-width: 0; }')
-  && html.includes('.id-box {\n      display: flex; flex-direction: column;'));
+  && html.includes('.id-box {\n      display: flex; flex-direction: column;'),
+  'space-between used to push the balance to the far edge no matter the sizing');
 check('home topbar stacks name, username and ID top to bottom in the box',
   html.includes('.id-box {\n      display: flex; flex-direction: column;')
   && html.includes('<div class="id-box" dir="ltr">\n            <h1 id="uName">')
