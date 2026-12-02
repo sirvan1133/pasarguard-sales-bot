@@ -77,7 +77,7 @@ const count = (s, sub) => (s.match(new RegExp(sub, 'g')) || []).length;
 renderAdminSalesLedger();
 const expIn = entries.filter(e => e.delta >= 0).reduce((a, e) => a + e.delta, 0);
 const expOut = entries.filter(e => e.delta < 0).reduce((a, e) => a + -e.delta, 0);
-check('summary totals match data', summary.innerHTML.includes(expIn.toLocaleString()) && summary.innerHTML.includes(expOut.toLocaleString()) && summary.innerHTML.includes('۴۳'), summary.innerHTML);
+check('summary totals match data', summary.innerHTML.includes((expIn * 10).toLocaleString()) && summary.innerHTML.includes((expOut * 10).toLocaleString()) && summary.innerHTML.includes('۴۳'), summary.innerHTML);
 const maxTs = Math.max(...entries.map(e => e.ts));
 check('newest entry first', box.innerHTML.includes('برگشت'), box.innerHTML.slice(0, 200));
 check('no day headers: every row carries its own date',
@@ -98,7 +98,7 @@ check('filter deduct: 3 rows', count(box.innerHTML, 'ledger-row') === 3 && summa
 setAdminSalesFilter('all');
 search.value = 'ZZ99AA11';
 renderAdminSalesLedger(1);
-check('search finds charge + reversal pair', box.innerHTML.includes('+2,000,000') && (box.innerHTML.includes('−2,000,000') || box.innerHTML.includes('-2,000,000')), box.innerHTML.slice(0, 300));
+check('search finds charge + reversal pair', box.innerHTML.includes('+20,000,000') && (box.innerHTML.includes('−20,000,000') || box.innerHTML.includes('-20,000,000')), box.innerHTML.slice(0, 300));
 search.value = '';
 renderAdminSalesLedger(1);
 const page1 = box.innerHTML;
@@ -126,7 +126,7 @@ check('isolateLatin leaves Persian untouched', isolateLatin('شارژ دستی')
 // 12. polish: coloured dot instead of the duplicated badge text, no-wrap chunks/amounts
 check('type shown as coloured dot, not a duplicated badge', box.innerHTML.includes('ledger-dot') && !box.innerHTML.includes('ledger-badge'), box.innerHTML.slice(0, 300));
 check('detail chunks stay whole (no mid-chunk wrap)', box.innerHTML.includes('ledger-chunk'), '');
-check('amount never wraps away from its ت', box.innerHTML.includes('ledger-amount'), '');
+check('amount never wraps away from its ریال', box.innerHTML.includes('ledger-amount'), '');
 
 // ---- 13. minimal wallet: coloured kind title, time under the amount, one date style ----
 setAdminSalesFilter('sale');
@@ -163,7 +163,7 @@ check('big view of a topup shows its user id in full',
 check('big view of a sale shows its buyer username in full',
   salesEntryBig({ note: 'فروش مستقیم #AE919BA7 (hazheh1369)', balance: 20187225, delta: 150185, time_text: '1405-09-11 00:00' }).includes('@hazheh1369'), '');
 check('big view of an unknown note still shows a grid with its amount and date',
-  (() => { const m = salesEntryBig({ note: 'چیزی عجیب', balance: null, delta: 12345, time_text: '2026-12-01 10:00' }); return m.includes('ledger-more-grid') && m.includes('12,345') && m.includes('۲۰۲۶-۱۲-۰۱'); })(), '');
+  (() => { const m = salesEntryBig({ note: 'چیزی عجیب', balance: null, delta: 12345, time_text: '2026-12-01 10:00' }); return m.includes('ledger-more-grid') && m.includes('123,450') && m.includes('۲۰۲۶-۱۲-۰۱'); })(), '');
 // exclusive: opening one row closes the one that was open
 const mkLedgerRow = (open) => {
   const el = { _open: open, parentElement: null,

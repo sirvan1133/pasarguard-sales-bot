@@ -1425,5 +1425,27 @@ try:
 finally:
     bot.panel_request = orig_panel_request
 
+# --- Rial: every price the user sees is in Rial (1 Toman = 10 Rial) ---
+print("-- Rial: prices display in Rial, storage stays in Toman")
+check("fmt_rial multiplies by 10 and labels Rial",
+      bot.fmt_rial(450000) == "4,500,000 ریال" and bot.fmt_rial(0) == "0 ریال"
+      and bot.fmt_rial(15000) == "150,000 ریال", bot.fmt_rial(450000))
+check("fmt_rial rounds a fractional Toman amount",
+      bot.fmt_rial(100.6) == "1,010 ریال", bot.fmt_rial(100.6))
+check("rial_to_toman divides by 10 (truncates toward zero)",
+      bot.rial_to_toman(2000000) == 200000 and bot.rial_to_toman(100000) == 10000
+      and bot.rial_to_toman(-500000) == -50000 and bot.rial_to_toman(100005) == 10000,
+      f"{bot.rial_to_toman(2000000)} {bot.rial_to_toman(-500000)} {bot.rial_to_toman(100005)}")
+check("rial_to_toman round-trips through fmt_rial",
+      bot.fmt_rial(bot.rial_to_toman(4500000)) == "4,500,000 ریال", "")
+check("no Toman label survives in bot.py display strings",
+      "تومان" not in open("bot.py", encoding="utf-8").read()
+      and "تومان" not in open("miniapp_server.py", encoding="utf-8").read(),
+      "a display string still says تومان")
+# The top-up minimum message is Rial (the user types Rial; the server
+# still enforces 10,000 Toman internally).
+check("top-up minimum error message is in Rial",
+      "۱۰۰٬۰۰۰ ریال" in open("miniapp_server.py", encoding="utf-8").read(), "")
+
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL SERVER-FIX TESTS PASSED")
 sys.exit(1 if FAILED else 0)

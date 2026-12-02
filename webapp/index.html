@@ -697,7 +697,7 @@
             <div class="id-hrow">
               <span id="uUsernameCopy" class="id-line" onclick="copyUsername()" hidden><span class="id-text"><span class="id-tag">USER</span> <bdi dir="ltr" id="uUsernameHandle">@...</bdi></span></span>
               <span id="uIdCopy" class="id-line" onclick="copyUid()"><span class="id-text"><span class="id-tag">ID</span> <bdi dir="ltr" id="uIdNum">...</bdi></span></span>
-              <div class="bal-row" id="topBal" dir="rtl"><span class="bal-tag">موجودی</span><span id="topBalAmt">0 تومان</span></div>
+              <div class="bal-row" id="topBal" dir="rtl"><span class="bal-tag">موجودی</span><span id="topBalAmt">0 ریال</span></div>
             </div>
           </div>
         </div>
@@ -762,7 +762,7 @@
       <div class="stats-grid home-stats">
         <div class="stat-box" onclick="goTab('wallet')" style="cursor:pointer">
           <div class="lbl">💰 موجودی کیف پول</div>
-          <div class="val" id="homeBal">0 ت</div>
+          <div class="val" id="homeBal">0 ریال</div>
         </div>
         <div class="stat-box" onclick="goTab('subs')" style="cursor:pointer">
           <div class="lbl">🔵 سرویس‌های فعال</div>
@@ -851,8 +851,8 @@
           <span><strong id="priceDiscVal" style="color:#fbbf24;margin-left:8px"></strong><s id="priceRaw" class="muted"></s></span>
         </div>
         <div style="display:flex;justify-content:space-between;margin-bottom:6px">
-          <span class="muted">مبلغ نهایی (تومان):</span>
-          <strong id="priceTmn" style="font-size:16px;color:#86efac">0 تومان</strong>
+          <span class="muted">مبلغ نهایی (ریال):</span>
+          <strong id="priceTmn" style="font-size:16px;color:#86efac">0 ریال</strong>
         </div>
         <div style="display:flex;justify-content:space-between;margin-bottom:4px">
           <span class="muted">معادل تتر (BEP20):</span>
@@ -917,7 +917,7 @@
     <div id="page-wallet" class="page">
       <div class="card hero-card" style="text-align:center;padding:10px 12px">
         <div class="muted">موجودی فعلی شما</div>
-        <div id="walletBalBig" style="font-size:24px;font-weight:800;margin:6px 0 10px">0 تومان</div>
+        <div id="walletBalBig" style="font-size:24px;font-weight:800;margin:6px 0 10px">0 ریال</div>
         <button class="btn btn-dark" onclick="toggleTopupBox()">+ شارژ کیف پول</button>
       </div>
 
@@ -927,12 +927,12 @@
           <button class="btn btn-sm" onclick="document.getElementById('topupBox').style.display='none'">بستن</button>
         </div>
         <div class="pill-grid" id="topupPills">
-          <div class="opt-pill" data-amt="100000" onclick="setTopupAmt(100000)">۱۰۰ هزار</div>
-          <div class="opt-pill selected" data-amt="250000" onclick="setTopupAmt(250000)">۲۵۰ هزار</div>
-          <div class="opt-pill" data-amt="500000" onclick="setTopupAmt(500000)">۵۰۰ هزار</div>
+          <div class="opt-pill" data-amt="1000000" onclick="setTopupAmt(1000000)">۱ میلیون</div>
+          <div class="opt-pill selected" data-amt="2500000" onclick="setTopupAmt(2500000)">۲٫۵ میلیون</div>
+          <div class="opt-pill" data-amt="5000000" onclick="setTopupAmt(5000000)">۵ میلیون</div>
         </div>
-        <label>یا مبلغ دلخواه (تومان):</label>
-        <input id="topupAmt" type="text" inputmode="numeric" dir="ltr" value="250,000" oninput="formatPriceInput(this); refreshTopupInfo()" />
+        <label>یا مبلغ دلخواه (ریال):</label>
+        <input id="topupAmt" type="text" inputmode="numeric" dir="ltr" value="2,500,000" oninput="formatPriceInput(this); refreshTopupInfo()" />
         <div class="btn-row" style="margin-top:10px">
           <button id="btnTopCard" class="btn btn-primary" onclick="setTopupMethod('card')">💳 کارت‌به‌کارت</button>
           <button id="btnTopUsdt" class="btn" onclick="setTopupMethod('usdt')">🪙 تتر (BEP20)</button>
@@ -949,7 +949,7 @@
 
       <div id="adminSalesWalletCard" class="card" style="display:none">
         <div class="card-title"><span>💵 کیف فروش شما (درآمد فروش و شارژ دستی)</span></div>
-        <div id="adminSalesBalBig" style="font-size:24px;font-weight:800;color:#34e3a1;margin:6px 0">0 تومان</div>
+        <div id="adminSalesBalBig" style="font-size:24px;font-weight:800;color:#34e3a1;margin:6px 0">0 ریال</div>
         <div class="muted" style="font-size:11.5px;margin-bottom:8px">موجودی فعلی کیف فروش شما: درآمد فروش مستقیم به کاربران عادی و نماینده‌ها، به‌علاوهٔ شارژهای دستی که به کیف پول کاربران و نمایندگان اضافه کرده‌اید.</div>
         <div class="ledger-sum" id="adminSalesSummary"></div>
         <div class="seg-group" id="adminSalesFilters" style="margin-bottom:8px">
@@ -969,8 +969,8 @@
         <div class="card-title"><span>💸 انتقال موجودی به کاربر دیگر</span></div>
         <label>آیدی عددی گیرنده:</label>
         <input id="txTarget" type="number" placeholder="مثلاً 123456789" />
-        <label>مبلغ (تومان):</label>
-        <input id="txAmount" type="text" inputmode="numeric" dir="ltr" placeholder="حداقل 10,000" oninput="formatPriceInput(this)" />
+        <label>مبلغ (ریال):</label>
+        <input id="txAmount" type="text" inputmode="numeric" dir="ltr" placeholder="حداقل 100,000" oninput="formatPriceInput(this)" />
         <button class="btn btn-primary" style="margin-top:10px" onclick="doTransfer()">ارسال موجودی</button>
       </div>
 
@@ -1053,7 +1053,7 @@
       <div class="card">
         <div class="card-title"><span>⚙️ تنظیمات جامع پنل ادمین</span><button class="btn btn-sm" onclick="loadBootstrap()">🔄</button></div>
 
-        <label>💵 قیمت پایه هر گیگ (تومان):</label>
+        <label>💵 قیمت پایه هر گیگ (ریال):</label>
         <input id="adm_base_price_per_gb" type="text" inputmode="numeric" dir="ltr" oninput="formatPriceInput(this)" />
         <div class="btn-row">
           <div style="flex:1"><label>📈 سود زیر سقف (٪):</label><input id="adm_pct_under_threshold" type="number" step="0.1" /></div>
@@ -1119,7 +1119,7 @@
           <div style="flex:1"><label>⏳ سقف معلق:</label><input id="adm_max_pending_orders" type="number" /></div>
           <div style="flex:1"><label>هشدار معوق (دقیقه):</label><input id="adm_pending_alert_minutes" type="number" /></div>
         </div>
-        <label>💰 سقف شارژ کیف پول (تومان):</label>
+        <label>💰 سقف شارژ کیف پول (ریال):</label>
         <input id="adm_topup_max_toman" type="number" />
 
         <div class="btn-row">
@@ -1181,7 +1181,7 @@
           <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:10px">
             <div>
               <div class="lbl">💰 فروش نمایندگان (فقط نماینده‌ها)</div>
-              <div class="val" id="admTotal" style="font-size:16px;overflow-wrap:anywhere">0 ت</div>
+              <div class="val" id="admTotal" style="font-size:16px;overflow-wrap:anywhere">0 ریال</div>
             </div>
             <div>
               <div class="lbl">✅ سفارش‌های تاییدشدهٔ نمایندگان</div>
@@ -1560,9 +1560,9 @@
         document.getElementById('uUsernameHandle').textContent = d.user.username ? `@${d.user.username}` : '';
         topUsername.title = d.user.username ? `@${d.user.username}` : '';
         document.getElementById('uIdNum').textContent = String(d.user.id);
-        const balStr = `${(d.user.balance || 0).toLocaleString()} تومان`;
+        const balStr = `${fmtRial((d.user.balance || 0))}`;
         document.getElementById('topBalAmt').innerText = balStr;
-        document.getElementById('homeBal').innerText = `${(d.user.balance || 0).toLocaleString()} ت`;
+        document.getElementById('homeBal').innerText = `${fmtRial((d.user.balance || 0))}`;
         document.getElementById('walletBalBig').innerText = balStr;
         const balanceColor = walletBalanceColor(d.user.balance);
         for (const id of ['topBal', 'homeBal', 'walletBalBig']) {
@@ -1572,7 +1572,7 @@
         if (asCard) {
           if (isAdminUser(d.user)) {
             asCard.style.display = 'block';
-            document.getElementById('adminSalesBalBig').innerText = `${(d.user.sales_balance || 0).toLocaleString()} تومان`;
+            document.getElementById('adminSalesBalBig').innerText = `${fmtRial((d.user.sales_balance || 0))}`;
             state.adminSalesLedger = d.sales_ledger || [];
             state.adminSalesLedgerTotal = d.sales_ledger_total ?? state.adminSalesLedger.length;
             state.adminSalesLedgerSummary = d.sales_ledger_summary || null;
@@ -1624,8 +1624,8 @@
             const col = pos ? '#34e3a1' : '#ff5f7e';
             // Big view (the small view fades out, this fades in): the full
             // note as the header, then balance, date and time in small boxes.
-            const wlBig = `<div class="ledger-big-head"><span class="ledger-big-title" style="color:${col}">${isolateLatin(e.note || 'تراکنش')}</span><bdi dir="ltr" class="ledger-big-amount" style="color:${col}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</bdi><span class="ledger-chev">▾</span></div><div class="ledger-more-grid">${e.balance !== undefined && e.balance !== null ? `<div class="ledger-more-box"><span class="ledger-more-label">موجودی</span><bdi dir="ltr" class="ledger-more-value">${Number(e.balance).toLocaleString()} ت</bdi></div>` : ''}<div class="ledger-more-box"><span class="ledger-more-label">تاریخ</span><bdi class="ledger-more-value" style="color:#60a5fa">${faDigits(day)}</bdi></div>${time ? `<div class="ledger-more-box"><span class="ledger-more-label">ساعت</span><bdi class="ledger-more-value" style="color:#fbbf24">${faDigits(time)}</bdi></div>` : ''}</div>`;
-            wlHtml += `<div class="info-row ledger-row" onclick="toggleLedgerRow(this)"><div class="ledger-compact"><div><div class="ledger-note"><span class="ledger-dot" style="background:${col}"></span><span class="ledger-title" style="color:${col}"><bdi>${isolateLatin(e.note || 'تراکنش')}</bdi></span><span class="ledger-chev">▾</span></div></div><div class="ledger-side"><strong dir="ltr" class="ledger-amount" style="color:${col}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong>${whenHtml}</div></div><div class="ledger-big"><div class="ledger-big-inner">${wlBig}</div></div></div>`;
+            const wlBig = `<div class="ledger-big-head"><span class="ledger-big-title" style="color:${col}">${isolateLatin(e.note || 'تراکنش')}</span><bdi dir="ltr" class="ledger-big-amount" style="color:${col}">${pos ? '+' : ''}${fmtRial(Number(e.delta || 0))}</bdi><span class="ledger-chev">▾</span></div><div class="ledger-more-grid">${e.balance !== undefined && e.balance !== null ? `<div class="ledger-more-box"><span class="ledger-more-label">موجودی</span><bdi dir="ltr" class="ledger-more-value">${fmtRial(Number(e.balance))}</bdi></div>` : ''}<div class="ledger-more-box"><span class="ledger-more-label">تاریخ</span><bdi class="ledger-more-value" style="color:#60a5fa">${faDigits(day)}</bdi></div>${time ? `<div class="ledger-more-box"><span class="ledger-more-label">ساعت</span><bdi class="ledger-more-value" style="color:#fbbf24">${faDigits(time)}</bdi></div>` : ''}</div>`;
+            wlHtml += `<div class="info-row ledger-row" onclick="toggleLedgerRow(this)"><div class="ledger-compact"><div><div class="ledger-note"><span class="ledger-dot" style="background:${col}"></span><span class="ledger-title" style="color:${col}"><bdi>${isolateLatin(e.note || 'تراکنش')}</bdi></span><span class="ledger-chev">▾</span></div></div><div class="ledger-side"><strong dir="ltr" class="ledger-amount" style="color:${col}">${pos ? '+' : ''}${fmtRial(Number(e.delta || 0))}</strong>${whenHtml}</div></div><div class="ledger-big"><div class="ledger-big-inner">${wlBig}</div></div></div>`;
           }
           wlBox.innerHTML = led.length ? wlHtml : '<div class="muted">تراکنشی ثبت نشده است.</div>';
         }
@@ -1748,7 +1748,7 @@
             const color = lines.length === 1 ? 'report-branch' : (index === 0 ? 'report-ref' : 'report-money');
             appendReportText(preview, 'div', line, 'stat-box report-entry ' + color);
           }
-          document.getElementById('priceTmn').innerText = `${p.total_toman.toLocaleString()} تومان`;
+          document.getElementById('priceTmn').innerText = `${fmtRial(p.total_toman)}`;
           const dRow = document.getElementById('priceDiscountRow');
           if (dRow) {
             if (p.total_discount_pct > 0 && p.raw_total_toman > p.total_toman) {
@@ -1756,8 +1756,8 @@
               if (p.global_discount_pct > 0) parts.push(`کمپین ${p.global_discount_pct}٪`);
               if (p.coupon_pct > 0) parts.push(`کد ${p.coupon_pct}٪`);
               document.getElementById('priceDiscLbl').innerText = `🎁 تخفیف (${parts.join(' + ') || p.total_discount_pct + '٪'}):`;
-              document.getElementById('priceRaw').innerText = `${p.raw_total_toman.toLocaleString()} ت`;
-              document.getElementById('priceDiscVal').innerHTML = `<span dir="ltr">-${(p.raw_total_toman - p.total_toman).toLocaleString()}</span> ت`;
+              document.getElementById('priceRaw').innerText = `${fmtRial(p.raw_total_toman)}`;
+              document.getElementById('priceDiscVal').innerHTML = `<span dir="ltr">-${((p.raw_total_toman - p.total_toman) * 10).toLocaleString()}</span> ریال`;
               dRow.style.display = 'flex';
             } else {
               dRow.style.display = 'none';
@@ -1765,7 +1765,7 @@
           }
           document.getElementById('priceUsdt').innerText = `${p.usdt_amount} USDT`;
           const rEl = document.getElementById('priceUsdtRate');
-          if (rEl && p.usdt_rate) rEl.innerText = `💵 نرخ لحظه‌ای تتر: ${Number(p.usdt_rate).toLocaleString()} تومان (بروزرسانی خودکار از بازار)`;
+          if (rEl && p.usdt_rate) rEl.innerText = `💵 نرخ لحظه‌ای تتر: ${fmtRial(Number(p.usdt_rate))} (بروزرسانی خودکار از بازار)`;
           const durationFee = document.getElementById('priceDurationFee');
           durationFee.style.display = 'none';
           const shortage = Math.max(0, Number(p.total_toman) - Number(p.wallet_balance ?? state.user.balance));
@@ -1794,7 +1794,7 @@
           const color = lines.length === 1 ? 'report-branch' : (index === 0 ? 'report-ref' : 'report-money');
           appendReportText(preview, 'div', line, 'stat-box report-entry ' + color);
         }
-        document.getElementById('priceTmn').innerText = `${p.total_toman.toLocaleString()} تومان`;
+        document.getElementById('priceTmn').innerText = `${fmtRial(p.total_toman)}`;
         const dRow = document.getElementById('priceDiscountRow');
         if (dRow) {
           if (p.total_discount_pct > 0 && p.raw_total_toman > p.total_toman) {
@@ -1803,8 +1803,8 @@
             if (p.discount_pct > 0) parts.push(`تمدید ${p.discount_pct}٪`);
             if (p.coupon_pct > 0) parts.push(`کد ${p.coupon_pct}٪`);
             document.getElementById('priceDiscLbl').innerText = `🎁 تخفیف (${parts.join(' + ') || p.total_discount_pct + '٪'}):`;
-            document.getElementById('priceRaw').innerText = `${p.raw_total_toman.toLocaleString()} ت`;
-            document.getElementById('priceDiscVal').innerHTML = `<span dir="ltr">-${(p.raw_total_toman - p.total_toman).toLocaleString()}</span> ت`;
+            document.getElementById('priceRaw').innerText = `${fmtRial(p.raw_total_toman)}`;
+            document.getElementById('priceDiscVal').innerHTML = `<span dir="ltr">-${((p.raw_total_toman - p.total_toman) * 10).toLocaleString()}</span> ریال`;
             dRow.style.display = 'flex';
           } else {
             dRow.style.display = 'none';
@@ -1812,7 +1812,7 @@
         }
         document.getElementById('priceUsdt').innerText = `${p.usdt_amount} USDT`;
         const rEl = document.getElementById('priceUsdtRate');
-        if (rEl && p.usdt_rate) rEl.innerText = `💵 نرخ لحظه‌ای تتر: ${Number(p.usdt_rate).toLocaleString()} تومان (بروزرسانی خودکار از بازار)`;
+        if (rEl && p.usdt_rate) rEl.innerText = `💵 نرخ لحظه‌ای تتر: ${fmtRial(Number(p.usdt_rate))} (بروزرسانی خودکار از بازار)`;
         const durationFee = document.getElementById('priceDurationFee');
         durationFee.style.display = p.is_reseller_rate ? 'none' : 'block';
         durationFee.textContent = p.is_reseller_rate ? '' : `سود ماهانه (افزایش مدت): ${p.surcharge_pct}٪`;
@@ -1823,7 +1823,7 @@
         const walletHint = document.getElementById('walletPaymentHint');
         walletHint.dataset.shortage = String(shortage > 0);
         walletHint.textContent = shortage > 0
-          ? `برای پرداخت از کیف پول، ${shortage.toLocaleString()} تومان دیگر لازم است.`
+          ? `برای پرداخت از کیف پول، ${fmtRial(shortage)} دیگر لازم است.`
           : (qty > 1 ? 'پرداخت خرید گروهی از کیف پول انجام می‌شود.' : '');
         const payRow = document.getElementById('btnPayCard')?.parentElement;
         if (payRow) payRow.style.display = qty > 1 ? 'none' : 'flex';
@@ -1880,7 +1880,7 @@
         goTab('wallet');
         const topupBox = document.getElementById('topupBox');
         topupBox.style.display = 'block';
-        setTopupAmt(Math.max(10000, walletShortage));
+        setTopupAmt(Math.max(100000, walletShortage * 10));
         topupBox.scrollIntoView({ block: 'start' });
         return;
       }
@@ -1961,12 +1961,12 @@
         const cown = state.payment.card_owner || '';
         state.exactToman = quote.card_toman;
         info.innerHTML = `
-          <div>مبلغ دقیق و یکتا: <strong dir="ltr">${state.exactToman.toLocaleString()} تومان</strong></div>
+          <div>مبلغ دقیق و یکتا: <strong dir="ltr">${fmtRial(state.exactToman)}</strong></div>
           <div class="muted" style="font-size:11px;margin:2px 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را کارت‌به‌کارت کنید (ارقام انتهایی رندوم برای شناسایی دقیق فاکتور شما توسط مدیریت اضافه شده است).</div>
           <div>شماره کارت: <strong dir="ltr">${cnum}</strong></div>
           <div>به نام: <strong>${cown}</strong></div>
           <div class="btn-row" style="margin-top:10px">
-            <button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${state.exactToman}')">📋 کپی مبلغ دقیق</button>
+            <button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${state.exactToman * 10}')">📋 کپی مبلغ دقیق</button>
             <button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${cnum}')">📋 کپی شماره کارت</button>
           </div>`;
       } else {
@@ -1979,7 +1979,7 @@
         const w = state.payment.usdt_bep20 || 'ثبت نشده';
         info.innerHTML = `
           <div>مبلغ دقیق و یکتا: <strong dir="ltr">${state.exactUsdt} USDT</strong></div>
-          <div class="muted" style="font-size:11px;margin:2px 0;color:#fbbf24">💵 نرخ لحظه‌ای تتر: <strong>${Number(rate).toLocaleString()} تومان</strong> (بروزرسانی خودکار)</div>
+          <div class="muted" style="font-size:11px;margin:2px 0;color:#fbbf24">💵 نرخ لحظه‌ای تتر: <strong>${fmtRial(Number(rate))}</strong> (بروزرسانی خودکار)</div>
           <div class="muted" style="font-size:11px;margin:0 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را واریز کنید.</div>
           <div style="word-break:break-all">آدرس ولت BEP20:<br><strong dir="ltr" style="font-size:12px">${w}</strong></div>
           <div class="btn-row" style="margin-top:10px">
@@ -2073,7 +2073,7 @@
         }
         for (const quote of requests) {
           const amount = quote.method === 'card'
-            ? Number(quote.card_toman).toLocaleString('fa-IR') + ' تومان'
+            ? fmtRialFa(quote.card_toman)
             : Number(quote.usdt_amount).toFixed(2) + ' USDT';
           const kind = quote.kind === 'topup' ? 'شارژ کیف پول' : quote.target_username ? 'تمدید سرویس' : 'خرید سرویس';
           const label = `${kind} · ${amount} · #${quote.quote_id.slice(-8)}`;
@@ -2207,7 +2207,7 @@
           </div>
           <div class="muted" style="font-size:11.5px;margin-top:4px;line-height:1.6">
             📦 ${planTxt}${accTxt}<br/>
-            💰 <strong>${Number(o.total_toman || 0).toLocaleString()} ت</strong> (${pmLbl}) • 🕒 <time dir="ltr">${o.time_text || ''}</time>
+            💰 <strong>${fmtRial(Number(o.total_toman || 0))}</strong> (${pmLbl}) • 🕒 <time dir="ltr">${o.time_text || ''}</time>
           </div>
         </div>`;
       }).join('') : `<div class="muted">${q ? 'نتیجه‌ای یافت نشد.' : 'هنوز سفارشی ثبت نشده است.'}</div>`;
@@ -2270,7 +2270,7 @@
       if (id) parts.push('<span class="ledger-chunk"><span dir="ltr">#' + id + '</span></span>');
       if (uid) parts.push('<span class="ledger-chunk">کاربر <span dir="ltr">' + uid + '</span></span>');
       else if (uname) parts.push('<span class="ledger-chunk">کاربر <span dir="ltr">@' + uname + '</span></span>');
-      if (balance !== null) parts.push('<span class="ledger-chunk">موجودی <span dir="ltr">' + balance.toLocaleString() + '</span> ت</span>');
+      if (balance !== null) parts.push('<span class="ledger-chunk">موجودی <span dir="ltr">' + (balance * 10).toLocaleString() + '</span> ریال</span>');
       return parts.join(' · ');
     }
     // Open one row at a time: tapping a row opens it and closes whichever
@@ -2289,17 +2289,22 @@
       const meta = ADMIN_SALES_KINDS[salesEntryKind(e)];
       const { day, time } = ledgerDayTime(e.time_text);
       const pos = Number(e.delta || 0) >= 0;
-      const amt = (pos ? '+' : '') + Number(e.delta || 0).toLocaleString() + ' ت';
+      const amt = (pos ? '+' : '') + (Number(e.delta || 0) * 10).toLocaleString() + ' ریال';
       const boxes = [];
       if (id) boxes.push('<div class="ledger-more-box"><span class="ledger-more-label">شماره سفارش</span><bdi dir="ltr" class="ledger-more-value">#' + id + '</bdi></div>');
       if (uid) boxes.push('<div class="ledger-more-box"><span class="ledger-more-label">کاربر</span><bdi dir="ltr" class="ledger-more-value">' + uid + '</bdi></div>');
       else if (uname) boxes.push('<div class="ledger-more-box"><span class="ledger-more-label">کاربر</span><bdi dir="ltr" class="ledger-more-value">@' + uname + '</bdi></div>');
-      if (balance !== null) boxes.push('<div class="ledger-more-box"><span class="ledger-more-label">موجودی</span><bdi dir="ltr" class="ledger-more-value">' + balance.toLocaleString() + ' ت</bdi></div>');
+      if (balance !== null) boxes.push('<div class="ledger-more-box"><span class="ledger-more-label">موجودی</span><bdi dir="ltr" class="ledger-more-value">' + (balance * 10).toLocaleString() + ' ریال</bdi></div>');
       boxes.push('<div class="ledger-more-box"><span class="ledger-more-label">تاریخ</span><bdi class="ledger-more-value" style="color:#60a5fa">' + faDigits(day) + '</bdi></div>');
       if (time) boxes.push('<div class="ledger-more-box"><span class="ledger-more-label">ساعت</span><bdi class="ledger-more-value" style="color:#fbbf24">' + faDigits(time) + '</bdi></div>');
       return '<div class="ledger-big-head"><span class="ledger-big-title" style="color:' + meta.dot + '">' + salesEntryTitle(e) + '</span><bdi dir="ltr" class="ledger-big-amount" style="color:' + (pos ? '#34e3a1' : '#ff5f7e') + '">' + amt + '</bdi><span class="ledger-chev">▾</span></div><div class="ledger-more-grid">' + boxes.join('') + '</div>';
     }
     function faDigits(s) { return String(s).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]); }
+    // Prices are stored in Toman; everything the user sees is Rial
+    // (1 Toman = 10 Rial). fmtRial takes a Toman amount and returns the
+    // Rial string; fmtRialFa is the same with Persian digits.
+    const fmtRial = t => `${(Number(t || 0) * 10).toLocaleString()} ریال`;
+    const fmtRialFa = t => `${(Number(t || 0) * 10).toLocaleString('fa-IR')} ریال`;
     // ONE date style for every wallet report (sales ledger + user ledger):
     // the full Jalali date+time "YYYY-MM-DD HH:MM" in Persian digits,
     // under the amount on every row. time_text always arrives as
@@ -2350,7 +2355,7 @@
       }
       const sumBox = document.getElementById('adminSalesSummary');
       if (sumBox) {
-        sumBox.innerHTML = `<div class="stat-box"><div class="lbl">ورودی</div><div class="val" style="color:#34e3a1"><span dir="ltr">+${sumIn.toLocaleString()}</span> ت</div></div><div class="stat-box"><div class="lbl">خروجی</div><div class="val" style="color:#ff5f7e"><span dir="ltr">−${sumOut.toLocaleString()}</span> ت</div></div><div class="stat-box"><div class="lbl">تراکنش</div><div class="val">${sumCount.toLocaleString('fa-IR')}</div></div>`;
+        sumBox.innerHTML = `<div class="stat-box"><div class="lbl">ورودی</div><div class="val" style="color:#34e3a1"><span dir="ltr">+${(sumIn * 10).toLocaleString()}</span> ریال</div></div><div class="stat-box"><div class="lbl">خروجی</div><div class="val" style="color:#ff5f7e"><span dir="ltr">−${(sumOut * 10).toLocaleString()}</span> ریال</div></div><div class="stat-box"><div class="lbl">تراکنش</div><div class="val">${sumCount.toLocaleString('fa-IR')}</div></div>`;
       }
       const pageSize = 10;
       const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -2368,7 +2373,7 @@
         const whenHtml = `<div class="ledger-when"><span class="ledger-date"><bdi>${faDigits(day)}</bdi></span>${time ? `<span class="ledger-time"><bdi>${faDigits(time)}</bdi></span>` : ''}</div>`;
         const pos = Number(e.delta || 0) >= 0;
         const detail = salesEntryDetail(e);
-        html += `<div class="info-row ledger-row" onclick="toggleLedgerRow(this)"><div class="ledger-compact"><div><div class="ledger-note"><span class="ledger-dot" style="background:${meta.dot}"></span><span class="ledger-title" style="color:${meta.dot}">${salesEntryTitle(e)}</span><span class="ledger-chev">▾</span></div>${detail ? `<div class="ledger-detail">${detail}</div>` : ''}</div><div class="ledger-side"><strong dir="ltr" class="ledger-amount" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${Number(e.delta || 0).toLocaleString()} ت</strong>${whenHtml}</div></div><div class="ledger-big"><div class="ledger-big-inner">${salesEntryBig(e)}</div></div></div>`;
+        html += `<div class="info-row ledger-row" onclick="toggleLedgerRow(this)"><div class="ledger-compact"><div><div class="ledger-note"><span class="ledger-dot" style="background:${meta.dot}"></span><span class="ledger-title" style="color:${meta.dot}">${salesEntryTitle(e)}</span><span class="ledger-chev">▾</span></div>${detail ? `<div class="ledger-detail">${detail}</div>` : ''}</div><div class="ledger-side"><strong dir="ltr" class="ledger-amount" style="color:${pos ? '#34e3a1' : '#ff5f7e'}">${pos ? '+' : ''}${fmtRial(Number(e.delta || 0))}</strong>${whenHtml}</div></div><div class="ledger-big"><div class="ledger-big-inner">${salesEntryBig(e)}</div></div></div>`;
       }
       if (!shown.length) html = `<div class="muted">${q || adminSalesFilter !== 'all' ? 'نتیجه‌ای یافت نشد.' : 'تراکنش درآمدی ثبت نشده است.'}</div>`;
       asBox.innerHTML = html;
@@ -2956,7 +2961,7 @@
       const amount = parseNumInput(document.getElementById('txAmount'));
       if (!target_id || !amount) return showToast('آیدی و مبلغ را وارد کنید');
       try {
-        const res = await api('transfer', 'POST', { target_id, amount });
+        const res = await api('transfer', 'POST', { target_id, amount: Math.round(amount / 10) });
         showToast('✅ ' + res.message);
         document.getElementById('txAmount').value = '';
         await loadBootstrap();
@@ -3019,13 +3024,13 @@
       const request = ++topupQuoteRequest;
       const method = topupMethod;
       topupQuote = null;
-      if (amt < 10000) { info.textContent = 'حداقل شارژ ۱۰٬۰۰۰ تومان است.'; return; }
+      if (amt < 100000) { info.textContent = 'حداقل شارژ ۱۰۰٬۰۰۰ ریال است.'; return; }
       info.textContent = 'در حال دریافت مبلغ فاکتور…';
       await new Promise(resolve => setTimeout(resolve, 350));
       if (request !== topupQuoteRequest) return;
       let quote;
       try {
-        quote = await api('payment_quote', 'POST', { kind: 'topup', method, amount: amt });
+        quote = await api('payment_quote', 'POST', { kind: 'topup', method, amount: Math.round(amt / 10) });
       } catch (error) {
         if (request === topupQuoteRequest) info.textContent = error.message;
         return;
@@ -3039,7 +3044,7 @@
         const cnum = state.payment.card_number || 'ثبت نشده';
         const cown = state.payment.card_owner || '';
         topupExactToman = quote.card_toman;
-        info.innerHTML = `<div>مبلغ دقیق و یکتا: <strong dir="ltr">${topupExactToman.toLocaleString()} تومان</strong></div><div class="muted" style="font-size:11px;margin:2px 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را کارت‌به‌کارت کنید (ارقام انتهایی رندوم برای شناسایی دقیق فاکتور اضافه شده است).</div><div>کارت: <strong dir="ltr">${cnum}</strong> (${cown})</div><div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${topupExactToman}')">📋 کپی مبلغ دقیق</button><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${cnum}')">📋 کپی کارت</button></div>`;
+        info.innerHTML = `<div>مبلغ دقیق و یکتا: <strong dir="ltr">${fmtRial(topupExactToman)}</strong></div><div class="muted" style="font-size:11px;margin:2px 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را کارت‌به‌کارت کنید (ارقام انتهایی رندوم برای شناسایی دقیق فاکتور اضافه شده است).</div><div>کارت: <strong dir="ltr">${cnum}</strong> (${cown})</div><div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${topupExactToman * 10}')">📋 کپی مبلغ دقیق</button><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${cnum}')">📋 کپی کارت</button></div>`;
       } else {
         nLbl.hidden = nInp.hidden = false;
         pWrap.style.display = 'none';
@@ -3048,7 +3053,7 @@
         const rate = quote.usdt_rate;
         topupExactUsdt = quote.usdt_amount.toFixed(2);
         const w = state.payment.usdt_bep20 || 'ثبت نشده';
-        info.innerHTML = `<div>مبلغ دقیق و یکتا: <strong dir="ltr">${topupExactUsdt} USDT</strong></div><div class="muted" style="font-size:11px;margin:2px 0;color:#fbbf24">💵 نرخ لحظه‌ای تتر: <strong>${Number(rate).toLocaleString()} تومان</strong> (بروزرسانی خودکار)</div><div class="muted" style="font-size:11px;margin:0 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را واریز کنید.</div><div style="word-break:break-all">ولت BEP20: <strong dir="ltr" style="font-size:12px">${w}</strong></div><div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${topupExactUsdt}')">📋 کپی مبلغ دقیق</button><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${w}')">📋 کپی آدرس ولت</button></div>`;
+        info.innerHTML = `<div>مبلغ دقیق و یکتا: <strong dir="ltr">${topupExactUsdt} USDT</strong></div><div class="muted" style="font-size:11px;margin:2px 0;color:#fbbf24">💵 نرخ لحظه‌ای تتر: <strong>${fmtRial(Number(rate))}</strong> (بروزرسانی خودکار)</div><div class="muted" style="font-size:11px;margin:0 0 6px;color:#fbbf24">⚠️ لطفاً دقیقاً همین مبلغ را واریز کنید.</div><div style="word-break:break-all">ولت BEP20: <strong dir="ltr" style="font-size:12px">${w}</strong></div><div class="btn-row" style="margin-top:8px"><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${topupExactUsdt}')">📋 کپی مبلغ دقیق</button><button class="btn btn-sm btn-primary" style="flex:1" onclick="copyText('${w}')">📋 کپی آدرس ولت</button></div>`;
       }
     }
     async function submitTopup() {
@@ -3057,7 +3062,7 @@
       const fileInp = document.getElementById('topupFile');
       const file = fileInp?.files && fileInp.files[0];
       if (!topupQuote) return showToast('ابتدا مبلغ فاکتور را دریافت کنید.');
-      if (amt < 10000) return showToast('حداقل مبلغ شارژ ۱۰,۰۰۰ تومان است');
+      if (amt < 100000) return showToast('حداقل مبلغ شارژ ۱۰۰,۰۰۰ ریال است');
       if (topupMethod === 'usdt' && !note) return showToast('لطفاً هش تراکنش (0x...) را وارد کنید');
       if (topupMethod === 'card' && !file) return showToast('عکس فیش بانکی را انتخاب کنید');
       const btn = document.getElementById('btnSubmitTopup');
@@ -3065,7 +3070,7 @@
       try {
         let photo_b64 = '';
         if (file && topupMethod === 'card') photo_b64 = await readFileAsDataUrl(file);
-        const res = await api('topup_submit', 'POST', { amount: amt, method: topupMethod, note, photo_b64, quote_id: topupQuote });
+        const res = await api('topup_submit', 'POST', { amount: Math.round(amt / 10), method: topupMethod, note, photo_b64, quote_id: topupQuote });
         document.getElementById('topupNote').value = '';
         if (fileInp) fileInp.value = '';
         topupQuote = null;
@@ -3219,15 +3224,15 @@
       if (!res.is_reseller) {
         title.innerText = '🤝 درخواست پنل نمایندگی';
         body.innerHTML = `
-          <div>• تعرفه ثابت نماینده: <strong>${(res.price_per_gb || 0).toLocaleString()} تومان / گیگابایت</strong></div>
-          <div>• حداقل شارژ اولیه: <strong>${res.min_gb || 0} گیگابایت</strong> (${(res.min_toman || 0).toLocaleString()} تومان)</div>
-          <div>• موجودی فعلی کیف پول شما: <strong>${(usr?.balance || 0).toLocaleString()} تومان</strong></div>
+          <div>• تعرفه ثابت نماینده: <strong>${fmtRial((res.price_per_gb || 0))} / گیگابایت</strong></div>
+          <div>• حداقل شارژ اولیه: <strong>${res.min_gb || 0} گیگابایت</strong> (${fmtRial((res.min_toman || 0))})</div>
+          <div>• موجودی فعلی کیف پول شما: <strong>${fmtRial((usr?.balance || 0))}</strong></div>
           <button class="btn btn-primary" style="margin-top:10px" onclick="applyReseller()">📩 ارسال درخواست نمایندگی به ادمین</button>`;
       } else {
         title.innerText = '💼 پنل نمایندگی شما';
         const estGb = res.price_per_gb > 0 ? Math.floor((usr?.balance || 0) / res.price_per_gb) : 0;
         body.innerHTML = `
-          <div>• تعرفه شما: <strong>${(res.price_per_gb || 0).toLocaleString()} تومان/گیگابایت</strong> | ظرفیت فعلی با موجودی شما: <strong>~${estGb} گیگابایت</strong></div>
+          <div>• تعرفه شما: <strong>${fmtRial((res.price_per_gb || 0))}/گیگابایت</strong> | ظرفیت فعلی با موجودی شما: <strong>~${estGb} گیگابایت</strong></div>
           <div>• اکانت‌های ساخته‌شده توسط شما: <strong>${res.accounts_created || 0} اکانت</strong> | کل حجم فروخته‌شده: <strong>${res.total_gb_sold || 0} گیگابایت</strong></div>`;
       }
     }
@@ -3286,7 +3291,7 @@
         document.getElementById('homeUsersCnt').innerText = (adm.users_count || 0).toLocaleString();
       }
       document.getElementById('admDemoBanner').style.display = usr.is_demo ? 'block' : 'none';
-      document.getElementById('admTotal').innerText = `${(adm.reseller_total_toman || 0).toLocaleString()} تومان`;
+      document.getElementById('admTotal').innerText = `${fmtRial((adm.reseller_total_toman || 0))}`;
       document.getElementById('admPend').textContent = Number(adm.pending_count || 0).toLocaleString('fa-IR');
       document.getElementById('admOpenQuotes').textContent = Number(adm.pending_quotes_count ?? (adm.pending_quotes || []).length).toLocaleString('fa-IR');
       const unanswered = adm.unanswered_ticket_count ?? (adm.open_tickets || []).filter(isTicketUnans).length;
@@ -3302,7 +3307,11 @@
       numIds.forEach(k => {
         const el = document.getElementById('adm_' + k);
         if (el && s[k] !== undefined) {
-          el.value = s[k];
+          // Money settings are stored in Toman but typed in Rial.
+          el.value = (k === 'base_price_per_gb' || k === 'reseller_price_per_gb' || k === 'topup_max_toman')
+            ? Number(s[k] || 0) * 10 : s[k];
+          // Only the text price inputs take comma formatting; the
+          // topup cap is a number input and takes the raw value.
           if (k === 'base_price_per_gb' || k === 'reseller_price_per_gb') formatPriceInput(el);
           setSeg('adm_' + k, s[k]);
         }
@@ -3317,7 +3326,7 @@
         const ageTxt = ageMin >= 1440 ? `${Math.floor(ageMin / 1440)} روز پیش` : ageMin >= 60 ? `${Math.floor(ageMin / 60)} ساعت پیش` : `${ageMin} دقیقه پیش`;
         return `
         <div class="stat-box" style="margin-bottom:8px">
-          <strong>#${o.id}</strong> • ${o.gb}GB / ${o.months}M • ${(o.total_toman||0).toLocaleString()} ت
+          <strong>#${o.id}</strong> • ${o.gb}GB / ${o.months}M • ${fmtRial((o.total_toman||0))}
           <div class="muted">کاربر: ${o.user_id} | روش: ${o.pay_method} | 🕐 ${ageTxt}</div>
           <div class="btn-row" style="margin-top:6px">
             <button class="btn btn-success btn-sm" onclick="admOrderAct('${o.id}','ok')">✅ تایید</button>
@@ -3331,7 +3340,7 @@
       qBox.innerHTML = quotes.length ? quotes.map(q => {
         const ageMin = Math.max(0, Math.floor((Date.now() / 1000 - (q.ts || 0)) / 60));
         const ageTxt = ageMin >= 1440 ? `${Math.floor(ageMin / 1440)} روز پیش` : ageMin >= 60 ? `${Math.floor(ageMin / 60)} ساعت پیش` : `${ageMin} دقیقه پیش`;
-        const amount = q.method === 'card' ? Number(q.card_toman || q.total_toman || 0).toLocaleString() + ' تومان' : Number(q.usdt_amount || 0).toFixed(2) + ' USDT';
+        const amount = q.method === 'card' ? fmtRial(q.card_toman || q.total_toman || 0) : Number(q.usdt_amount || 0).toFixed(2) + ' USDT';
         const kind = q.kind === 'topup' ? 'شارژ کیف پول' : q.target_username ? 'تمدید سرویس' : 'خرید سرویس';
         return `
         <div class="stat-box" style="margin-bottom:8px">
@@ -3389,8 +3398,8 @@
         line.style.marginInlineStart = `${Math.min(4, row.depth) * 6}px`;
         const name = row.username ? '@' + row.username.replace(/^@/, '') + ' (' + row.user_id + ')' : row.user_id;
         appendReportText(line, 'strong', `${name} · ${row.dedicated ? 'اختصاصی (ربات اختصاصی دارد)' : 'عادی (بدون ربات اختصاصی)'}`, 'report-ref');
-        appendReportText(line, 'span', `فروش مستقیم این نماینده در ربات اصلی: ${Number(row.total_toman).toLocaleString('fa-IR')} تومان · ${row.approved_count} سفارش تاییدشده`, 'report-money');
-        if (row.dedicated) appendReportText(line, 'span', `فروش ربات اختصاصی زیرمجموعهٔ این نماینده: ${Number(row.branch_total_toman).toLocaleString('fa-IR')} تومان · ${row.branch_approved_count} سفارش تاییدشده`, 'report-branch');
+        appendReportText(line, 'span', `فروش مستقیم این نماینده در ربات اصلی: ${fmtRialFa(Number(row.total_toman))} · ${row.approved_count} سفارش تاییدشده`, 'report-money');
+        if (row.dedicated) appendReportText(line, 'span', `فروش ربات اختصاصی زیرمجموعهٔ این نماینده: ${fmtRialFa(Number(row.branch_total_toman))} · ${row.branch_approved_count} سفارش تاییدشده`, 'report-branch');
         salesTree.append(line);
       }
       if (!salesRows.length) salesTree.textContent = 'نماینده‌ای در این شاخه ثبت نشده است.';
@@ -3436,7 +3445,7 @@
           const reason = String(row.reason || '');
           const reasonLine = reason.startsWith('بررسی دستی:') ? 'دلیل بررسی دستی: ' + reason.slice('بررسی دستی:'.length).trim() : 'وضعیت: ' + reason;
           const item = document.createElement('div');
-          item.textContent = `#${row.id} | ${typeLabels[row.type] || 'سفارش'} | کاربر ${row.user_id} | ${Number(row.total_toman).toLocaleString()} تومان | روش پرداخت: ${payLabels[row.pay_method] || row.pay_method || '-'} | تاریخ ثبت سفارش: ${row.time_text || '-'} | ${reasonLine}${row.tx_hash ? ' | شناسه پرداخت: ' + row.tx_hash : ''}`;
+          item.textContent = `#${row.id} | ${typeLabels[row.type] || 'سفارش'} | کاربر ${row.user_id} | ${fmtRial(Number(row.total_toman))} | روش پرداخت: ${payLabels[row.pay_method] || row.pay_method || '-'} | تاریخ ثبت سفارش: ${row.time_text || '-'} | ${reasonLine}${row.tx_hash ? ' | شناسه پرداخت: ' + row.tx_hash : ''}`;
           reviewBox.append(item);
         }
       }
@@ -3578,7 +3587,7 @@
           const note = item.note || '';
           const orderIds = item.order_ids || [];
           const title = orderIds.length ? 'برداشت خرید گروهی' : isWallet ? clearWalletNoteTitle(note) : (types[item.type] || 'سفارش');
-          // A top-up order card is the deposit itself: "واریز ۲٬۰۰۰٬۰۰۰ تومان",
+          // A top-up order card is the deposit itself: "واریز ۲۰٬۰۰۰٬۰۰۰ ریال",
           // not "مبلغ سفارش". Its wallet credit is merged into this card.
           const amountLabel = isWallet ? (Number(item.amount) < 0 ? 'مبلغ کسرشده' : 'مبلغ اضافه‌شده')
             : (item.type === 'topup' ? 'واریز' : 'مبلغ سفارش');
@@ -3590,7 +3599,7 @@
               for (const id of orderIds) appendReportText(context, 'bdi', '#' + id, 'report-ref');
             }
             if (item.balance != null) {
-              appendReportText(context, 'span', `موجودی بعد: ${Number(item.balance).toLocaleString('fa-IR')} تومان`, 'report-meta');
+              appendReportText(context, 'span', `موجودی بعد: ${fmtRialFa(Number(item.balance))}`, 'report-meta');
             }
           } else {
             const payment = paymentMethods.get(item.pay_method);
@@ -3599,7 +3608,7 @@
               appendReportText(context, 'bdi', value, 'report-ref');
             }
             if (item.wallet_balance != null) {
-              appendReportText(context, 'span', `موجودی بعد: ${Number(item.wallet_balance).toLocaleString('fa-IR')} تومان`, 'report-meta');
+              appendReportText(context, 'span', `موجودی بعد: ${fmtRialFa(Number(item.wallet_balance))}`, 'report-meta');
             }
           }
           list.append(card);
@@ -3727,7 +3736,7 @@
         return `<div class="approved-order">
           <div class="approved-order-line approved-order-head">
             <strong>${typeLbl} <span class="approved-order-method">· ${pmLbl}</span></strong>
-            <strong class="report-money">${Number(o.total_toman || 0).toLocaleString('fa-IR')} تومان</strong>
+            <strong class="report-money">${fmtRialFa(Number(o.total_toman || 0))}</strong>
           </div>
           <div class="approved-order-line">
             <span class="report-meta">آیدی کاربر <b class="report-ref" dir="ltr">${o.user_id}</b></span>
@@ -3755,7 +3764,7 @@
     }
 
     async function admRevertOrder(oid, amt) {
-      if (!confirm(`سفارش #${oid} به مبلغ ${Number(amt || 0).toLocaleString()} تومان لغو شود؟\nلغو یعنی: اشتراک غیرفعال می‌شود (در تمدید، فقط حجم و مدت اضافه‌شده کم می‌شود) و مبلغ در حسابداری برگشت می‌خورد؛ اگر پرداخت کارت‌به‌کارت یا تتر بوده، برگشت وجه به خود کاربر با پشتیبانی هماهنگ می‌شود.`)) return;
+      if (!confirm(`سفارش #${oid} به مبلغ ${fmtRial(Number(amt || 0))} لغو شود؟\nلغو یعنی: اشتراک غیرفعال می‌شود (در تمدید، فقط حجم و مدت اضافه‌شده کم می‌شود) و مبلغ در حسابداری برگشت می‌خورد؛ اگر پرداخت کارت‌به‌کارت یا تتر بوده، برگشت وجه به خود کاربر با پشتیبانی هماهنگ می‌شود.`)) return;
       try {
         const res = await api('admin/revert_order', 'POST', { order_id: oid });
         showToast(res.message);
@@ -3771,8 +3780,8 @@
       const [head, , footer] = card.children;
       appendReportText(head, 'strong', title);
       const total = Number(amount || 0);
-      const amountText = (amountLabel ? Math.abs(total) : total).toLocaleString('fa-IR');
-      appendReportText(head, 'strong', `${amountLabel ? amountLabel + ' · ' : ''}${amountText} تومان`, total < 0 ? 'report-cancelled' : 'report-money');
+      const amountText = ((amountLabel ? Math.abs(total) : total) * 10).toLocaleString('fa-IR');
+      appendReportText(head, 'strong', `${amountLabel ? amountLabel + ' · ' : ''}${amountText} ریال`, total < 0 ? 'report-cancelled' : 'report-money');
       if (status) {
         const color = status === 'approved' ? 'report-money' : ['rejected', 'reverted'].includes(status) ? 'report-cancelled' : 'report-branch';
         appendReportText(footer, 'strong', labels[status] || status, color);
@@ -3836,22 +3845,22 @@
           const safeU = String(r.username || '').replace(/[<>&"]/g, '');
           const safeSubU = String(r.sub_bot_username || '').replace(/[<>&"]/g, '');
           const format = value => Number(value || 0).toLocaleString('fa-IR');
-          const rate = format(r.custom_price_per_gb || r.effective_price_per_gb);
+          const rate = format((r.custom_price_per_gb || r.effective_price_per_gb) * 10);
           const subBotLine = safeSubU
             ? `<div class="reseller-bot-panel"><div class="reseller-bot-heading"><strong>ربات اختصاصی</strong><bdi dir="ltr">@${safeSubU}</bdi></div>
                <div class="reseller-section reseller-finance muted" aria-label="آمار ربات اختصاصی">
                  <div>کاربران ربات<strong class="reseller-value">${format(r.sub_bot_users_count)}&nbsp;کاربر</strong></div>
-                 <div>فروش تأییدشدهٔ ربات<strong class="reseller-value">${format(r.sub_bot_sales_toman)}&nbsp;تومان</strong></div>
+                 <div>فروش تأییدشدهٔ ربات<strong class="reseller-value">${format(r.sub_bot_sales_toman * 10)}&nbsp;ریال</strong></div>
                </div></div>`
             : '';
           return `<details class="stat-box reseller-card reseller-sub" data-reseller-id="${Number(r.user_id)}">
             <summary><strong dir="ltr">${Number(r.user_id)}</strong><span class="muted">${safeU ? `<bdi dir="ltr">@${safeU}</bdi>` : 'بدون نام کاربری'}</span></summary>
             <div class="reseller-sub-body">
             <div class="reseller-section reseller-finance" aria-label="حساب مالی">
-              <div class="muted">موجودی کیف پول این نماینده<strong class="reseller-value">${format(r.balance)}&nbsp;تومان</strong></div>
-              <div class="muted">مجموع شارژهای تاییدشدهٔ کیف پول این نماینده<strong class="reseller-value">${format(r.topup_toman)}&nbsp;تومان</strong></div>
-              <div class="muted">مجموع هزینهٔ خرید اشتراک توسط این نماینده<strong class="reseller-value">${format(r.total_spent_toman)}&nbsp;تومان</strong></div>
-              <div class="muted">تعرفهٔ این نماینده به ازای هر گیگابایت · ${r.custom_price_per_gb ? 'ویژه' : 'پیش‌فرض'}<strong class="reseller-value">${rate}&nbsp;تومان</strong></div>
+              <div class="muted">موجودی کیف پول این نماینده<strong class="reseller-value">${format(r.balance * 10)}&nbsp;ریال</strong></div>
+              <div class="muted">مجموع شارژهای تاییدشدهٔ کیف پول این نماینده<strong class="reseller-value">${format(r.topup_toman * 10)}&nbsp;ریال</strong></div>
+              <div class="muted">مجموع هزینهٔ خرید اشتراک توسط این نماینده<strong class="reseller-value">${format(r.total_spent_toman * 10)}&nbsp;ریال</strong></div>
+              <div class="muted">تعرفهٔ این نماینده به ازای هر گیگابایت · ${r.custom_price_per_gb ? 'ویژه' : 'پیش‌فرض'}<strong class="reseller-value">${rate}&nbsp;ریال</strong></div>
             </div>
             <div class="reseller-section" aria-label="کاربران و اشتراک‌ها">
               <div class="muted reseller-finance"><span>اشتراک‌های ساخته‌شده توسط این نماینده <strong class="reseller-value">${format(r.accounts_created)}</strong></span><span>کل حجم فروخته‌شده <strong class="reseller-value">${format(r.total_gb_sold)}&nbsp;گیگابایت</strong></span></div>
@@ -3934,13 +3943,13 @@
     // installer understands what it does (with a small example). Keys match
     // the adm_<key> input ids; renderAdminHelp() inserts them on load.
     const ADMIN_HELP = {
-      base_price_per_gb: "قیمت پایهٔ هر گیگابایت به تومان، قبل از سود ماهانه و تخفیف‌ها. مثال: ۱۵٬۰۰۰ یعنی ۳۰ گیگ یک‌ماهه ۴۵۰٬۰۰۰ تومان می‌شود.",
+      base_price_per_gb: "قیمت پایهٔ هر گیگابایت به ریال، قبل از سود ماهانه و تخفیف‌ها. مثال: ۱۵۰٬۰۰۰ یعنی ۳۰ گیگ یک‌ماهه ۴٬۵۰۰٬۰۰۰ ریال می‌شود.",
       pct_under_threshold: "سود ماهانه (٪) برای خریدهای کوچک‌تر از «آستانه عمده»؛ برای هر ماه اضافه به قیمت هر گیگ اضافه می‌شود. مثال: ۱٪ یعنی ۳۰ گیگ سه‌ماهه، هر گیگ ۲٪ گران‌تر می‌شود.",
       pct_over_threshold: "سود ماهانه (٪) برای خریدهای برابر یا بزرگ‌تر از «آستانه عمده». مثال: ۰٫۵٪ یعنی خرید عمده سود ماهانهٔ کمتری دارد.",
       bulk_threshold_gb: "مرز بین خرید معمولی و خرید عمده (به گیگ). مثال: ۱۰۰ یعنی خرید ۱۰۰ گیگ به بالا، سود «بالای سقف» می‌خورد.",
       renew_discount_pct: "تخفیفی که فقط از دومین تمدید یک سرویس به بعد داده می‌شود و فقط برای سرویس‌هایی که همین کاربر در همین ربات ساخته است. مثال: ۱۰٪ یعنی از تمدید دوم به بعد، تمدید ۱۰٪ ارزان‌تر از خرید تازه است؛ اولین تمدید تخفیف ندارد.",
       global_discount_pct: "تخفیف همگانی (کمپین) روی همهٔ خریدها. مثال: ۵ یعنی همهٔ قیمت‌ها ۵٪ کمتر می‌شوند؛ ۰ یعنی تخفیف همگانی خاموش است.",
-      referral_reward_pct: "پاداش معرف: درصدی از خرید مشتری جدید که به کیف پول معرفش اضافه می‌شود. مثال: ۲۰٪ یعنی اگر دوستت ۱۰۰٬۰۰۰ تومان بخرد، ۲۰٬۰۰۰ تومان به تو می‌رسد.",
+      referral_reward_pct: "پاداش معرف: درصدی از خرید مشتری جدید که به کیف پول معرفش اضافه می‌شود. مثال: ۲۰٪ یعنی اگر دوستت ۱٬۰۰۰٬۰۰۰ ریال بخرد، ۲۰۰٬۰۰۰ ریال به تو می‌رسد.",
       trial_enabled: "تست رایگان روشن باشد یا نه. اگر خاموش شود، دکمهٔ تست در خانهٔ مینی‌اپ «غیرفعال است» نشان می‌دهد.",
       trial_gb: "حجم تست رایگان به گیگ. مثال: ۱ یعنی هر کاربر ۱ گیگ تست می‌گیرد.",
       trial_hours: "مدت تست رایگان به ساعت. مثال: ۱ یعنی تست بعد از یک ساعت تمام می‌شود.",
@@ -3958,8 +3967,8 @@
       menu_mode: "شکل منوی ربات در تلگرام: «فقط شیشه‌ای» یعنی دکمه‌های زیر پیام؛ «فقط کیبوردی» یعنی کیبورد پایین صفحه؛ «هر دو» یعنی هر دو با هم.",
       max_pending_orders: "حداکثر سفارش بررسی‌نشدهٔ همزمان هر کاربر. مثال: ۳ یعنی کاربر نمی‌تواند بیشتر از ۳ سفارش باز داشته باشد.",
       pending_alert_minutes: "اگر سفارشی این‌قدر دقیقه بررسی نشد، به ادمین یادآوری فرستاده می‌شود. مثال: ۳۰ یعنی بعد از نیم ساعت.",
-      topup_max_toman: "حداکثر مبلغ هر شارژ کیف پول از مینی‌اپ؛ بیشتر از این رد می‌شود. مثال: ۱۰٬۰۰۰٬۰۰۰ یعنی هر شارژ حداکثر ۱۰ میلیون تومان است.",
-      reseller_price_per_gb: "قیمت هر گیگ برای نماینده‌ها (به تومان)؛ نماینده با این قیمت از تو می‌خرد. مثال: ۵٬۰۰۰ یعنی هر گیگ برای نماینده ۵٬۰۰۰ تومان است.",
+      topup_max_toman: "حداکثر مبلغ هر شارژ کیف پول از مینی‌اپ؛ بیشتر از این رد می‌شود. مثال: ۱۰۰٬۰۰۰٬۰۰۰ یعنی هر شارژ حداکثر ۱۰۰ میلیون ریال است.",
+      reseller_price_per_gb: "قیمت هر گیگ برای نماینده‌ها (به ریال)؛ نماینده با این قیمت از تو می‌خرد. مثال: ۵۰٬۰۰۰ یعنی هر گیگ برای نماینده ۵۰٬۰۰۰ ریال است.",
       reseller_min_gb: "حداقل گیگی که کسی باید بخرد تا نماینده شود (شارژ اولیهٔ نمایندگی). مثال: ۵۰۰ یعنی برای نماینده شدن باید حداقل ۵۰۰ گیگ بخرد.",
       reseller_max_gb_per_acc: "حداکثر حجم هر تک‌اکانت نماینده (به گیگ). مثال: ۲۰۰ یعنی نماینده نمی‌تواند اکانتی بیشتر از ۲۰۰ گیگ بسازد؛ ۰ یعنی نامحدود.",
       reseller_max_months: "حداکثر مدت اعتبار هر اکانت نماینده به ماه (۱ تا ۱۲). مثال: ۳ یعنی اکانت نماینده حداکثر ۳ ماهه است؛ ۰ یعنی ۱۲ ماه (بیشترین).",
@@ -4000,7 +4009,9 @@
         const payload = {};
         ['base_price_per_gb','pct_under_threshold','pct_over_threshold','bulk_threshold_gb','renew_discount_pct','global_discount_pct','referral_reward_pct','trial_gb','trial_hours','trial_cooldown_days','trial_sub_domain','force_join_channel','reminder_days','reminder_pct','card_number','card_owner','usdt_bep20','card_instant_mode','trusted_min_orders','menu_mode','max_pending_orders','topup_max_toman','pending_alert_minutes','reseller_price_per_gb','reseller_min_gb','reseller_max_gb_per_acc','reseller_max_months','gb_options_user','gb_options_reseller','gb_options_reseller_dedicated','backup_interval_hours','backup_chat_id','backup_bot_token','panel_url','panel_user','panel_pass','group_id','maintenance_msg','notice_banner'].forEach(k => {
           const el = document.getElementById('adm_' + k);
-          if (el) payload[k] = (k === 'base_price_per_gb' || k === 'reseller_price_per_gb') ? parseNumInput(el) : el.value;
+          // Money settings are typed in Rial but stored in Toman.
+          if (el) payload[k] = (k === 'base_price_per_gb' || k === 'reseller_price_per_gb' || k === 'topup_max_toman')
+            ? Math.round(parseNumInput(el) / 10) : el.value;
         });
         ['trial_enabled','force_join_enabled','maintenance_mode','backup_enabled'].forEach(k => {
           const el = document.getElementById('adm_' + k);
@@ -4014,7 +4025,7 @@
 
     async function admWalletAdjust() {
       const user_id = parseInt(document.getElementById('admWalUid').value);
-      const delta = parseNumInput(document.getElementById('admWalDelta'));
+      const delta = Math.round(parseNumInput(document.getElementById('admWalDelta')) / 10);
       if (!user_id || !delta) return showToast('آیدی و مبلغ را وارد کنید');
       try {
         const res = await api('admin/wallet_adjust', 'POST', { user_id, delta });
@@ -4045,7 +4056,7 @@
           const sbBtn = res.silent_block
             ? `<button class="btn btn-success btn-sm" style="flex:1" onclick="admToggleBlock(${Number(res.user_id)}, 'silent')">🔓 رفع شبح</button>`
             : `<button class="btn btn-dark btn-sm" style="flex:1" onclick="admToggleBlock(${Number(res.user_id)}, 'silent')">👻 مسدود بی‌صدا</button>`;
-          box.innerHTML = `<div class="stat-box">👤 کاربر <strong>${Number(res.user_id)}</strong>${res.username ? ' (@' + asText(res.username) + ')' : ''}<div class="muted" style="margin-top:4px">وضعیت: <strong>${asText(blkTxt)}</strong> | موجودی: <strong>${Number(res.balance || 0).toLocaleString()} ت</strong> | سفارش‌ها: <strong>${asText(res.orders_count)}</strong> | نماینده: <strong>${res.is_reseller ? 'بله' : 'خیر'}</strong> | سرویس‌ها: <strong>${(res.subs || []).length}</strong></div><div class="btn-row" style="margin-top:8px">${blkBtn}${sbBtn}</div></div>`;
+          box.innerHTML = `<div class="stat-box">👤 کاربر <strong>${Number(res.user_id)}</strong>${res.username ? ' (@' + asText(res.username) + ')' : ''}<div class="muted" style="margin-top:4px">وضعیت: <strong>${asText(blkTxt)}</strong> | موجودی: <strong>${fmtRial(Number(res.balance || 0))}</strong> | سفارش‌ها: <strong>${asText(res.orders_count)}</strong> | نماینده: <strong>${res.is_reseller ? 'بله' : 'خیر'}</strong> | سرویس‌ها: <strong>${(res.subs || []).length}</strong></div><div class="btn-row" style="margin-top:8px">${blkBtn}${sbBtn}</div></div>`;
         }
       } catch (e) { box.textContent = `❌ ${e.message}`; }
     }

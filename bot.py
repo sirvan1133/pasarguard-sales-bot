@@ -728,6 +728,30 @@ def fmt_order_duration(months) -> str:
     return f"{round(m * 30)} روزه"
 
 
+def fmt_rial(toman) -> str:
+    """Format a Toman amount for display as Rial (1 Toman = 10 Rial).
+    Internal storage and logic stay in Toman; only the displayed unit
+    is Rial, everywhere the user sees a price."""
+    try:
+        return f"{int(round(float(toman))) * 10:,} ریال"
+    except (TypeError, ValueError):
+        return "۰ ریال"
+
+
+def rial_to_toman(rial) -> int:
+    """Convert a user-typed Rial amount to the internal Toman amount
+    (1 Toman = 10 Rial). Truncates toward zero; the invoice the user
+    sees afterwards always shows the exact amount that will move."""
+    try:
+        return int(int(rial) / 10)
+    except (TypeError, ValueError):
+        return 0
+
+
+# Settings keys whose value the admin types in Rial (stored as Toman).
+RIAL_SETTING_KEYS = ("base_price_per_gb", "reseller_price_per_gb")
+
+
 def calc_price(
     gb: int,
     months: int,
@@ -1795,7 +1819,7 @@ def adjust_wallet_balance_at(users_path: Path, user_id: int, delta: int, note: s
                         p_tok,
                         user_id,
                         f"🚨 <b>هشدار قطع سرویس نمایندگی (مهلت ۲۴ ساعته)!</b>\n\n"
-                        f"👛 موجودی شما تمام شد (تراز فعلی: <b>{new_bal:,} تومان</b>).\n"
+                        f"👛 موجودی شما تمام شد (تراز فعلی: <b>{fmt_rial(new_bal)}</b>).\n"
                         "⏳ برای جلوگیری از قطع شدن مشتریان، به شما <b>۱ روز (۲۴ ساعت) فرصت</b> داده شده است.\n"
                         "لطفاً ظرف ۲۴ ساعت آینده حساب خود را شارژ و بدهی را تسویه کنید؛ در غیر این صورت ساخت اکانت متوقف خواهد شد.",
                     )
@@ -1804,7 +1828,7 @@ def adjust_wallet_balance_at(users_path: Path, user_id: int, delta: int, note: s
                         p_tok,
                         user_id,
                         f"⛔ <b>مهلت ۲۴ ساعتهٔ نمایندگی به پایان رسید!</b>\n\n"
-                        f"👛 بدهی فعلی: <b>{cur:,} تومان</b>\n"
+                        f"👛 بدهی فعلی: <b>{fmt_rial(cur)}</b>\n"
                         "ساخت اکانت در ربات شما متوقف شد. برای فعال‌سازی مجدد، حساب خود را شارژ کنید.",
                     )
                 elif notify_low:
@@ -1812,7 +1836,7 @@ def adjust_wallet_balance_at(users_path: Path, user_id: int, delta: int, note: s
                         p_tok,
                         user_id,
                         f"⚠️ <b>هشدار کمبود ترافیک و موجودی نمایندگی!</b>\n\n"
-                        f"👛 موجودی فعلی شما به <b>{new_bal:,} تومان</b> رسیده و رو به پایان است.\n"
+                        f"👛 موجودی فعلی شما به <b>{fmt_rial(new_bal)}</b> رسیده و رو به پایان است.\n"
                         "لطفاً پیش از اتمام موجودی، حساب خود را شارژ کنید.",
                     )
         except Exception as e:
@@ -2013,7 +2037,7 @@ def charge_upstream_chain(data_dir: Path, gb: int, note: str = "", *, rates: lis
     ok_cur, cur_bal = adjust_wallet_balance_at(parent_dir / "users.json", int(owner_s), -cost, note=note or f"کسر عمده {gb}GB", allow_grace=True)
     if not ok_cur:
         refund_upstream_chain(parent_dir, gb, note="برگشت خطای کسر", rates=upstream_rates)
-        return False, f"❌ موجودی نمایندگی کافی نیست و مهلت ۲۴ ساعته نیز به پایان رسیده است (موجودی کیف پول بالادستی شما: {cur_bal:,} تومان). لطفاً حساب نمایندگی خود را شارژ کنید."
+        return False, f"❌ موجودی نمایندگی کافی نیست و مهلت ۲۴ ساعته نیز به پایان رسیده است (موجودی کیف پول بالادستی شما: {fmt_rial(cur_bal)}). لطفاً حساب نمایندگی خود را شارژ کنید."
     upstream_rates.append({"wallet": str(parent_dir / "users.json"), "owner": int(owner_s), "ppg": ppg})
     return True, ""
 
@@ -2199,7 +2223,7 @@ def delete_and_refund_reseller_sub(env: dict[str, str], user_id: int, un: str) -
             if oid in orders:
                 orders[oid]["status"] = "refunded"
         save_json(ORDERS_PATH, orders)
-    return True, f"✅ اکانت {un} حذف شد و مبلغ {refund_amt:,} تومان به کیف پول شما برگشت", refund_amt, new_bal
+    return True, f"✅ اکانت {un} حذف شد و مبلغ {fmt_rial(refund_amt)} به کیف پول شما برگشت", refund_amt, new_bal
 
 
 def is_dedicated_reseller(user_id: int) -> bool:
@@ -2830,8 +2854,8 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
                         orders[order_id]["status"] = "approved"
                         save_json(ORDERS_PATH, orders)
                     return False, (
-                        f"موجودی کیف پول کاربر ({balance:,} تومان) برای لغو شارژ "
-                        f"{amt:,} تومانی کافی نیست؛ لغو نیاز به بررسی دستی دارد"
+                        f"موجودی کیف پول کاربر ({fmt_rial(balance)}) برای لغو شارژ "
+                        f"{fmt_rial(amt)}ی کافی نیست؛ لغو نیاز به بررسی دستی دارد"
                     )
         else:
             if uname:
@@ -2899,14 +2923,14 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
             log.exception("Order %s reversal stopped before applying changes", order_id)
             return False, f"لغو سفارش #{order_id} اعمال نشد؛ سفارش هنوز تاییدشده است و می‌توانید دوباره بررسی کنید"
         log.exception("Order %s needs reconciliation after a failed reversal", order_id)
-        return False, f"لغو سفارش #{order_id} ({amt:,} تومان) نیمه‌تمام ماند و نیاز به بررسی دستی دارد"
+        return False, f"لغو سفارش #{order_id} ({fmt_rial(amt)}) نیمه‌تمام ماند و نیاز به بررسی دستی دارد"
 
     if token and target_uid > 0:
         try:
             if pm in ("wallet", "wallet_miniapp", "reseller_wallet", "reseller_miniapp"):
-                refund_line = f"مبلغ <b>{amt:,} تومان</b> به کیف پول شما برگشت خورد.\n"
+                refund_line = f"مبلغ <b>{fmt_rial(amt)}</b> به کیف پول شما برگشت خورد.\n"
             elif otype == "topup":
-                refund_line = f"مبلغ شارژ <b>{amt:,} تومان</b> از کیف پول شما کسر شد.\n"
+                refund_line = f"مبلغ شارژ <b>{fmt_rial(amt)}</b> از کیف پول شما کسر شد.\n"
             elif direct_payment:
                 refund_line = "برای برگشت وجه پرداختی، با پشتیبانی در ارتباط باشید.\n"
             else:
@@ -2922,7 +2946,7 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
                 token,
                 target_uid,
                 f"با سلام و احترام،\n\n"
-                f"سفارش شماره <code>#{order_id}</code> (به مبلغ <b>{amt:,} تومان</b>) توسط مدیریت لغو گردید.\n"
+                f"سفارش شماره <code>#{order_id}</code> (به مبلغ <b>{fmt_rial(amt)}</b>) توسط مدیریت لغو گردید.\n"
                 f"{sub_line}"
                 f"{refund_line}"
                 "در صورت وجود هرگونه سوال یا مشکل، لطفاً با بخش پشتیبانی در ارتباط باشید.",
@@ -2933,14 +2957,14 @@ def revert_approved_order(env: dict[str, str], order_id: str, token: str = "", *
             pass
 
     if otype == "topup":
-        money_line = f"مبلغ شارژ {amt:,} تومان از کیف پول کاربر کسر شد."
+        money_line = f"مبلغ شارژ {fmt_rial(amt)} از کیف پول کاربر کسر شد."
     elif pm in ("wallet", "wallet_miniapp", "reseller_wallet", "reseller_miniapp"):
-        money_line = f"مبلغ {amt:,} تومان به کیف پول کاربر برگشت خورد."
+        money_line = f"مبلغ {fmt_rial(amt)} به کیف پول کاربر برگشت خورد."
     elif direct_payment:
-        money_line = (f"درآمد {amt:,} تومان از کیف فروش کسر شد؛ "
+        money_line = (f"درآمد {fmt_rial(amt)} از کیف فروش کسر شد؛ "
                       "وجه پرداختی کاربر به‌صورت خودکار برنمی‌گردد، برای برگشت به کارت/تتر با پشتیبانی هماهنگ کنید.")
     else:
-        money_line = f"مبلغ سفارش {amt:,} تومان بود."
+        money_line = f"مبلغ سفارش {fmt_rial(amt)} بود."
     if is_renewal and uname:
         sub_line = f"تمدید اشتراک {uname} لغو شد؛ {gb:,} گیگابایت و {months} ماه از اشتراک کم شد."
     elif otype not in ("topup", "trial") and uname:
@@ -2980,7 +3004,7 @@ def cancel_pending_order(env: dict[str, str], order_id: str, token: str = "", *,
         try:
             send_message(
                 token, owner_id,
-                f"🚫 سفارش <code>#{order_id}</code> (به مبلغ {amount:,} تومان) {why}.\n"
+                f"🚫 سفارش <code>#{order_id}</code> (به مبلغ {fmt_rial(amount)}) {why}.\n"
                 "در صورت سوال به پشتیبانی پیام بدهید.",
                 env=env, user_id=owner_id,
             )
@@ -3128,8 +3152,8 @@ def show_reseller_panel(token: str, chat_id: int, env: dict[str, str], user_id: 
         parent_u = env.get("PARENT_BOT_USERNAME", "")
         txt = (
             "💼 <b>پنل نمایندگی شما (ادمین این ربات)</b>\n\n"
-            f"💼 <b>کیف پول بالادستی (اعتبار خرید از بالادست):</b> <b>{up_bal:,} تومان</b> (تعرفه: {ppg:,} تومان/گیگابایت)\n"
-            f"💵 <b>کیف پول فروش (دریافتی از زیردست‌ها و مشتریان):</b> <b>{sales_bal:,} تومان</b>\n\n"
+            f"💼 <b>کیف پول بالادستی (اعتبار خرید از بالادست):</b> <b>{fmt_rial(up_bal)}</b> (تعرفه: {fmt_rial(ppg)}/گیگابایت)\n"
+            f"💵 <b>کیف پول فروش (دریافتی از زیردست‌ها و مشتریان):</b> <b>{fmt_rial(sales_bal)}</b>\n\n"
             "• وقتی زیردست‌ها خرید/تمدید کنند، هزینهٔ عمده از <b>کیف پول بالادستی</b> شما کسر می‌شود.\n"
             "• برای افزایش اعتبار بالادستی، در ربات بالادست شارژ کنید."
         )
@@ -3153,14 +3177,14 @@ def show_reseller_panel(token: str, chat_id: int, env: dict[str, str], user_id: 
         txt = (
             "💼 <b>درخواست پنل نمایندگی</b>\n\n"
             "شما هنوز نماینده نیستید. شرایط دریافت پنل نمایندگی:\n"
-            f"• تعرفهٔ ثابت نماینده: <b>{ppg:,} تومان</b> به ازای هر گیگ (بدون افزایش ماهانه)\n"
-            f"• حداقل شارژ/خرید اولیه: <b>{min_gb:,} گیگ</b> (معادل <b>{min_tmn:,} تومان</b>)\n"
-            f"• موجودی فعلی کیف پول شما: <b>{bal:,} تومان</b>\n\n"
+            f"• تعرفهٔ ثابت نماینده: <b>{fmt_rial(ppg)}</b> به ازای هر گیگ (بدون افزایش ماهانه)\n"
+            f"• حداقل شارژ/خرید اولیه: <b>{min_gb:,} گیگ</b> (معادل <b>{fmt_rial(min_tmn)}</b>)\n"
+            f"• موجودی فعلی کیف پول شما: <b>{fmt_rial(bal)}</b>\n\n"
             "پس از شارژ کیف پول یا برای بررسی مدیریت، دکمهٔ زیر را بزنید:"
         )
         kb = {
             "inline_keyboard": [
-                [{"text": f"➕ شارژ نمایندگی (حداقل {min_tmn:,} تومان)", "callback_data": "reseller_topup"}],
+                [{"text": f"➕ شارژ نمایندگی (حداقل {fmt_rial(min_tmn)})", "callback_data": "reseller_topup"}],
                 [{"text": "📩 ارسال درخواست نمایندگی به ادمین", "callback_data": "reseller_apply"}],
                 [{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}],
             ]
@@ -3178,8 +3202,8 @@ def show_reseller_panel(token: str, chat_id: int, env: dict[str, str], user_id: 
     cap_s = f"{max_acc} گیگ" if max_acc > 0 else "نامحدود"
     txt = (
         "💼 <b>پنل نمایندگی شما</b>\n\n"
-        f"💵 تعرفهٔ ثابت شما: <b>{ppg:,} تومان / گیگابایت</b>\n"
-        f"👛 موجودی کیف پول شما: <b>{bal:,} تومان</b> (معادل ~<b>{est_gb:,} گیگابایت</b>)\n"
+        f"💵 تعرفهٔ ثابت شما: <b>{fmt_rial(ppg)} / گیگابایت</b>\n"
+        f"👛 موجودی کیف پول شما: <b>{fmt_rial(bal)}</b> (معادل ~<b>{est_gb:,} گیگابایت</b>)\n"
         f"📦 سقف حجم هر اکانت: <b>{cap_s}</b>\n"
         f"📊 اکانت‌های ساخته‌شده توسط شما: <b>{int(rec.get('accounts_created', 0))}</b> اکانت | 📦 کل حجم فروخته‌شده: <b>{int(rec.get('total_gb_sold', 0)):,} گیگابایت</b>"
     )
@@ -3591,7 +3615,7 @@ def build_sales_report(start_ts: int, end_ts: int, title: str, admin_id: int) ->
         f"📊 <b>{title}</b>\n\n"
         f"👥 کاربران جدید در همین بازه: <b>{new_users}</b> نفر | 🎁 تست رایگان در همین بازه: <b>{trials}</b> مورد\n"
         f"🛒 خرید جدید در همین بازه: <b>{buys}</b> سفارش | 🔄 تمدید در همین بازه: <b>{renews}</b> سفارش | 👛 شارژ کیف‌پول در همین بازه: <b>{topups}</b> مورد\n"
-        f"💰 موجودی فعلی کیف پول‌ها: <b>{total_tmn:,} تومان</b>\n"
+        f"💰 موجودی فعلی کیف پول‌ها: <b>{fmt_rial(total_tmn)}</b>\n"
         f"این مبلغ، موجودی فعلی کیف پول فروش شما + کیف پول شخصی شماست؛ جمع فروش همین بازه نیست.\n"
         f"🪙 مبلغ پرداخت‌شده با تتر در همین بازه: <code>{round(total_usdt, 2)} USDT</code>"
     )
@@ -3627,7 +3651,7 @@ def send_subscription_price(token: str, chat_id: int, order_id: str, username: s
             token, chat_id,
             f"🧾 <b>مبلغ اشتراک</b> · سفارش <code>{html.escape(order_id)}</code>\n"
             f"🆔 <code>{html.escape(username)}</code>\n"
-            f"{duration_fee}💵 مبلغ بسته: <b>{total_toman:,} تومان</b>",
+            f"{duration_fee}💵 مبلغ بسته: <b>{fmt_rial(total_toman)}</b>",
         )
     except Exception:
         log.exception("Price message delivery failed for order %s", order_id)
@@ -3717,7 +3741,7 @@ def show_admin_wallet_user(token: str, chat_id: int, env: dict[str, str], target
     txt = (
         f"👛 <b>مدیریت کیف پول کاربر</b>\n\n"
         f"👤 کاربر: <code>{target_uid}</code> (@{html.escape(str(uname))})\n"
-        f"💵 موجودی فعلی: <b>{bal:,} تومان</b>\n\n"
+        f"💵 موجودی فعلی: <b>{fmt_rial(bal)}</b>\n\n"
         "یکی از گزینه‌های زیر را انتخاب کنید:"
     )
     kb = {
@@ -3959,8 +3983,8 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
     tenant = is_tenant_bot(env)
     if tenant:
         up_bal = get_upstream_balance(env)
-        up_s = f"{up_bal:,} تومان" if up_bal is not None else "-"
-        sales_s = f"{get_sales_wallet_balance(_safe_int(env.get('TENANT_OWNER_ID'), 0)):,} تومان"
+        up_s = f"{fmt_rial(up_bal)}" if up_bal is not None else "-"
+        sales_s = f"{fmt_rial(get_sales_wallet_balance(_safe_int(env.get('TENANT_OWNER_ID'), 0)))}"
         panel_stats_s = f"📦 اشتراک‌های ساخته‌شده در این ربات: <b>{bot_subs:,}</b> اشتراک | 💼 موجودی بالادستی شما: <b>{up_s}</b> | 💵 موجودی کیف فروش شما: <b>{sales_s}</b>"
     else:
         try:
@@ -3970,7 +3994,7 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
             panel_stats_s = f"📦 اشتراک‌های ساخته‌شده در این ربات: <b>{bot_subs:,}</b>"
     try:
         rate = get_usdt_toman_rate()
-        rate_s = f"{rate:,} تومان"
+        rate_s = f"{fmt_rial(rate)}"
     except Exception:
         rate_s = "خطا"
     trial_s = f"فعال ({cfg['trial_gb']}GB / {cfg['trial_hours']}h / هر {cfg['trial_cooldown_days']} روز)" if cfg.get("trial_enabled", True) else "غیرفعال"
@@ -3999,10 +4023,10 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
             f"👥 کل کاربران: <b>{d_users:,}</b> | 🎟 کدهای تخفیف: <b>{d_coupons}</b>\n"
             f"🌐 ساب‌های پنل: <b>{d_users + 120:,}</b> (فعال: <b>{d_active}</b>)\n"
             f"⏳ سفارش‌های در انتظار: <b>{d_pending}</b> | ✅ تاییدشده: <b>{d_approved:,}</b>\n"
-            f"💰 فروش کل: <b>{d_total:,} تومان</b>\n"
-            f"💵 نرخ لحظه‌ای تتر: <code>{d_rate:,} تومان</code>\n\n"
+            f"💰 فروش کل: <b>{fmt_rial(d_total)}</b>\n"
+            f"💵 نرخ لحظه‌ای تتر: <code>{fmt_rial(d_rate)}</code>\n\n"
             "⚙️ <b>تنظیمات فعلی (نمونه نمایشی):</b>\n"
-            f"• قیمت پایه هر گیگ: <code>{random.choice([12000, 15000, 18000]):,}</code> تومان\n"
+            f"• قیمت پایه هر گیگ: <code>{random.choice([12000, 15000, 18000]) * 10:,}</code> ریال\n"
             "• سود ماهانه زیر 100GB: <code>2.0٪</code> | 100GB+: <code>1.0٪</code>\n"
             "• تخفیف تمدید: <code>10٪</code> | کمپین همگانی: <code>5٪</code> | رفرال: <code>20٪</code>\n"
             "• تست رایگان: <code>فعال (1GB / 24h)</code> | قفل کانال: <code>غیرفعال (حالت تست)</code>\n"
@@ -4017,10 +4041,10 @@ def show_admin_panel(token: str, chat_id: int, env: dict[str, str], message_id: 
             f"👥 کل کاربران: <b>{len(users)}</b> | 🎟 کدهای تخفیف: <b>{len(coupons)}</b>\n"
             f"{panel_stats_s}\n"
             f"⏳ سفارش‌های در انتظار (الان): <b>{pending}</b> | ✅ سفارش‌های تاییدشده {appr_period}: <b>{approved_cnt}</b>\n"
-            f"💰 فروش کل {sales_period}: <b>{total_tmn:,} تومان</b>\n"
+            f"💰 فروش کل {sales_period}: <b>{fmt_rial(total_tmn)}</b>\n"
             f"💵 نرخ لحظه‌ای تتر: <code>{rate_s}</code>\n\n"
             "⚙️ <b>تنظیمات فعلی:</b>\n"
-            f"• قیمت پایه هر گیگ: <code>{int(cfg['base_price_per_gb']):,}</code> تومان\n"
+            f"• قیمت پایه هر گیگ: <code>{int(cfg['base_price_per_gb']) * 10:,}</code> ریال\n"
             f"• سود ماهانه زیر {cfg['bulk_threshold_gb']}GB: <code>{cfg['pct_under_threshold']}٪</code> | {cfg['bulk_threshold_gb']}GB+: <code>{cfg['pct_over_threshold']}٪</code>\n"
             f"• تخفیف تمدید: <code>{cfg['renew_discount_pct']}٪</code> | کمپین همگانی: <code>{cfg['global_discount_pct']}٪</code> | رفرال: <code>{cfg['referral_reward_pct']}٪</code>\n"
             f"• تست رایگان: <code>{trial_s}</code>\n"
@@ -4184,10 +4208,10 @@ def show_invoice(
         disc_lines.append(f"🎟 کد تخفیف <code>{html.escape(coupon_code)}</code>: <b>{p['coupon_pct']}٪</b>")
     disc_block = ""
     if disc_lines:
-        disc_block = "\n".join(disc_lines) + f"\n💸 جمع قبل از تخفیف: <s>{p['raw_total_toman']:,}</s> تومان\n"
+        disc_block = "\n".join(disc_lines) + f"\n💸 جمع قبل از تخفیف: <s>{p['raw_total_toman'] * 10:,}</s> ریال\n"
     prefix = "ren" if is_renew else "buy"
     duration_fee = "" if p["is_reseller_rate"] else (
-        f"📈 سود ماهانه (افزایش مدت): <b>{p['surcharge_pct']}٪</b> (هر گیگ: <code>{p['per_gb']:,}</code> تومان)\n"
+        f"📈 سود ماهانه (افزایش مدت): <b>{p['surcharge_pct']}٪</b> (هر گیگ: <code>{p['per_gb'] * 10:,}</code> ریال)\n"
     )
     txt = (
         f"{title}\n\n"
@@ -4200,16 +4224,16 @@ def show_invoice(
     if qty > 1:
         txt += (
             f"\nتعداد اشتراک: <b>{qty}</b>\n"
-            f"قیمت هر اشتراک: <b>{p['total_toman']:,} تومان</b>\n"
-            f"مبلغ قابل پرداخت: <b>{total:,} تومان</b>\n"
-            f"موجودی کیف پول: <b>{bal:,} تومان</b>\n"
+            f"قیمت هر اشتراک: <b>{fmt_rial(p['total_toman'])}</b>\n"
+            f"مبلغ قابل پرداخت: <b>{fmt_rial(total)}</b>\n"
+            f"موجودی کیف پول: <b>{fmt_rial(bal)}</b>\n"
         )
         if bal < total:
-            txt += f"کسری کیف پول: <b>{total - bal:,} تومان</b>\n"
+            txt += f"کسری کیف پول: <b>{fmt_rial(total - bal)}</b>\n"
         txt += "پرداخت گروهی از کیف پول انجام می‌شود."
     else:
         rate_line = (
-            f"💵 نرخ لحظه‌ای تتر: <code>{p['usdt_rate']:,}</code> تومان\n\n"
+            f"💵 نرخ لحظه‌ای تتر: <code>{p['usdt_rate'] * 10:,}</code> ریال\n\n"
             if p["usdt_rate"] else "💵 نرخ لحظه‌ای تتر در حال حاضر در دسترس نیست؛ پرداخت تتر فعلاً ممکن نیست.\n\n"
         )
         usdt_line = (
@@ -4218,13 +4242,13 @@ def show_invoice(
         )
         txt += (
             rate_line
-            + f"💳 <b>مبلغ قابل پرداخت (تومان):</b> <code>{total:,}</code> تومان\n"
+            + f"💳 <b>مبلغ قابل پرداخت (ریال):</b> <code>{total * 10:,}</code> ریال\n"
             + usdt_line
             + "روش پرداخت را انتخاب کنید:"
         )
     pay_rows = []
     if bal >= total:
-        pay_rows.append([{"text": f"👛 پرداخت آنی از کیف پول (موجودی: {bal:,} ت)", "callback_data": f"pay:wallet:{inv_id}", "style": "success"}])
+        pay_rows.append([{"text": f"👛 پرداخت آنی از کیف پول (موجودی: {fmt_rial(bal)})", "callback_data": f"pay:wallet:{inv_id}", "style": "success"}])
     elif qty > 1:
         pay_rows.append([{"text": "➕ شارژ کیف پول", "callback_data": "wallet_topup"}])
     if not is_renew:
@@ -4334,7 +4358,7 @@ def wallet_topup_message(amount: int, balance: int) -> str:
         "اعتبار کیف پول شما افزایش یافت. از اینکه ما را انتخاب کردید سپاسگزاریم.",
         "مبلغ شارژ در کیف پول شما ثبت شد. از همراهی شما قدردانی می‌کنیم.",
     ))
-    return f"{greeting}\nمبلغ شارژ {amount:,} تومان | موجودی فعلی {balance:,} تومان"
+    return f"{greeting}\nمبلغ شارژ {fmt_rial(amount)} | موجودی فعلی {fmt_rial(balance)}"
 
 
 def credit_delayed_usdt_renewal(token: str, env: dict[str, str], order_id: str) -> str:
@@ -4661,7 +4685,7 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
                     f"👤 کاربر: <code>{user_id}</code> (@{html.escape(username)})\n"
                     f"🆔 اکانت: <code>{html.escape(uname)}</code>\n"
                     f"{plan_line}"
-                    f"💵 مبلغ یکتای واریزی: <b>{p['total_toman']:,} تومان</b>"
+                    f"💵 مبلغ یکتای واریزی: <b>{fmt_rial(p['total_toman'])}</b>"
                 )
                 audit_kb = {
                     "inline_keyboard": [[
@@ -4723,7 +4747,7 @@ def handle_receipt_submission(token: str, env: dict[str, str], m: dict, st: dict
         f"👤 کاربر: <code>{user_id}</code> (@{html.escape(username)})\n"
         f"{plan_line}"
         f"💰 روش: {method_label}\n"
-        f"💵 مبلغ: <b>{p['total_toman']:,} تومان</b>" + (f" (<code>{p['usdt_amount']} USDT</code>)" if p.get("usdt_amount") else "") + f"{coupon_info}{auto_note}"
+        f"💵 مبلغ: <b>{fmt_rial(p['total_toman'])}</b>" + (f" (<code>{p['usdt_amount']} USDT</code>)" if p.get("usdt_amount") else "") + f"{coupon_info}{auto_note}"
     )
     kb = {
         "inline_keyboard": [
@@ -4799,7 +4823,7 @@ def show_receipt_requests(token: str, chat_id: int, user_id: int, page: int = 0,
                  "pay_method": quote["method"], "card_toman": quote.get("card_toman", 0)}
         user_states[user_id] = state
         if quote["method"] == "card":
-            amount = f"{quote['card_toman']:,} تومان"
+            amount = f"{fmt_rial(quote['card_toman'])}"
             instruction = "عکس رسید (مبلغ و کد پیگیری خوانا باشد) را در همین چت بفرستید."
         else:
             amount = f"{state['usdt_amount']:.6f} USDT"
@@ -4820,7 +4844,7 @@ def show_receipt_requests(token: str, chat_id: int, user_id: int, page: int = 0,
     page = max(0, min(page, (len(newest) - 1) // page_size))
     rows = []
     for key, quote in newest[page * page_size:(page + 1) * page_size]:
-        amount = (f"{quote['card_toman']:,} تومان" if quote["method"] == "card"
+        amount = (f"{fmt_rial(quote['card_toman'])}" if quote["method"] == "card"
                   else f"{quote['receipt_state']['usdt_amount']:.6f} USDT")
         rows.append([{"text": f"{amount} · #{key[-8:]}", "callback_data": f"receipt:pick:{key}"}])
     nav = []
@@ -4877,8 +4901,8 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 chat_id,
                 f"👛 <b>کیف پول‌های شما (نماینده)</b>\n"
                 f"🆔 آیدی عددی شما: <code>{user_id}</code>\n\n"
-                f"💼 <b>کیف پول بالادستی (خرید از بالادست):</b> <b>{up_bal:,} تومان</b>\n"
-                f"💵 <b>کیف پول فروش (واریزی زیردست‌ها و مشتریان):</b> <b>{sales_bal:,} تومان</b>\n\n"
+                f"💼 <b>کیف پول بالادستی (خرید از بالادست):</b> <b>{fmt_rial(up_bal)}</b>\n"
+                f"💵 <b>کیف پول فروش (واریزی زیردست‌ها و مشتریان):</b> <b>{fmt_rial(sales_bal)}</b>\n\n"
                 "• هنگام خرید/تمدید مشتریان و زیردست‌ها، هزینهٔ عمده از <b>کیف پول بالادستی</b> کسر می‌شود.\n"
                 "• مبلغی که زیردست‌ها واریز می‌کنند به <b>کیف پول فروش</b> شما اضافه می‌گردد.",
                 reply_markup={"inline_keyboard": rows},
@@ -4893,7 +4917,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
         extra_sales = ""
         if is_adm:
             sales_bal = get_sales_wallet_balance(user_id)
-            extra_sales = f"\n💵 کیف پول درآمد (فروش و شارژ دستی): <b>{sales_bal:,} تومان</b>"
+            extra_sales = f"\n💵 کیف پول درآمد (فروش و شارژ دستی): <b>{fmt_rial(sales_bal)}</b>"
             rows.append([{"text": "📜 گزارش تراکنش‌های درآمد", "callback_data": "sales_ledger"}])
         rows.append([{"text": "🏠 بازگشت به منوی اصلی", "callback_data": "home_back"}])
         kb = {"inline_keyboard": rows}
@@ -4902,7 +4926,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             chat_id,
             f"👛 <b>کیف پول شما</b>\n"
             f"🆔 آیدی عددی شما: <code>{user_id}</code>\n"
-            f"💰 موجودی فعلی: <b>{bal:,} تومان</b>{extra_sales}",
+            f"💰 موجودی فعلی: <b>{fmt_rial(bal)}</b>{extra_sales}",
             reply_markup=kb,
         )
         return
@@ -5295,11 +5319,12 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 min_gb = int(cfg.get("reseller_min_gb", 500))
                 ppg = int(cfg.get("reseller_price_per_gb", 5000))
                 min_amt = min_gb * ppg
-            if not clean.isdigit() or int(clean) < min_amt or int(clean) > 200000000:
-                send_message(token, chat_id, f"❌ مبلغ باید حداقل <b>{min_amt:,} تومان</b> باشد (مثلاً <code>{min_amt}</code>). دوباره بفرستید:", env=env, user_id=user_id)
+            # The user types Rial; the minimum/maximum are Toman internally.
+            if not clean.isdigit() or int(clean) < min_amt * 10 or int(clean) > 2000000000:
+                send_message(token, chat_id, f"❌ مبلغ باید حداقل <b>{fmt_rial(min_amt)}</b> باشد (مثلاً <code>{min_amt * 10}</code>). دوباره بفرستید:", env=env, user_id=user_id)
                 return
             user_states.pop(user_id, None)
-            amt = int(clean)
+            amt = rial_to_toman(clean)
             rate = get_usdt_toman_rate()
             usdt_amt = max(0.01, round(amt / rate, 2))
             card_lbl = "💳 شارژ کارت‌به‌کارت"
@@ -5312,7 +5337,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             send_message(
                 token,
                 chat_id,
-                f"👛 <b>فاکتور شارژ کیف پول</b>\n\n💵 مبلغ: <b>{amt:,} تومان</b> (<code>{usdt_amt} USDT</code>)\nروش پرداخت را انتخاب کنید:",
+                f"👛 <b>فاکتور شارژ کیف پول</b>\n\n💵 مبلغ: <b>{fmt_rial(amt)}</b> (<code>{usdt_amt} USDT</code>)\nروش پرداخت را انتخاب کنید:",
                 reply_markup=kb,
             )
             return
@@ -5320,15 +5345,15 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
         if step == "await_wallet_transfer":
             parts = t.split()
             if len(parts) != 2 or not parts[1].replace(",", "").isdigit():
-                send_message(token, chat_id, "❌ فرمت صحیح:\n<code>@username 50000</code> یا <code>123456789 50000</code>\nدوباره بفرستید:", env=env, user_id=user_id)
+                send_message(token, chat_id, "❌ فرمت صحیح:\n<code>@username 500000</code> یا <code>123456789 500000</code>\nدوباره بفرستید:", env=env, user_id=user_id)
                 return
             t_uid = resolve_tg_user_id(parts[0])
             if t_uid is None:
                 send_message(token, chat_id, "❌ کاربری با این آیدی یا @یوزرنیم در ربات پیدا نشد (طرف مقابل باید حداقل یک بار ربات را استارت زده باشد). دوباره بفرستید:", env=env, user_id=user_id)
                 return
-            amt = int(parts[1].replace(",", ""))
+            amt = rial_to_toman(parts[1].replace(",", ""))
             if t_uid == user_id or amt < 10000:
-                send_message(token, chat_id, "❌ مقصد نباید خودتان باشد و حداقل مبلغ انتقال <b>۱۰,۰۰۰ تومان</b> است. دوباره بفرستید:", env=env, user_id=user_id)
+                send_message(token, chat_id, "❌ مقصد نباید خودتان باشد و حداقل مبلغ انتقال <b>۱۰۰,۰۰۰ ریال</b> است. دوباره بفرستید:", env=env, user_id=user_id)
                 return
             try:
                 ok_bal, new_bal, rec_bal = transfer_wallet_balance(user_id, t_uid, amt)
@@ -5336,12 +5361,12 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 send_message(token, chat_id, f"❌ {e}\nدوباره بفرستید:", env=env, user_id=user_id)
                 return
             if not ok_bal:
-                send_message(token, chat_id, f"❌ موجودی کیف پول کافی نیست (موجودی: <b>{new_bal:,} تومان</b>). مبلغ دیگری بفرستید:", env=env, user_id=user_id)
+                send_message(token, chat_id, f"❌ موجودی کیف پول کافی نیست (موجودی: <b>{fmt_rial(new_bal)}</b>). مبلغ دیگری بفرستید:", env=env, user_id=user_id)
                 return
             user_states.pop(user_id, None)
-            send_message(token, chat_id, f"✅ مبلغ <b>{amt:,} تومان</b> به کاربر <code>{t_uid}</code> منتقل شد.\n👛 موجودی فعلی شما: <b>{new_bal:,} تومان</b>", env=env, user_id=user_id)
+            send_message(token, chat_id, f"✅ مبلغ <b>{fmt_rial(amt)}</b> به کاربر <code>{t_uid}</code> منتقل شد.\n👛 موجودی فعلی شما: <b>{fmt_rial(new_bal)}</b>", env=env, user_id=user_id)
             try:
-                send_message(token, t_uid, f"💸 مبلغ <b>{amt:,} تومان</b> از طرف کاربر <code>{user_id}</code> به کیف پول شما منتقل شد.\n👛 موجودی فعلی: <b>{rec_bal:,} تومان</b>", env=env, user_id=t_uid)
+                send_message(token, t_uid, f"💸 مبلغ <b>{fmt_rial(amt)}</b> از طرف کاربر <code>{user_id}</code> به کیف پول شما منتقل شد.\n👛 موجودی فعلی: <b>{fmt_rial(rec_bal)}</b>", env=env, user_id=t_uid)
             except Exception:
                 pass
             return
@@ -5439,16 +5464,16 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             t_uid = int(st["target_uid"])
             clean = t.replace(",", "").strip()
             try:
-                delta = int(clean)
+                delta = rial_to_toman(int(clean))
             except Exception:
-                send_message(token, chat_id, "❌ فقط یک عدد بفرستید (مثلاً <code>100000</code> یا <code>-50000</code>). دوباره بفرستید:", env=env, user_id=user_id)
+                send_message(token, chat_id, "❌ فقط یک عدد بفرستید (مثلاً <code>1000000</code> یا <code>-500000</code>). دوباره بفرستید:", env=env, user_id=user_id)
                 return
             ok, new_bal = adjust_admin_wallet(env, t_uid, delta, admin_uid=user_id, note="تغییر دستی مدیریت")
             if not ok:
                 send_message(token, chat_id, "❌ موجودی کاربر کافی نیست تا این مقدار کسر شود. عدد دیگری بفرستید:", env=env, user_id=user_id)
                 return
             user_states.pop(user_id, None)
-            send_message(token, chat_id, f"✅ موجودی کاربر <code>{t_uid}</code> به <b>{new_bal:,} تومان</b> تغییر یافت.", env=env, user_id=user_id)
+            send_message(token, chat_id, f"✅ موجودی کاربر <code>{t_uid}</code> به <b>{fmt_rial(new_bal)}</b> تغییر یافت.", env=env, user_id=user_id)
             if delta > 0:
                 try:
                     send_message(token, t_uid, wallet_topup_message(delta, new_bal), env=env, user_id=t_uid)
@@ -5473,7 +5498,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                     send_message(token, chat_id, "❌ موجودی کاربر کافی نیست تا این مقدار کسر شود. دوباره بفرستید:", env=env, user_id=user_id)
                     return
                 user_states.pop(user_id, None)
-                send_message(token, chat_id, f"✅ موجودی کاربر <code>{t_uid}</code> به <b>{new_bal:,} تومان</b> تغییر یافت.", env=env, user_id=user_id)
+                send_message(token, chat_id, f"✅ موجودی کاربر <code>{t_uid}</code> به <b>{fmt_rial(new_bal)}</b> تغییر یافت.", env=env, user_id=user_id)
                 if delta > 0:
                     try:
                         send_message(token, t_uid, wallet_topup_message(delta, new_bal), env=env, user_id=t_uid)
@@ -5588,7 +5613,7 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                 blk_s = f"⛔ مسدود ({max(1, (rem + 3599)//3600)} ساعت مانده)" if (blk and rem > 0) else ("⛔ مسدود دستی" if blk else "🟢 آزاد")
                 lines.append(
                     f"👤 تلگرام: <code>{target_uid}</code> (@{html.escape(str(u_rec.get('username') or '-'))})\n"
-                    f"👛 کیف پول: <b>{int(u_rec.get('balance_toman', 0)):,} تومان</b> | سفارش موفق: <b>{app_cnt}</b>\n"
+                    f"👛 کیف پول: <b>{fmt_rial(int(u_rec.get('balance_toman', 0)))}</b> | سفارش موفق: <b>{app_cnt}</b>\n"
                     f"🛡 وضعیت ربات: <b>{blk_s}</b>"
                 )
                 blk_btn_txt = "🔓 رفع مسدودیت ربات" if blk else "⛔ مسدود در ربات"
@@ -5668,21 +5693,21 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             cost = cnt * gb * ppg
             bal = get_wallet_balance(user_id)
             if bal < cost:
-                send_message(token, chat_id, f"❌ موجودی کیف پول کافی نیست.\nمبلغ: <b>{cost:,} تومان</b> | موجودی: <b>{bal:,} تومان</b>", env=env, user_id=user_id)
+                send_message(token, chat_id, f"❌ موجودی کیف پول کافی نیست.\nمبلغ: <b>{fmt_rial(cost)}</b> | موجودی: <b>{fmt_rial(bal)}</b>", env=env, user_id=user_id)
                 return
             brand = get_default_purchase_alias(user_id)
             inv_id = save_invoice({"res_bulk": True, "cnt": cnt, "gb": gb, "months": months,
                                    "cost": cost, "subscription_alias": brand})
             brand_line = f"\n• نام سرویس‌ها: <code>{html.escape(batch_purchase_alias(brand, 1, cnt))}</code> …" if brand else ""
-            kb = {"inline_keyboard": [[{"text": f"✅ تایید و ساخت {cnt} اکانت ({cost:,} ت)", "callback_data": f"res_do_bulk:{inv_id}"}]]}
+            kb = {"inline_keyboard": [[{"text": f"✅ تایید و ساخت {cnt} اکانت ({fmt_rial(cost)})", "callback_data": f"res_do_bulk:{inv_id}"}]]}
             send_message(
                 token,
                 chat_id,
                 f"📦 <b>پیش‌نمایش ساخت گروهی نماینده</b>\n\n"
                 f"• تعداد: <b>{cnt} اکانت</b>\n"
                 f"• هر اکانت: <b>{gb} گیگ / {months} ماه</b>\n"
-                f"• هزینهٔ کل ({ppg:,} ت/گیگ): <b>{cost:,} تومان</b>\n"
-                f"• موجودی فعلی: <b>{bal:,} تومان</b>{brand_line}",
+                f"• هزینهٔ کل ({fmt_rial(ppg)}/گیگ): <b>{fmt_rial(cost)}</b>\n"
+                f"• موجودی فعلی: <b>{fmt_rial(bal)}</b>{brand_line}",
                 reply_markup=kb,
             )
             return
@@ -5702,18 +5727,18 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
             cost = gb * ppg
             bal = get_wallet_balance(user_id)
             if bal < cost:
-                send_message(token, chat_id, f"❌ موجودی کیف پول کافی نیست.\nمبلغ: <b>{cost:,} تومان</b> | موجودی: <b>{bal:,} تومان</b>", env=env, user_id=user_id)
+                send_message(token, chat_id, f"❌ موجودی کیف پول کافی نیست.\nمبلغ: <b>{fmt_rial(cost)}</b> | موجودی: <b>{fmt_rial(bal)}</b>", env=env, user_id=user_id)
                 return
             inv_id = save_invoice({"res_single": True, "gb": gb, "months": months, "custom_u": custom_u, "cost": cost})
             u_label = custom_u if custom_u else "تولید خودکار"
-            kb = {"inline_keyboard": [[{"text": f"✅ پرداخت از کیف پول و ساخت ({cost:,} ت)", "callback_data": f"res_do_single:{inv_id}"}]]}
+            kb = {"inline_keyboard": [[{"text": f"✅ پرداخت از کیف پول و ساخت ({fmt_rial(cost)})", "callback_data": f"res_do_single:{inv_id}"}]]}
             send_message(
                 token,
                 chat_id,
                 f"🧾 <b>تایید ساخت اکانت نماینده</b>\n\n"
                 f"🆔 نام کاربری: <code>{html.escape(u_label)}</code>\n"
                 f"📦 حجم: <b>{gb} گیگ</b> | ⏳ مدت: <b>{months} ماه</b>\n"
-                f"💵 هزینه ({ppg:,} ت/گیگ): <b>{cost:,} تومان</b>",
+                f"💵 هزینه ({fmt_rial(ppg)}/گیگ): <b>{fmt_rial(cost)}</b>",
                 reply_markup=kb,
             )
             return
@@ -5769,6 +5794,9 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                     val = int(t.replace(",", "").strip())
                     if val <= 0:
                         raise ValueError("باید مثبت باشد")
+                    # Price-per-GB keys are typed in Rial, stored in Toman.
+                    if key in RIAL_SETTING_KEYS:
+                        val = rial_to_toman(val)
                 elif key == "reseller_max_gb_per_acc":
                     val = int(t.replace(",", "").strip())
                     if val < 0:
@@ -5795,7 +5823,8 @@ def handle_text(token: str, env: dict[str, str], m: dict) -> None:
                     if not val:
                         raise ValueError("نباید خالی باشد")
                 update_setting(env, key, val)
-                send_message(token, chat_id, f"✅ پارامتر <code>{key}</code> با موفقیت به <code>{html.escape(str(val))}</code> تغییر یافت.", env=env, user_id=user_id)
+                shown = fmt_rial(val) if key in RIAL_SETTING_KEYS else html.escape(str(val))
+                send_message(token, chat_id, f"✅ پارامتر <code>{key}</code> با موفقیت به <code>{shown}</code> تغییر یافت.", env=env, user_id=user_id)
                 show_admin_panel(token, chat_id, env)
             except Exception as e:
                 user_states[user_id] = st
@@ -5937,7 +5966,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 f"📊 <b>گزارش فروش امروز (حالت تست رندوم)</b>\n\n"
                 f"👥 کاربران جدید: <b>{random.randint(15, 65)}</b> | 🎁 تست رایگان: <b>{random.randint(10, 40)}</b>\n"
                 f"🛒 خرید جدید: <b>{random.randint(12, 48)}</b> | 🔄 تمدید: <b>{random.randint(8, 30)}</b>\n"
-                f"💰 جمع فروش امروز: <b>{random.randint(4, 25) * 1000000:,} تومان</b>",
+                f"💰 جمع فروش امروز: <b>{fmt_rial(random.randint(4, 25) * 1000000)}</b>",
                 env=env,
                 user_id=user_id,
             )
@@ -6097,8 +6126,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         send_message(
             token,
             chat_id,
-            f"💵 مبلغ شارژ اولیه نمایندگی را به تومان وارد کنید\n"
-            f"(حداقل <b>{min_tmn:,} تومان</b> معادل {min_gb:,} گیگ):",
+            f"💵 مبلغ شارژ اولیه نمایندگی را به ریال وارد کنید\n"
+            f"(حداقل <b>{fmt_rial(min_tmn)}</b> معادل {min_gb:,} گیگ):",
             env=env,
             user_id=user_id,
         )
@@ -6115,7 +6144,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 "answerCallbackQuery",
                 {
                     "callback_query_id": cb_id,
-                    "text": f"ابتدا باید حداقل {min_tmn:,} تومان ({min_gb} گیگ) کیف پول خود را شارژ کنید",
+                    "text": f"ابتدا باید حداقل {fmt_rial(min_tmn)} ({min_gb} گیگ) کیف پول خود را شارژ کنید",
                     "show_alert": True,
                 },
             )
@@ -6135,7 +6164,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     adm_id,
                     f"💼 <b>درخواست نمایندگی جدید</b>\n\n"
                     f"👤 کاربر: <code>{user_id}</code> (@{html.escape(uname_tg)})\n"
-                    f"👛 موجودی کیف پول: <b>{bal:,} تومان</b> (کف پیشنهادی: {min_tmn:,} ت)",
+                    f"👛 موجودی کیف پول: <b>{fmt_rial(bal)}</b> (کف پیشنهادی: {fmt_rial(min_tmn)})",
                     reply_markup=kb,
                 )
             except Exception:
@@ -6196,7 +6225,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         order_id = secrets.token_hex(4).upper()
         ok_bal, new_bal = adjust_wallet_balance(user_id, -cost, order_shares={order_id: cost})
         if not ok_bal:
-            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"موجودی کافی نیست (نیاز: {cost:,} ت)", "show_alert": True})
+            tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"موجودی کافی نیست (نیاز: {fmt_rial(cost)})", "show_alert": True})
             return
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "⏳ در حال تمدید..."})
         upstream_rates = []
@@ -6278,7 +6307,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             send_message(token, chat_id, f"❌ خطا در ساخت (مبلغ برگشت خورد): {html.escape(str(e))}", env=env, user_id=user_id)
         else:
             try:
-                edit_message(token, chat_id, msg_id, f"✅ اکانت <code>{html.escape(uname)}</code> ساخته شد (موجودی: <b>{new_bal:,} ت</b>).")
+                edit_message(token, chat_id, msg_id, f"✅ اکانت <code>{html.escape(uname)}</code> ساخته شد (موجودی: <b>{fmt_rial(new_bal)}</b>).")
                 send_qr_with_sub(token, chat_id, full_sub, f"🎉 <b>اکانت نماینده آماده است!</b>\n🆔 <code>{html.escape(uname)}</code>\n📦 {gb}GB / {months} ماه\n\n<code>{html.escape(full_sub)}</code>", env, user_id)
                 send_subscription_price(token, chat_id, order_id, uname, cost)
             except Exception:
@@ -6354,7 +6383,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             _, new_bal = adjust_wallet_balance(user_id, refund)
         if created_ok > 0:
             record_reseller_sale(user_id, created_ok * gb, count=created_ok)
-        send_message(token, chat_id, f"✅ <b>{created_ok} از {cnt} اکانت ساخته شد</b> (موجودی: <b>{new_bal:,} ت</b>)\n\n", env=env, user_id=user_id)
+        send_message(token, chat_id, f"✅ <b>{created_ok} از {cnt} اکانت ساخته شد</b> (موجودی: <b>{fmt_rial(new_bal)}</b>)\n\n", env=env, user_id=user_id)
         price = {"is_reseller_rate": True, "total_toman": unit_cost}
         for oid, uname, sub_url, alias in created_items:
             send_purchase_subscription(
@@ -6438,7 +6467,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": msg_del[:180], "show_alert": True})
             return
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "✅ حذف و برگشت وجه انجام شد"})
-        edit_message(token, chat_id, msg_id, f"✅ اکانت <code>{html.escape(un)}</code> حذف شد و مبلغ <b>{refund_amt:,} تومان</b> به کیف پول شما برگشت.\n👛 موجودی فعلی: <b>{new_bal:,} تومان</b>")
+        edit_message(token, chat_id, msg_id, f"✅ اکانت <code>{html.escape(un)}</code> حذف شد و مبلغ <b>{fmt_rial(refund_amt)}</b> به کیف پول شما برگشت.\n👛 موجودی فعلی: <b>{fmt_rial(new_bal)}</b>")
         return
 
     if data == "my_orders_history":
@@ -6460,7 +6489,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             plan_s = "شارژ کیف پول" if o.get("type") == "topup" else f"{int(o.get('gb') or 0)} گیگابایت / {fmt_order_duration(o.get('months'))}"
             account = o.get("panel_username")
             account_label = f" | نام کاربری اشتراک: <code>{html.escape(str(account))}</code>" if account else ""
-            lines.append(f"• <code>#{o.get('id')}</code> | {plan_s} | <b>{int(o.get('total_toman') or 0):,} تومان</b> | {st_lbl} | {dt}{account_label}")
+            lines.append(f"• <code>#{o.get('id')}</code> | {plan_s} | <b>{fmt_rial(int(o.get('total_toman') or 0))}</b> | {st_lbl} | {dt}{account_label}")
         send_message(token, chat_id, "🧾 <b>تاریخچه خرید و سفارش‌های شما (۱۵ مورد اخیر)</b>\n\n" + "\n".join(lines), env=env, user_id=user_id)
         return
 
@@ -6485,8 +6514,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         for e in reversed(entries[-15:]):
             dt_s = _fmt_jalali_dt(datetime.fromtimestamp(int(e["ts"]), timezone.utc) + timedelta(hours=3, minutes=30))
             d = int(e["delta"])
-            direction = f"واریز {d:,} تومان" if d > 0 else f"برداشت {abs(d):,} تومان"
-            lines.append(f"• <code>{dt_s}</code> | <b>{direction}</b> | موجودی بعد: <code>{int(e['balance']):,}</code> تومان | {html.escape(_clear_ledger_note(str(e.get('note', ''))))}")
+            direction = f"واریز {fmt_rial(d)}" if d > 0 else f"برداشت {fmt_rial(abs(d))}"
+            lines.append(f"• <code>{dt_s}</code> | <b>{direction}</b> | موجودی بعد: <code>{int(e['balance']) * 10:,}</code> ریال | {html.escape(_clear_ledger_note(str(e.get('note', ''))))}")
         send_message(token, chat_id, "\n".join(lines), env=env, user_id=user_id)
         return
 
@@ -6496,9 +6525,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         send_message(
             token,
             chat_id,
-            "💸 <b>@یوزرنیم</b> یا <b>آیدی عددی</b> مقصد را همراه با مبلغ (به تومان) بفرستید:\n"
-            "• <code>@username 50000</code>\n"
-            "• <code>123456789 50000</code>",
+            "💸 <b>@یوزرنیم</b> یا <b>آیدی عددی</b> مقصد را همراه با مبلغ (به ریال) بفرستید:\n"
+            "• <code>@username 500000</code>\n"
+            "• <code>123456789 500000</code>",
             env=env,
             user_id=user_id,
         )
@@ -6520,7 +6549,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
     if data == "wallet_topup":
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         user_states[user_id] = {"step": "await_topup_amount"}
-        send_message(token, chat_id, "💵 مبلغ شارژ کیف پول را به تومان وارد کنید (مثلاً <code>200000</code>):", env=env, user_id=user_id)
+        send_message(token, chat_id, "💵 مبلغ شارژ کیف پول را به ریال وارد کنید (مثلاً <code>2000000</code>):", env=env, user_id=user_id)
         return
 
     if data.startswith("topup_pay:"):
@@ -6560,7 +6589,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 "💳 <b>شارژ کیف پول (کارت‌به‌کارت — بررسی مدیریت)</b>\n\n"
                 f"شماره کارت: <code>{html.escape(str(cfg['card_number']))}</code>\n"
                 f"به نام: <b>{html.escape(str(cfg['card_owner']))}</b>\n"
-                f"مبلغ دقیق و یکتا: <code>{card_amt:,}</code> تومان\n"
+                f"مبلغ دقیق و یکتا: <code>{card_amt * 10:,}</code> ریال\n"
                 f"شمارهٔ فاکتور: <code>#{payment_ref[-8:]}</code>\n"
                 "<i>(عدد رندوم برای شناسایی خودکار واریز شما اضافه شده است)</i>\n\n"
                 f"{instant_note}"
@@ -6850,7 +6879,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 adjust_wallet_balance(user_id, p["total_toman"])
                 send_message(token, chat_id, f"❌ خطا در ساخت اشتراک (مبلغ به کیف پول برگشت خورد): {html.escape(str(e))}", env=env, user_id=user_id)
                 return
-            edit_message(token, chat_id, msg_id, f"✅ پرداخت از کیف پول انجام شد (موجودی باقیمانده: <b>{new_bal:,} تومان</b>). اشتراک <code>{html.escape(uname)}</code> ارسال شد.")
+            edit_message(token, chat_id, msg_id, f"✅ پرداخت از کیف پول انجام شد (موجودی باقیمانده: <b>{fmt_rial(new_bal)}</b>). اشتراک <code>{html.escape(uname)}</code> ارسال شد.")
             return
         cfg = get_settings(env)
         if method == "card" and str(cfg["card_number"]).strip("0") == "":
@@ -6886,7 +6915,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 "💳 <b>پرداخت کارت‌به‌کارت (فعال‌سازی آنی و خودکار)</b>\n\n"
                 f"شماره کارت: <code>{html.escape(str(cfg['card_number']))}</code>\n"
                 f"به نام: <b>{html.escape(str(cfg['card_owner']))}</b>\n"
-                f"مبلغ دقیق و یکتا: <code>{card_amt:,}</code> تومان\n"
+                f"مبلغ دقیق و یکتا: <code>{card_amt * 10:,}</code> ریال\n"
                 f"شمارهٔ فاکتور: <code>#{payment_ref[-8:]}</code>\n"
                 "<i>(عدد رندوم برای شناسایی خودکار واریز شما اضافه شده است)</i>\n\n"
                 f"{instant_note}"
@@ -6897,7 +6926,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 f"آدرس ولت BEP20:\n<code>{html.escape(str(cfg['usdt_bep20']))}</code>\n\n"
                 f"مبلغ دقیق: <code>{usdt_amt:.2f}</code> USDT\n"
                 "<i>(در صورت واریز کمتر یا بیشتر، به پشتیبانی پیام بدهید)</i>\n"
-                f"(معادل {p['total_toman']:,} تومان با نرخ {p['usdt_rate']:,})\n\n"
+                f"(معادل {fmt_rial(p['total_toman'])} با نرخ {p['usdt_rate']:,})\n\n"
                 "⚡ پس از انتقال، <b>فقط هش تراکنش (0x...) یا لینک تراکنش</b> را بفرستید تا بلافاصله تایید شود:"
             )
         edit_message(token, chat_id, msg_id, txt, reply_markup={"inline_keyboard": [[
@@ -6915,9 +6944,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             label = f"@{html.escape(row['username'].lstrip('@'))} ({row['user_id']})" if row["username"] else row["user_id"]
             mode = "اختصاصی (ربات اختصاصی دارد)" if row["dedicated"] else "عادی (بدون ربات اختصاصی)"
             line = (f"{'↳ ' * row['depth']}<b>{label}</b> ({mode}) | "
-                    f"فروش مستقیم این نماینده در ربات اصلی: {row['total_toman']:,} تومان | {row['approved_count']} سفارش تاییدشده")
+                    f"فروش مستقیم این نماینده در ربات اصلی: {fmt_rial(row['total_toman'])} | {row['approved_count']} سفارش تاییدشده")
             if row["dedicated"]:
-                line += (f" | فروش ربات اختصاصی زیرمجموعهٔ این نماینده: {row['branch_total_toman']:,} تومان | "
+                line += (f" | فروش ربات اختصاصی زیرمجموعهٔ این نماینده: {fmt_rial(row['branch_total_toman'])} | "
                          f"{row['branch_approved_count']} سفارش تاییدشده")
             lines.append(line)
         if not lines:
@@ -6950,7 +6979,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                            if reason.startswith("بررسی دستی:") else f"وضعیت: {html.escape(reason)}")
             tx_line = f"\nشناسه پرداخت: <code>{html.escape(row['tx_hash'])}</code>" if row["tx_hash"] else ""
             send_message(token, chat_id,
-                         f"🧾 <code>#{html.escape(row['id'])}</code> | {_type_labels.get(str(row.get('type') or ''), 'سفارش')} | کاربر {row['user_id']} | {row['total_toman']:,} تومان\n"
+                         f"🧾 <code>#{html.escape(row['id'])}</code> | {_type_labels.get(str(row.get('type') or ''), 'سفارش')} | کاربر {row['user_id']} | {fmt_rial(row['total_toman'])}\n"
                          f"روش پرداخت: {_pay_labels.get(str(row.get('pay_method') or ''), str(row.get('pay_method') or '-'))} | تاریخ ثبت سفارش: {row['time_text']}\n"
                          f"{reason_line}{tx_line}")
         return
@@ -7063,7 +7092,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         for uid_i, rec in recent:
             un = rec.get("username") or str(uid_i)
             bal_i = int(rec.get("balance_toman") or 0)
-            kb_rows.append([{"text": f"👤 @{un} ({bal_i:,} ت)", "callback_data": f"adm_w_pick:{uid_i}"}])
+            kb_rows.append([{"text": f"👤 @{un} ({fmt_rial(bal_i)})", "callback_data": f"adm_w_pick:{uid_i}"}])
         kb_rows.append([{"text": "✏️ وارد کردن آیدی یا @یوزرنیم", "callback_data": "adm_w_search"}])
         kb_rows.append([{"text": "🔙 بازگشت به پنل", "callback_data": "adm_refresh"}])
         edit_message(token, chat_id, msg_id, "👛 <b>شارژ/تغییر دستی کیف پول</b>\n\nکاربر مورد نظر را انتخاب کنید:", reply_markup={"inline_keyboard": kb_rows})
@@ -7156,12 +7185,12 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         status = "فعال" if record.get("active") else "غیرفعال"
         lines = [
             f"💼 <b>{title}{uid}</b> | {status}",
-            f"\n<b>حساب مالی این نماینده</b>\nموجودی کیف پول این نماینده: {balance:,} تومان\nمجموع شارژهای تاییدشدهٔ کیف پول این نماینده: {stats['topup_toman']:,} تومان",
-            f"مجموع هزینهٔ خرید اشتراک توسط این نماینده: {stats['total_spent_toman']:,} تومان\nتعرفهٔ این نماینده: {int(rate):,} تومان به ازای هر گیگابایت",
+            f"\n<b>حساب مالی این نماینده</b>\nموجودی کیف پول این نماینده: {fmt_rial(balance)}\nمجموع شارژهای تاییدشدهٔ کیف پول این نماینده: {fmt_rial(stats['topup_toman'])}",
+            f"مجموع هزینهٔ خرید اشتراک توسط این نماینده: {fmt_rial(stats['total_spent_toman'])}\nتعرفهٔ این نماینده: {fmt_rial(int(rate))} به ازای هر گیگابایت",
             f"\n<b>کاربران و اشتراک‌ها</b>\nاشتراک‌های ساخته‌شده توسط این نماینده: {stats['accounts_created']:,} اشتراک\nکاربران تعلیق‌شده توسط مدیریت: {suspended:,} کاربر",
         ]
         if record.get("sub_bot_username"):
-            lines.append(f"ربات اختصاصی این نماینده: @{html.escape(record['sub_bot_username'])}\nکاربران ربات اختصاصی: {stats['sub_bot_users_count']:,} کاربر\nفروش ربات اختصاصی (سفارش‌های تاییدشدهٔ مشتریان آن ربات): {stats['sub_bot_sales_toman']:,} تومان")
+            lines.append(f"ربات اختصاصی این نماینده: @{html.escape(record['sub_bot_username'])}\nکاربران ربات اختصاصی: {stats['sub_bot_users_count']:,} کاربر\nفروش ربات اختصاصی (سفارش‌های تاییدشدهٔ مشتریان آن ربات): {fmt_rial(stats['sub_bot_sales_toman'])}")
         rows = [
             [{"text": "⛔ غیرفعال‌سازی کاربران", "callback_data": f"adm_rst_ask:{uid}"}],
             [{"text": "✅ فعال‌سازی کاربران", "callback_data": f"adm_rst_on:{uid}"}],
@@ -7224,7 +7253,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                 tg_api(token, "editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id, "reply_markup": {"inline_keyboard": []}})
             except Exception:
                 pass
-            send_message(token, chat_id, f"✅ کاربر <code>{t_uid}</code> به عنوان نماینده فعال شد (تعرفه: {get_reseller_price_per_gb(t_uid, env):,} تومان به ازای هر گیگابایت).")
+            send_message(token, chat_id, f"✅ کاربر <code>{t_uid}</code> به عنوان نماینده فعال شد (تعرفه: {fmt_rial(get_reseller_price_per_gb(t_uid, env))} به ازای هر گیگابایت).")
             try:
                 send_message(token, t_uid, "🎉 <b>درخواست نمایندگی شما تایید شد!</b>\nاز دکمهٔ <b>💼 پنل نمایندگی</b> در منو استفاده کنید.", env=env, user_id=t_uid)
             except Exception:
@@ -7286,7 +7315,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     tg_api(token, "editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id, "reply_markup": {"inline_keyboard": []}})
                 except Exception:
                     pass
-                send_message(token, chat_id, f"✅ واریز سفارش <code>#{order_id}</code> (مبلغ <code>{order['total_toman']:,}</code> تومان) تایید نهایی شد.")
+                send_message(token, chat_id, f"✅ واریز سفارش <code>#{order_id}</code> (مبلغ <code>{order['total_toman'] * 10:,}</code> ریال) تایید نهایی شد.")
                 try:
                     send_message(token, int(order["user_id"]), f"✅ رسید سفارش <code>#{order_id}</code> به تأیید نهایی مدیریت رسید.")
                 except Exception:
@@ -7309,7 +7338,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     return
                 if done:
                     tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": f"رسید رد شد؛ شارژ #{order_id} لغو شد. کاربر مسدود نشد."})
-                    send_message(token, int(target_uid), f"رسید شارژ #{order_id} به مبلغ {int(order['total_toman'] or 0):,} تومان تأیید نشد. اعتبار آن از کیف پول شما کسر شد و رسیدهای بعدی کارت‌به‌کارت نیاز به تأیید دستی دارند.")
+                    send_message(token, int(target_uid), f"رسید شارژ #{order_id} به مبلغ {fmt_rial(int(order['total_toman'] or 0))} تأیید نشد. اعتبار آن از کیف پول شما کسر شد و رسیدهای بعدی کارت‌به‌کارت نیاز به تأیید دستی دارند.")
                 else:
                     tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": message[:180], "show_alert": True})
                 return
@@ -7342,8 +7371,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     disabled_cnt += 1
                 except Exception:
                     pass
-            action_note = (f"مبلغ شارژ {int(order['total_toman'] or 0):,} تومان از کیف پول کاربر کسر شد "
-                           f"(موجودی بعد: {rem_b:,} تومان)؛ اشتراک‌های غیرفعال‌شده: {disabled_cnt} اشتراک")
+            action_note = (f"مبلغ شارژ {fmt_rial(int(order['total_toman'] or 0))} از کیف پول کاربر کسر شد "
+                           f"(موجودی بعد: {fmt_rial(rem_b)})؛ اشتراک‌های غیرفعال‌شده: {disabled_cnt} اشتراک")
         elif order.get("panel_username"):
             if rev_owner and str(target_uid) != str(rev_owner) and order.get("pay_method") in ("card", "usdt", "card_miniapp", "usdt_miniapp"):
                 add_sales_wallet_balance(rev_owner, -int(order.get("total_toman") or 0), note=f"کسر فیش جعلی #{order_id}", exclude_order_id=order_id)
@@ -7358,7 +7387,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             tg_api(token, "editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id, "reply_markup": {"inline_keyboard": []}})
         except Exception:
             pass
-        send_message(token, chat_id, f"🚫 رسید سفارش <code>#{order_id}</code> به مبلغ {int(order.get('total_toman') or 0):,} تومان رد شد.\n• {action_note}\n• رسیدهای بعدی کارت‌به‌کارت کاربر <code>{target_uid}</code> نیاز به تأیید دستی دارند.")
+        send_message(token, chat_id, f"🚫 رسید سفارش <code>#{order_id}</code> به مبلغ {fmt_rial(int(order.get('total_toman') or 0))} رد شد.\n• {action_note}\n• رسیدهای بعدی کارت‌به‌کارت کاربر <code>{target_uid}</code> نیاز به تأیید دستی دارند.")
         try:
             send_message(token, target_uid, f"🚫 سفارش <code>#{order_id}</code> به دلیل تأیید نشدن واریز لغو شد. رسیدهای بعدی کارت‌به‌کارت شما پس از بررسی مدیریت تأیید می‌شوند.")
         except Exception:
@@ -7448,7 +7477,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         t_uid = int(data.split(":", 1)[1])
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
         user_states[user_id] = {"step": "await_admin_wallet_amt", "target_uid": t_uid}
-        send_message(token, chat_id, f"✏️ مبلغ تغییر کیف پول برای <code>{t_uid}</code> را بفرستید:\n(مثلاً <code>100000</code> برای افزایش یا <code>-50000</code> برای کسر)", env=env, user_id=user_id)
+        send_message(token, chat_id, f"✏️ مبلغ تغییر کیف پول برای <code>{t_uid}</code> را بفرستید:\n(مثلاً <code>1000000</code> برای افزایش یا <code>-500000</code> برای کسر)", env=env, user_id=user_id)
         return
 
     if data.startswith("adm_w_do:") or data.startswith("adm_w_zero:"):
@@ -7649,7 +7678,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id, "text": "این بخش در ربات نماینده قفل است", "show_alert": True})
             return
         labels = {
-            "base_price_per_gb": "قیمت پایه هر گیگ (به تومان، مثلاً 15000)",
+            "base_price_per_gb": "قیمت پایه هر گیگ (به ریال، مثلاً 150000)",
             "bulk_threshold_gb": "آستانه حجم عمده (به گیگ، مثلاً 100)",
             "pct_under_threshold": "درصد سود ماهانه زیر آستانه (مثلاً 2)",
             "pct_over_threshold": "درصد سود ماهانه بالای آستانه (مثلاً 1)",
@@ -7670,7 +7699,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             "panel_user": "نام کاربری ادمین پنل",
             "panel_pass": "رمز عبور ادمین پنل",
             "group_id": "آیدی عددی گروه در پنل PasarGuard که کاربران جدید عضو آن می‌شوند (در پنل‌های تک‌گروهه همان 1 است)",
-            "reseller_price_per_gb": "قیمت هر گیگ برای نماینده به تومان (مثلاً 5000)",
+            "reseller_price_per_gb": "قیمت هر گیگ برای نماینده به ریال (مثلاً 50000)",
             "reseller_min_gb": "حداقل گیگ شرط دریافت نمایندگی (مثلاً 500)",
             "gb_options_user": "بسته‌های حجم کاربر (ربات مادر) را با کاما جدا کنید (مثلاً: 20,30,50,100,200)",
             "gb_options_reseller": "بسته‌های حجم نماینده عادی را با کاما جدا کنید (مثلاً: 10,20,50,100)",
@@ -7686,9 +7715,10 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             "notice_banner": "متن بنر اطلاعیه بالای داشبورد مینی‌اپ (برای مخفی‌کردن، عبارت - یا خالی بفرستید)",
         }
         cur_val = get_settings(env).get(key, "-")
+        cur_shown = fmt_rial(cur_val) if key in RIAL_SETTING_KEYS and isinstance(cur_val, (int, float)) else html.escape(str(cur_val))
         user_states[user_id] = {"step": "await_admin_setting", "key": key}
         tg_api(token, "answerCallbackQuery", {"callback_query_id": cb_id})
-        send_message(token, chat_id, f"✏️ مقدار جدید برای <b>{labels.get(key, key)}</b> را بفرستید:\n\n📌 مقدار فعلی: <code>{html.escape(str(cur_val))}</code>", env=env, user_id=user_id)
+        send_message(token, chat_id, f"✏️ مقدار جدید برای <b>{labels.get(key, key)}</b> را بفرستید:\n\n📌 مقدار فعلی: <code>{cur_shown}</code>", env=env, user_id=user_id)
         return
 
     if data.startswith("adm_ok:") or data.startswith("adm_no:") or data.startswith("adm_cancel:"):
@@ -7727,8 +7757,8 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     tg_api(token, "editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id, "reply_markup": {"inline_keyboard": []}})
                 except Exception:
                     pass
-                send_message(token, chat_id, f"❌ سفارش <code>#{order_id}</code> (به مبلغ {int(order.get('total_toman') or 0):,} تومان) رد شد؛ هیچ اشتراکی برای آن ساخته نشد.")
-                send_message(token, order["user_id"], f"❌ سفارش <code>#{order_id}</code> (به مبلغ {int(order.get('total_toman') or 0):,} تومان) توسط مدیریت رد شد؛ اشتراکی برای آن ساخته نشد. در صورت نیاز با پشتیبانی تماس بگیرید.", env=env, user_id=order["user_id"])
+                send_message(token, chat_id, f"❌ سفارش <code>#{order_id}</code> (به مبلغ {fmt_rial(int(order.get('total_toman') or 0))}) رد شد؛ هیچ اشتراکی برای آن ساخته نشد.")
+                send_message(token, order["user_id"], f"❌ سفارش <code>#{order_id}</code> (به مبلغ {fmt_rial(int(order.get('total_toman') or 0))}) توسط مدیریت رد شد؛ اشتراکی برای آن ساخته نشد. در صورت نیاز با پشتیبانی تماس بگیرید.", env=env, user_id=order["user_id"])
                 return
             order["status"] = "processing"
             save_json(ORDERS_PATH, orders)
@@ -7741,9 +7771,9 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
             except Exception:
                 pass
             if order.get("type") == "topup":
-                send_message(token, chat_id, f"✅ شارژ کیف پول <code>#{order_id}</code> (به مبلغ {int(order.get('total_toman') or 0):,} تومان) تایید شد و به کیف پول مشتری اضافه شد.")
+                send_message(token, chat_id, f"✅ شارژ کیف پول <code>#{order_id}</code> (به مبلغ {fmt_rial(int(order.get('total_toman') or 0))}) تایید شد و به کیف پول مشتری اضافه شد.")
             else:
-                send_message(token, chat_id, f"✅ سفارش <code>#{order_id}</code> (به مبلغ {int(order.get('total_toman') or 0):,} تومان) تایید شد و اشتراک <code>{html.escape(uname)}</code> برای مشتری ارسال گردید.")
+                send_message(token, chat_id, f"✅ سفارش <code>#{order_id}</code> (به مبلغ {fmt_rial(int(order.get('total_toman') or 0))}) تایید شد و اشتراک <code>{html.escape(uname)}</code> برای مشتری ارسال گردید.")
         except Exception as e:
             with orders_lock:
                 orders = load_json(ORDERS_PATH)
@@ -7752,7 +7782,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
                     return
                 orders[order_id]["status"] = "pending"
                 save_json(ORDERS_PATH, orders)
-            send_message(token, chat_id, f"❌ خطا در ساخت اشتراک سفارش <code>#{order_id}</code> (به مبلغ {int(order.get('total_toman') or 0):,} تومان): {html.escape(str(e))} سفارش به وضعیت «در انتظار» برگشت.")
+            send_message(token, chat_id, f"❌ خطا در ساخت اشتراک سفارش <code>#{order_id}</code> (به مبلغ {fmt_rial(int(order.get('total_toman') or 0))}): {html.escape(str(e))} سفارش به وضعیت «در انتظار» برگشت.")
 
 
 def expiry_reminder_loop(token: str, env: dict[str, str]) -> None:
@@ -8036,7 +8066,7 @@ def retry_rejected_topups(token: str, env: dict[str, str]) -> None:
             log.exception("Automatic retry failed for top-up rejection %s", oid)
             continue
         try:
-            send_message(token, uid, f"رسید شارژ #{oid} به مبلغ {int(order.get('total_toman') or 0):,} تومان تأیید نشد. اعتبار آن از کیف پول شما کسر شد و رسیدهای بعدی کارت‌به‌کارت نیاز به تأیید دستی دارند.")
+            send_message(token, uid, f"رسید شارژ #{oid} به مبلغ {fmt_rial(int(order.get('total_toman') or 0))} تأیید نشد. اعتبار آن از کیف پول شما کسر شد و رسیدهای بعدی کارت‌به‌کارت نیاز به تأیید دستی دارند.")
         except Exception:
             log.exception("Could not notify customer of rejected top-up %s", oid)
 
@@ -8116,7 +8146,7 @@ def backup_and_report_loop(token: str, env: dict[str, str]) -> None:
                                 adm_id,
                                 f"⏰ <b>یادآوری سفارش معوق #{oid}</b>\n\n"
                                 f"⏳ حدود <b>{age_min} دقیقه</b> است در انتظار بررسی مانده!\n"
-                                f"👤 کاربر: <code>{o['user_id']}</code> | مبلغ: <b>{int(o.get('total_toman', 0)):,} تومان</b>",
+                                f"👤 کاربر: <code>{o['user_id']}</code> | مبلغ: <b>{fmt_rial(int(o.get('total_toman', 0)))}</b>",
                                 reply_markup=kb,
                             )
                         except Exception:

@@ -365,8 +365,36 @@ check('S4 secret fields tell the admin an empty value keeps the stored secret',
   'the ADMIN_HELP lines under the two secret fields must say an empty value keeps the stored secret');
 check('S8 top-up ceiling is an admin setting in the form',
   html.includes('id="adm_topup_max_toman"')
-  && html.includes('سقف شارژ کیف پول (تومان)')
+  && html.includes('سقف شارژ کیف پول (ریال)')
   && html.includes("'max_pending_orders','topup_max_toman','pending_alert_minutes'"));
+
+// --- Rial: every price the user sees is in Rial (1 Toman = 10 Rial) --------
+// Internal storage stays in Toman; only the display unit changed.
+check('no Toman anywhere in the MiniApp page', !html.includes('تومان') && !html.includes('تومانی'), 'a price label still says تومان');
+check('fmtRial helper exists and converts Toman to Rial',
+  html.includes('const fmtRial = t =>') && html.includes('* 10).toLocaleString()} ریال') && html.includes('const fmtRialFa = t =>'),
+  'fmtRial/fmtRialFa must multiply by 10 and label ریال');
+check('top-up pills are Rial amounts (1M / 2.5M / 5M)',
+  html.includes('data-amt="1000000"') && html.includes('data-amt="2500000"') && html.includes('data-amt="5000000"')
+  && html.includes('>۱ میلیون<') && html.includes('>۲٫۵ میلیون<') && html.includes('>۵ میلیون<')
+  && html.includes('value="2,500,000"'),
+  'the top-up pills and default input must be Rial');
+check('top-up sends Toman to the API (Rial input divided by 10)',
+  html.includes("amount: Math.round(amt / 10)") && html.includes('if (amt < 100000)'),
+  'refreshTopupInfo/submitTopup must divide the Rial input by 10 and enforce the 100,000 Rial minimum');
+check('copy buttons copy the Rial amount, not the Toman one',
+  html.includes("copyText('${state.exactToman * 10}')") && html.includes("copyText('${topupExactToman * 10}')"),
+  'pasting the Toman number into the bank app would transfer 10x too little');
+check('transfer sends Toman to the API (Rial input divided by 10)',
+  html.includes('amount: Math.round(amount / 10)') && html.includes('placeholder="حداقل 100,000"'),
+  'doTransfer must divide the Rial input by 10');
+check('admin money settings are shown in Rial and saved back as Toman',
+  html.includes("? Number(s[k] || 0) * 10 : s[k]")
+  && html.includes('? Math.round(parseNumInput(el) / 10) : el.value'),
+  'the admin form must multiply money keys by 10 on fill and divide by 10 on save');
+check('admin wallet adjust sends Toman (Rial input divided by 10)',
+  html.includes('Math.round(parseNumInput(document.getElementById(\'admWalDelta\')) / 10)'),
+  'admWalletAdjust must divide the Rial delta by 10');
 
 // --- 11. Guided "شروع کنید" wizard (MiniApp only) ----------------------
 // One question at a time; the customer only taps a choice. The wizard

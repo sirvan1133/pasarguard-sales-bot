@@ -1692,9 +1692,9 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     except Exception:
                         pass
                 if delta > 0:
-                    msg = f"✅ {delta:,} تومان به کیف پول کاربر {t_uid} اضافه شد؛ موجودی بعد: {new_b:,} تومان"
+                    msg = f"✅ {bot.fmt_rial(delta)} به کیف پول کاربر {t_uid} اضافه شد؛ موجودی بعد: {bot.fmt_rial(new_b)}"
                 else:
-                    msg = f"✅ {abs(delta):,} تومان از کیف پول کاربر {t_uid} کسر شد؛ موجودی بعد: {new_b:,} تومان"
+                    msg = f"✅ {bot.fmt_rial(abs(delta))} از کیف پول کاربر {t_uid} کسر شد؛ موجودی بعد: {bot.fmt_rial(new_b)}"
                 return self._send_json(200, {"message": msg})
             if path == "/vpnapp/api/admin/broadcast":
                 msg_txt = str(body.get("text") or "").strip()[:3500]
@@ -1938,7 +1938,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     bot.send_message(
                         token,
                         t_uid,
-                        f"🎉 <b>پنل نمایندگی برای شما فعال شد!</b>\n💵 تعرفهٔ هر گیگ شما: <b>{eff_ppg:,} تومان</b>\nاز دکمهٔ <b>💼 پنل نمایندگی</b> در منو استفاده کنید.",
+                        f"🎉 <b>پنل نمایندگی برای شما فعال شد!</b>\n💵 تعرفهٔ هر گیگ شما: <b>{bot.fmt_rial(eff_ppg)}</b>\nاز دکمهٔ <b>💼 پنل نمایندگی</b> در منو استفاده کنید.",
                         env=env,
                         user_id=t_uid,
                     )
@@ -2022,7 +2022,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             min_gb = bot._safe_int(cfg.get("reseller_min_gb"), 500)
             min_tmn = min_gb * bot._safe_int(cfg.get("reseller_price_per_gb"), 5000)
             if bal < min_tmn:
-                return self._send_json(400, {"error": f"ابتدا باید حداقل {min_tmn:,} تومان ({min_gb} گیگ) کیف پول خود را شارژ کنید"})
+                return self._send_json(400, {"error": f"ابتدا باید حداقل {bot.fmt_rial(min_tmn)} ({min_gb} گیگ) کیف پول خود را شارژ کنید"})
             uname_tg = u.get("username") or "-"
             kb = {
                 "inline_keyboard": [[
@@ -2032,7 +2032,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             }
             for adm_id in bot.get_admin_ids(env):
                 try:
-                    bot.send_message(token, adm_id, f"💼 <b>درخواست پنل نمایندگی (از مینی‌اپ)</b>\n\n👤 کاربر: <code>{uid}</code> (@{html.escape(uname_tg)})\n👛 موجودی: <b>{bal:,} تومان</b>", reply_markup=kb)
+                    bot.send_message(token, adm_id, f"💼 <b>درخواست پنل نمایندگی (از مینی‌اپ)</b>\n\n👤 کاربر: <code>{uid}</code> (@{html.escape(uname_tg)})\n👛 موجودی: <b>{bot.fmt_rial(bal)}</b>", reply_markup=kb)
                 except Exception:
                     pass
             return self._send_json(200, {"message": "✅ درخواست نمایندگی شما برای مدیریت ارسال شد"})
@@ -2518,12 +2518,12 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             else:
                 amount = int(body.get("amount") or 0)
                 if amount < 10000:
-                    return self._send_json(400, {"error": "حداقل شارژ ۱۰٬۰۰۰ تومان است"})
+                    return self._send_json(400, {"error": "حداقل شارژ ۱۰۰٬۰۰۰ ریال است"})
                 # S8: a top-up ceiling (admin-settable, default 10,000,000 T)
                 # so a fat-fingered or abusive amount is refused up front.
                 max_topup = bot._safe_int(bot.get_settings(env).get("topup_max_toman"), 10_000_000)
                 if amount > max_topup:
-                    return self._send_json(400, {"error": f"حداکثر شارژ {max_topup:,} تومان است"})
+                    return self._send_json(400, {"error": f"حداکثر شارژ {bot.fmt_rial(max_topup)} است"})
                 rate = _safe_usdt_rate() if method == "usdt" else 0
                 if method == "usdt" and rate is None:
                     return self._send_json(503, {"error": "نرخ لحظه‌ای تتر در دسترس نیست؛ لطفاً دقایقی دیگر تلاش کنید"})
@@ -2729,7 +2729,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         bot.finish_coupon(coupon, uid, oid, used=False)
                         bot.credit_delayed_usdt_renewal(token, env, oid)
                         return self._send_json(200, {"ok": True, "auto_approved": True, "order_id": oid,
-                                                     "message": f"{e} معادل تومانی پرداخت به کیف پول اضافه شد."})
+                                                     "message": f"{e} معادل ریالی پرداخت به کیف پول اضافه شد."})
                     except bot.FreshRenewalNeedsReview as e:
                         with bot.orders_lock:
                             orders = bot.load_json(bot.ORDERS_PATH)
@@ -2811,7 +2811,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                     f"👤 کاربر: <code>{uid}</code> (@{html.escape(u.get('username') or '-')})\n"
                     f"🆔 اکانت: <code>{html.escape(uname)}</code>\n"
                     f"📦 پلن: <b>{gb} گیگ / {months} ماه</b>\n"
-                    f"💵 مبلغ یکتای واریزی: <b>{p['total_toman']:,} تومان</b>"
+                    f"💵 مبلغ یکتای واریزی: <b>{bot.fmt_rial(p['total_toman'])}</b>"
                 )
                 if note:
                     audit_cap += f"\n\n📝 کد/توضیح:\n<code>{html.escape(note)}</code>"
@@ -2869,7 +2869,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 f"👤 کاربر: <code>{uid}</code> (@{html.escape(u.get('username') or '-')})\n"
                 f"📦 پلن: <b>{gb} گیگ / {months} ماه</b>\n"
                 f"💰 روش: {m_lbl}\n"
-                f"💵 مبلغ: <b>{p['total_toman']:,} تومان</b> (<code>{p['usdt_amount']} USDT</code>)"
+                f"💵 مبلغ: <b>{bot.fmt_rial(p['total_toman'])}</b> (<code>{p['usdt_amount']} USDT</code>)"
             )
             if note:
                 cap += f"\n\n📝 پیام/کد پیگیری:\n<code>{html.escape(note[:120])}</code>"
@@ -2975,7 +2975,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             target_id = int(body.get("target_id") or 0)
             amt = int(body.get("amount") or 0)
             if target_id <= 0 or target_id == uid or amt < 10000:
-                return self._send_json(400, {"error": "آیدی یا مبلغ نامعتبر است (حداقل ۱۰,۰۰۰ تومان)"})
+                return self._send_json(400, {"error": "آیدی یا مبلغ نامعتبر است (حداقل ۱۰۰,۰۰۰ ریال)"})
             try:
                 ok, new_bal, _ = bot.transfer_wallet_balance(uid, target_id, amt)
             except ValueError as e:
@@ -2984,10 +2984,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             if not ok:
                 return self._send_json(400, {"error": "موجودی کافی نیست"})
             try:
-                bot.send_message(token, target_id, f"💸 مبلغ <b>{amt:,} تومان</b> از کاربر <code>{uid}</code> به کیف پول شما واریز شد.")
+                bot.send_message(token, target_id, f"💸 مبلغ <b>{bot.fmt_rial(amt)}</b> از کاربر <code>{uid}</code> به کیف پول شما واریز شد.")
             except Exception:
                 pass
-            return self._send_json(200, {"message": f"{amt:,} تومان منتقل شد", "balance": new_bal})
+            return self._send_json(200, {"message": f"{bot.fmt_rial(amt)} منتقل شد", "balance": new_bal})
 
         if path == "/vpnapp/api/topup_submit":
             import base64, re
@@ -2997,7 +2997,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             # submitted).
             max_topup = bot._safe_int(bot.get_settings(env).get("topup_max_toman"), 10_000_000)
             if amt > max_topup:
-                return self._send_json(400, {"error": f"حداکثر شارژ {max_topup:,} تومان است"})
+                return self._send_json(400, {"error": f"حداکثر شارژ {bot.fmt_rial(max_topup)} است"})
             method = str(body.get("method") or "card")
             if method not in ("card", "usdt"):
                 return self._send_json(400, {"error": "روش پرداخت نامعتبر است"})
@@ -3091,7 +3091,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 bot.save_json(bot.ORDERS_PATH, orders)
             if instant_topup:
                 bot.fulfill_approved_order(token, env, oid, topup_order)
-            cap = f"👛 <b>درخواست شارژ کیف پول #{oid}</b>\n👤 کاربر: <code>{uid}</code>\n💵 مبلغ: <b>{pay_tmn:,} تومان</b>" + (f"\n📝 کد/توضیح: <code>{html.escape(note[:120])}</code>" if note else "")
+            cap = f"👛 <b>درخواست شارژ کیف پول #{oid}</b>\n👤 کاربر: <code>{uid}</code>\n💵 مبلغ: <b>{bot.fmt_rial(pay_tmn)}</b>" + (f"\n📝 کد/توضیح: <code>{html.escape(note[:120])}</code>" if note else "")
             kb = {"inline_keyboard": [[{"text": "✅ تایید و شارژ", "callback_data": f"adm_ok:{oid}"}, {"text": "❌ رد", "callback_data": f"adm_no:{oid}"}]]}
             if instant_topup:
                 cap = "⚡ شارژ فوری ثبت شد. رسید را بررسی کنید.\n" + cap
