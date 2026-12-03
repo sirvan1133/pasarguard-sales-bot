@@ -144,6 +144,14 @@ check("demo ticket creation is simulated, not executed",
       st == 200 and "نمایشی" in str(r.get("message") or ""), f"{st} {r}")
 tickets = bot.load_json(TMP / "tickets.json")
 check("no real ticket was created", tickets == {}, str(tickets))
+st, r = post("/vpnapp/api/auto_renew", {"username": "demo_999", "enabled": True})
+check("demo auto_renew echoes enabled=true so the toggle flips",
+      st == 200 and r.get("enabled") is True, f"{st} {r}")
+st, r = post("/vpnapp/api/auto_renew", {"username": "demo_999", "enabled": False})
+check("demo auto_renew echoes enabled=false so the toggle flips back",
+      st == 200 and r.get("enabled") is False, f"{st} {r}")
+check("demo auto_renew wrote nothing real",
+      bot.load_json(TMP / "auto_renew.json") == {}, str(bot.load_json(TMP / "auto_renew.json")))
 server.shutdown()
 
 # --- dead subscription must not look active ---

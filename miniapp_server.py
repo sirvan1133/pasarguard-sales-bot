@@ -1133,6 +1133,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                             "used_gb": round(random.uniform(6.5, 38.0), 2),
                             "status": "active",
                             "expire_text": "2027-01-15",
+                            "auto_renew": False,
                         }
                     ],
                     "tickets": [],
@@ -2129,11 +2130,18 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             return self._send_json(404, {"error": "Not found"})
 
         if is_demo and path in ("/vpnapp/api/payment_quote", "/vpnapp/api/buy_wallet", "/vpnapp/api/buy_traffic_wallet", "/vpnapp/api/submit_receipt", "/vpnapp/api/trial", "/vpnapp/api/transfer", "/vpnapp/api/topup_submit",
-                               "/vpnapp/api/create_order", "/vpnapp/api/sub_revoke", "/vpnapp/api/auto_renew",
+                               "/vpnapp/api/create_order", "/vpnapp/api/sub_revoke",
                                "/vpnapp/api/subscription_alias", "/vpnapp/api/default_purchase_alias",
                                "/vpnapp/api/tickets", "/vpnapp/api/tickets/reply",
                                "/vpnapp/api/tickets/close", "/vpnapp/api/tickets/reopen"):
             return self._send_json(200, {"ok": True, "message": "🧪 این عملیات در حالت تست و نمایشی شبیه‌سازی شد (تغییری در سرور واقعی ثبت نشد)."})
+
+        if is_demo and path == "/vpnapp/api/auto_renew":
+            # Demo only: echo the requested state back. The frontend reads
+            # res.enabled to flip the toggle; a bare {"ok": True} made it
+            # always render "غیرفعال", so the tick never visibly flipped.
+            return self._send_json(200, {"ok": True, "enabled": bool(body.get("enabled")),
+                                         "message": "🧪 این عملیات در حالت تست و نمایشی شبیه‌سازی شد (تغییری در سرور واقعی ثبت نشد)."})
 
         if is_demo and path in ("/vpnapp/api/reseller_apply", "/vpnapp/api/reseller_sub_delete"):
             return self._send_json(200, {"ok": True, "message": "🧪 این عملیات در حالت تست و نمایشی شبیه‌سازی شد (تغییری در سرور واقعی ثبت نشد)."})
