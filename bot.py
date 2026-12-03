@@ -10060,7 +10060,7 @@ def main() -> None:
             tg_api(
                 token,
                 "setChatMenuButton",
-                {"menu_button": {"type": "web_app", "text": "🚀 پنل کاربری", "web_app": {"url": miniapp_url}}},
+                {"menu_button": {"type": "web_app", "text": "🚀 MiniApp", "web_app": {"url": miniapp_url}}},
                 timeout=10,
             )
         except Exception as e:
