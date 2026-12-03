@@ -365,8 +365,8 @@ check('date and time are separate coloured boxes',
 
 // --- S4/S8: admin settings form ---
 check('S4 secret fields tell the admin an empty value keeps the stored secret',
-  html.includes('backup_bot_token: "توکن ربات تلگرامی که بکاپ‌ها را دریافت می‌کند. برای تغییر، توکن جدید وارد کن؛ خالی بگذار تا مقدار فعلی حفظ شود."')
-  && html.includes('panel_pass: "رمز ادمین پنل. برای تغییر وارد کن؛ خالی بگذار تا رمز فعلی حفظ شود."'),
+  html.includes('backup_bot_token: "توکن ربات بکاپ؛ خالی بگذار تا حفظ شود."')
+  && html.includes('panel_pass: "رمز ادمین پنل؛ خالی بگذار تا حفظ شود."'),
   'the ADMIN_HELP lines under the two secret fields must say an empty value keeps the stored secret');
 check('S8 top-up ceiling is an admin setting in the form',
   html.includes('id="adm_topup_max_toman"')
@@ -477,7 +477,7 @@ check('admin settings form has the three per-group package lists, no global list
     html.includes('function renderAdminHelp()') && html.includes("div.className = 'adm-help'")
     && html.includes("contains('seg-group')") && html.includes('.adm-help {'),
     'renderAdminHelp must place a .adm-help div after each input (after the .seg-group for segmented controls)');
-  check('help lines are short and carry an example',
+  check('help lines are short one-liners',
     helpKeys.every(k => {
       const line = helpBlock[1].match(new RegExp('^\\s+' + k + ': "([^"]+)"', 'm'));
       return line && line[1].length > 15 && line[1].length < 220;
