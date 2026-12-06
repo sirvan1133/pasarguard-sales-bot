@@ -4256,6 +4256,154 @@ def send_qr_with_sub(token: str, chat_id: int, sub_url: str, caption: str, env: 
         tmp_path.unlink(missing_ok=True)
 
 
+def fa_num(value) -> str:
+    """Persian-digit number for display (12.5 -> ۱۲٫۵, 50.0 -> ۵۰)."""
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return "۰"
+    text = f"{num:.2f}".rstrip("0").rstrip(".")
+    return text.translate(str.maketrans("0123456789.", "۰۱۲۳۴۵۶۷۸۹٫"))
+
+
+def sub_import_rows(env: dict[str, str], sub_url: str) -> list:
+    """The four one-tap app-import buttons for a subscription link."""
+    miniapp_base = (env.get("MINIAPP_URL") or "").strip().rstrip("/")
+    if not (sub_url.startswith(("http://", "https://")) and miniapp_base.startswith(("http://", "https://"))):
+        return []
+    go_base = f"{miniapp_base}/go"
+    enc_u = urllib.parse.quote(sub_url, safe="")
+    return [
+        [{"text": "🚀 افزودن به Hiddify", "url": f"{go_base}?app=hiddify&url={enc_u}"}],
+        [{"text": "📲 افزودن به v2rayNG", "url": f"{go_base}?app=v2rayng&url={enc_u}"}],
+        [{"text": "🍏 افزودن به Streisand", "url": f"{go_base}?app=streisand&url={enc_u}"}],
+        [{"text": "📦 افزودن به V2Box", "url": f"{go_base}?app=v2box&url={enc_u}"}],
+    ]
+
+
+def build_sub_share_result(env: dict[str, str], user_id: int, uname: str) -> dict | None:
+    """Inline result that sends a subscription exactly like the chat does:
+    the QR photo, every detail in the caption (link in monospace <code>),
+    and the app-import buttons. Only a user who already has this sub in
+    their list (an approved order carrying it) or an admin may send it."""
+    miniapp_base = (env.get("MINIAPP_URL") or "").strip().rstrip("/")
+    if not miniapp_base.startswith(("http://", "https://")):
+        return None
+    if is_demo_mode(env):
+        if not uname.startswith("demo_"):
+            return None
+        sub_url = "https://demo-sub.example.com/sub/demo12345"
+        caption = (
+            f"🆔 <code>{html.escape(uname)}</code> (۵۰GB / ۱ ماه)\n"
+            "📊 وضعیت: فعال\n"
+            "📦 مصرف: ۱۲٫۵ از ۵۰ گیگابایت\n"
+            "📊 باقی‌مانده: ۳۷٫۵ گیگابایت\n"
+            "⏳ انقضا: 1405-10-26 (۳۰ روز باقی‌مانده)\n\n"
+            f"🔗 لینک اشتراک:\n<code>{html.escape(sub_url)}</code>"
+        )
+    else:
+        orders = load_json(ORDERS_PATH)
+        mine = [o for o in orders.values()
+                if o.get("status") == "approved" and o.get("panel_username") == uname
+                and str(o.get("user_id")) == str(user_id)]
+        if not mine and user_id not in get_admin_ids(env):
+            return None
+        latest = latest_approved_order_for_sub(uname, user_id) or latest_approved_order_for_sub(uname)
+        if latest is None:
+            return None
+        is_tr = latest.get("type") == "trial" or (not latest.get("type") and str(uname).startswith("trial"))
+        alias = subscription_display_names(user_id, orders).get(uname) or ""
+        limit_gb = float(latest.get("gb") or 0)
+        used_gb = 0.0
+        status = "active"
+        expire_text = "نامشخص"
+        rem_days = None
+        sub_url = str(latest.get("sub_url") or "")
+        try:
+            pu = panel_request(env, f"/api/user/{urllib.parse.quote(uname, safe='')}")
+            used_gb = round((pu.get("used_traffic") or 0) / (1024 ** 3), 2)
+            lim_b = int(pu.get("data_limit") or 0)
+            limit_gb = round(lim_b / (1024 ** 3), 2) if lim_b > 0 else 0.0
+            status = str(pu.get("status") or "active")
+            exp = pu.get("expire")
+            if exp:
+                if isinstance(exp, (int, float)):
+                    expire_text = _fmt_jalali_dt(
+                        datetime.fromtimestamp(int(exp), timezone.utc) + timedelta(hours=3, minutes=30))
+                    rem_days = max(0, (int(exp) - int(time.time()) + 86399) // 86400)
+                else:
+                    expire_text = str(exp)[:10]
+            else:
+                expire_text = "نامحدود"
+            sub_url = str(pu.get("subscription_url") or sub_url)
+        except Exception:
+            pass
+        sub_url = normalize_sub_url(env, sub_url, is_trial=is_tr)
+        if not sub_url:
+            return None
+        months = latest.get("months")
+        if months:
+            dur = f"{fa_num(months)} ماه" if float(months).is_integer() else f"{fa_num(round(float(months) * 30))} روز"
+        else:
+            dur = ""
+        pkg_parts = []
+        if limit_gb > 0:
+            pkg_parts.append(f"{fa_num(limit_gb)}GB")
+        if dur:
+            pkg_parts.append(dur)
+        pkg = f" ({' / '.join(pkg_parts)})" if pkg_parts else ""
+        labels = {"active": "فعال", "disabled": "غیرفعال", "expired": "منقضی",
+                  "limited": "اتمام حجم", "on_hold": "در انتظار فعال‌سازی"}
+        rem_gb = round(max(0.0, limit_gb - used_gb), 2)
+        lines = []
+        if alias:
+            lines.append(f"🏷 {html.escape(alias)}")
+        lines.append(f"🆔 <code>{html.escape(uname)}</code>{pkg}")
+        lines.append(f"📊 وضعیت: {labels.get(status, status)}")
+        lines.append(f"📦 مصرف: {fa_num(used_gb)} از {fa_num(limit_gb) if limit_gb > 0 else '∞'} گیگابایت")
+        lines.append(f"📊 باقی‌مانده: {fa_num(rem_gb) + ' گیگابایت' if limit_gb > 0 else 'نامحدود'}")
+        lines.append(f"⏳ انقضا: {expire_text}" + (f" ({fa_num(rem_days)} روز باقی‌مانده)" if rem_days is not None else ""))
+        caption = "\n".join(lines) + f"\n\n🔗 لینک اشتراک:\n<code>{html.escape(sub_url)}</code>"
+    qr_url = f"{miniapp_base}/api/qr?text={urllib.parse.quote(sub_url, safe='')}"
+    result = {
+        "type": "photo",
+        "id": f"sub:{uname}"[:64],
+        "photo_url": qr_url,
+        "thumbnail_url": qr_url,
+        "caption": caption,
+        "parse_mode": "HTML",
+    }
+    rows = sub_import_rows(env, sub_url)
+    if rows:
+        result["reply_markup"] = {"inline_keyboard": rows}
+    return result
+
+
+def handle_inline_query(token: str, env: dict[str, str], iq: dict) -> None:
+    """Answer the MiniApp's share switch: query "sub:<username>" returns the
+    QR photo + full-info caption for that subscription (owner/admin only)."""
+    results = []
+    try:
+        query = str(iq.get("query") or "").strip()
+        user_id = int((iq.get("from") or {}).get("id") or 0)
+        if query.startswith("sub:") and user_id:
+            result = build_sub_share_result(env, user_id, query[4:].strip())
+            if result:
+                results = [result]
+    except Exception:
+        log.exception("inline share query failed")
+        results = []
+    try:
+        tg_api(token, "answerInlineQuery", {
+            "inline_query_id": iq.get("id"),
+            "results": results,
+            "cache_time": 0,
+            "is_personal": True,
+        }, timeout=10)
+    except Exception:
+        log.exception("answerInlineQuery failed")
+
+
 def send_subscription_price(token: str, chat_id: int, order_id: str, username: str,
                             total_toman: int, duration_fee: str = "") -> None:
     try:
@@ -10012,6 +10160,10 @@ def handle_update(token: str, env: dict[str, str], upd: dict, offset: int) -> No
         # updates already arrive via the default getUpdates set (no
         # allowed_updates is passed); they were just ignored until now.
         handle_my_chat_member(token, env, upd["my_chat_member"])
+    elif "inline_query" in upd:
+        # MiniApp "send subscription" share (switchInlineQuery). Inline
+        # mode must be enabled for the bot in BotFather for these to arrive.
+        handle_inline_query(token, env, upd["inline_query"])
 
 
 def main() -> None:

@@ -975,9 +975,9 @@ check('openQr builds the full share text (package, status, usage, expiry, link)'
   openQrSrc.includes('📊 وضعیت:') && openQrSrc.includes('⏳ انقضا:') && openQrSrc.includes('sub.months'),
   'openQr does not build the full share text');
 const shareSrc = extract(html, 'function shareQrSubscription(', '\n    function closeQr', false);
-check('share sends the full info text with the sub link',
-  shareSrc.includes('text: qrInfoText') && shareSrc.includes('t.me/share/url'),
-  'share does not send the full info text');
+check('share sends the sub via inline mode (QR photo + full caption, like the chat)',
+  shareSrc.includes("switchInlineQuery('sub:' + qrSubUsername") && shareSrc.includes('t.me/share/url'),
+  'share does not use inline mode');
 
 wizardFlow.then(() => {
   console.log(`\n${pass} passed, ${fail} failed`);

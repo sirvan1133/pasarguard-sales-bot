@@ -2416,5 +2416,54 @@ bot.send_message = _parity_orig_send
 bot.edit_message = _parity_orig_edit
 bot.tg_api = _parity_orig_tg
 
+# --- Inline share: send a sub like the chat (QR photo + full caption) -------
+_share_orders = bot.load_json(bot.ORDERS_PATH)
+_share_orders["SHARE1"] = {
+    "id": "SHARE1", "user_id": 3001, "status": "approved", "type": "buy",
+    "panel_username": "share_sub", "gb": 50, "months": 1,
+    "sub_url": "https://panel.example/sub/abc", "created_at": int(time.time()),
+    "total_toman": 750000,
+}
+bot.save_json(bot.ORDERS_PATH, _share_orders)
+_share_env = {"ADMIN_IDS": "111", "MINIAPP_URL": "https://drhomes.ir/vpnapp/"}
+_share_calls = []
+_share_orig_tg = bot.tg_api
+_share_orig_panel = bot.panel_request
+bot.tg_api = lambda token, method, payload=None, timeout=35: _share_calls.append((method, payload or {})) or {"ok": True}
+bot.panel_request = lambda env, path, method="GET", payload=None: {
+    "status": "active",
+    "used_traffic": int(12.5 * 1024 ** 3),
+    "data_limit": 50 * 1024 ** 3,
+    "expire": int(time.time()) + 24 * 86400,
+    "subscription_url": "https://panel.example/sub/abc",
+}
+bot.handle_inline_query("tok", _share_env, {"id": "iq1", "query": "sub:share_sub", "from": {"id": 3001}})
+_share_res = _share_calls[-1][1].get("results") or []
+check("inline share: owner gets the QR photo result",
+      _share_calls[-1][0] == "answerInlineQuery" and len(_share_res) == 1
+      and _share_res[0].get("type") == "photo"
+      and _share_res[0].get("photo_url", "").startswith("https://drhomes.ir/vpnapp/api/qr?text="),
+      str(_share_calls[-1]))
+_share_cap = _share_res[0].get("caption", "") if _share_res else ""
+check("inline share: caption has every detail and the link in monospace",
+      "<code>https://panel.example/sub/abc</code>" in _share_cap
+      and "۵۰GB / ۱ ماه" in _share_cap and "وضعیت: فعال" in _share_cap
+      and "باقی‌مانده: ۳۷٫۵ گیگابایت" in _share_cap and "روز باقی‌مانده" in _share_cap,
+      _share_cap)
+check("inline share: app-import buttons ride along",
+      len((_share_res[0].get("reply_markup") or {}).get("inline_keyboard") or []) == 4,
+      str(_share_res))
+bot.handle_inline_query("tok", _share_env, {"id": "iq2", "query": "sub:share_sub", "from": {"id": 3002}})
+check("inline share: a stranger gets no result",
+      (_share_calls[-1][1].get("results") or []) == [], str(_share_calls[-1]))
+bot.handle_inline_query("tok", _share_env, {"id": "iq3", "query": "hello", "from": {"id": 3001}})
+check("inline share: an unrelated query gets no result",
+      (_share_calls[-1][1].get("results") or []) == [], str(_share_calls[-1]))
+bot.handle_inline_query("tok", _share_env, {"id": "iq4", "query": "sub:share_sub", "from": {"id": 111}})
+check("inline share: an admin can send any sub",
+      len(_share_calls[-1][1].get("results") or []) == 1, str(_share_calls[-1]))
+bot.tg_api = _share_orig_tg
+bot.panel_request = _share_orig_panel
+
 print(f"\n{len(FAILED)} failed" if FAILED else "\nALL SERVER-FIX TESTS PASSED")
 sys.exit(1 if FAILED else 0)

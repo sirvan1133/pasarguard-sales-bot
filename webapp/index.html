@@ -685,7 +685,7 @@
       </div>
       <div class="btn-row" style="margin-top:10px">
         <button class="btn btn-sm" style="flex:1" onclick="copyQrFullInfo()">📋 کپی اطلاعات کامل</button>
-        <button class="btn btn-sm" style="flex:1" onclick="shareQrSubscription()">📤 اشتراک‌گذاری</button>
+        <button class="btn btn-sm" style="flex:1" onclick="shareQrSubscription()">📤 ارسال اشتراک</button>
       </div>
       <div class="btn-row" style="margin-top:10px">
         <button class="btn btn-primary" onclick="closeQr()">بستن</button>
@@ -2766,6 +2766,7 @@
     }
 
     let qrSubName = '';
+    let qrSubUsername = '';
     let qrInfoText = '';
     let qrShareText = '';
     function openQr(index) {
@@ -2773,6 +2774,7 @@
       const url = sub?.sub_url;
       if (!url) return;
       qrSubName = sub.alias || sub.username || '';
+      qrSubUsername = sub.username || '';
       const labels = { active: 'فعال', disabled: 'غیرفعال', expired: 'منقضی', limited: 'اتمام حجم', on_hold: 'در انتظار فعال‌سازی' };
       const format = value => Number(value).toLocaleString('fa-IR');
       const remaining = sub.rem_gb ?? Math.max(0, Number(sub.limit_gb) - Number(sub.used_gb || 0));
@@ -2807,11 +2809,17 @@
     function copyQrSubName() { if (qrSubName) copyText(qrSubName); }
     function copyQrFullInfo() { if (qrShareText) copyText(qrShareText); }
     function shareQrSubscription() {
+      // Send the sub exactly like the chat does — QR photo, every detail in
+      // the caption with the link in monospace, app-import buttons — via the
+      // bot's inline mode: pick a chat, tap the result, it sends as you.
+      if (tg?.switchInlineQuery && qrSubUsername) {
+        tg.switchInlineQuery('sub:' + qrSubUsername, ['users', 'groups', 'channels']);
+        return;
+      }
       const url = document.getElementById('qrSubUrl').textContent;
       if (!url) return;
       const shareUrl = 'https://t.me/share/url?' + new URLSearchParams({ url, text: qrInfoText });
-      if (tg?.openTelegramLink) tg.openTelegramLink(shareUrl);
-      else window.open(shareUrl, '_blank', 'noopener,noreferrer');
+      window.open(shareUrl, '_blank', 'noopener,noreferrer');
     }
     function closeQr() { document.getElementById('qrModal').classList.remove('show'); }
     function importSub(app, url) {

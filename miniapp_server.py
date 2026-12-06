@@ -1062,7 +1062,10 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/vpnapp/api/qr":
-            if not _check_rate_limit(f"qr:{self._client_ip()}", limit=10, window_seconds=60):
+            # Public QR image: shown in the MiniApp modal and fetched by
+            # Telegram as the photo of an inline-shared subscription, so
+            # the per-IP budget must cover bursts of shares too.
+            if not _check_rate_limit(f"qr:{self._client_ip()}", limit=30, window_seconds=60):
                 self._send_json(429, {"error": "درخواست بیش از حد؛ لطفاً یک دقیقه دیگر تلاش کنید"})
                 return
             qs = urllib.parse.parse_qs(parsed.query)
@@ -1073,7 +1076,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
             with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
                 tmp_p = Path(tmp.name)
             try:
-                subprocess.run(["qrencode", "-o", str(tmp_p), "-s", "8", "-m", "2", "--", text], check=True, timeout=8)
+                subprocess.run(["qrencode", "-o", str(tmp_p), "-s", "10", "-m", "2", "--", text], check=True, timeout=8)
                 png = tmp_p.read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", "image/png")
