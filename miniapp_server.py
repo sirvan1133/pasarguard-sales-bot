@@ -706,6 +706,7 @@ def _fetch_user_subs_uncached(env: dict[str, str], user_id: int) -> list[dict]:
             "sub_url": sub_u,
             "renewed_by_link": bool(o.get("renewed_by_link")),
             "auto_renew": bool(bot.get_auto_renew(un).get("enabled")),
+            "months": o.get("months"),
             "limit_gb": int(o.get("gb", 0)),
             "used_gb": 0.0,
             "rem_gb": float(o.get("gb", 0)),
@@ -1129,6 +1130,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                         {
                             "username": f"demo_{uid % 10000}",
                             "sub_url": "https://demo-sub.example.com/sub/demo12345",
+                            "months": 1,
                             "limit_gb": 50,
                             "used_gb": round(random.uniform(6.5, 38.0), 2),
                             "status": "active",

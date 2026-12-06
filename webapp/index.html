@@ -684,7 +684,10 @@
         <button class="btn btn-sm" style="flex:1" onclick="copyQrSubName()">📋 کپی نام اشتراک</button>
       </div>
       <div class="btn-row" style="margin-top:10px">
-        <button class="btn" onclick="shareQrSubscription()">📤 اشتراک‌گذاری</button>
+        <button class="btn btn-sm" style="flex:1" onclick="copyQrFullInfo()">📋 کپی اطلاعات کامل</button>
+        <button class="btn btn-sm" style="flex:1" onclick="shareQrSubscription()">📤 اشتراک‌گذاری</button>
+      </div>
+      <div class="btn-row" style="margin-top:10px">
         <button class="btn btn-primary" onclick="closeQr()">بستن</button>
       </div>
     </div>
@@ -2763,6 +2766,8 @@
     }
 
     let qrSubName = '';
+    let qrInfoText = '';
+    let qrShareText = '';
     function openQr(index) {
       const sub = state.subs[index];
       const url = sub?.sub_url;
@@ -2771,26 +2776,40 @@
       const labels = { active: 'فعال', disabled: 'غیرفعال', expired: 'منقضی', limited: 'اتمام حجم', on_hold: 'در انتظار فعال‌سازی' };
       const format = value => Number(value).toLocaleString('fa-IR');
       const remaining = sub.rem_gb ?? Math.max(0, Number(sub.limit_gb) - Number(sub.used_gb || 0));
-      const details = [
-        `نام اشتراک: ${qrSubName}`,
-        `🆔 شناسه اشتراک: ${sub.username}`,
-        `وضعیت: ${labels[sub.status] || sub.status || 'نامشخص'}`,
-        `حجم: ${sub.limit_gb > 0 ? format(sub.limit_gb) + ' گیگابایت' : 'نامحدود'}`,
-        `مصرف: ${format(sub.used_gb || 0)} گیگابایت`,
-        `حجم باقی‌مانده: ${sub.limit_gb > 0 ? format(remaining) + ' گیگابایت' : 'نامحدود'}`,
-        `انقضا: ${sub.expire_text || 'نامشخص'}${sub.rem_days != null ? ' (' + format(sub.rem_days) + ' روز باقی‌مانده)' : ''}`,
-      ].join('\n');
-      document.getElementById('qrSubDetails').textContent = details;
+      // Package line mirrors the chat sub message: 🆔 username (GB / ماه).
+      // Fractional months are custom-days orders (days / 30) -> show days.
+      const dur = sub.months
+        ? (Number.isInteger(Number(sub.months)) ? `${format(sub.months)} ماه` : `${format(Math.round(sub.months * 30))} روز`)
+        : '';
+      const pkgParts = [];
+      if (sub.limit_gb > 0) pkgParts.push(`${format(sub.limit_gb)}GB`);
+      if (dur) pkgParts.push(dur);
+      const pkg = pkgParts.length ? ` (${pkgParts.join(' / ')})` : '';
+      const lines = [
+        ...(sub.alias ? [`🏷 ${sub.alias}`] : []),
+        `🆔 ${sub.username}${pkg}`,
+        `📊 وضعیت: ${labels[sub.status] || sub.status || 'نامشخص'}`,
+        `📦 مصرف: ${format(sub.used_gb || 0)} از ${sub.limit_gb > 0 ? format(sub.limit_gb) : '∞'} گیگابایت`,
+        `📊 باقی‌مانده: ${sub.limit_gb > 0 ? format(remaining) + ' گیگابایت' : 'نامحدود'}`,
+        `⏳ انقضا: ${sub.expire_text || 'نامشخص'}${sub.rem_days != null ? ' (' + format(sub.rem_days) + ' روز باقی‌مانده)' : ''}`,
+      ];
+      // Full info text for sending the sub to someone, like the chat message:
+      // every detail plus the link. Share passes the link as the share URL
+      // (Telegram appends it after the text); copy uses the text with the
+      // link inline so it pastes complete anywhere.
+      qrInfoText = lines.join('\n') + '\n\n🔗 لینک اشتراک:';
+      qrShareText = qrInfoText + '\n' + url;
+      document.getElementById('qrSubDetails').textContent = lines.join('\n');
       document.getElementById('qrImg').src = '/vpnapp/api/qr?text=' + encodeURIComponent(url);
       document.getElementById('qrSubUrl').innerText = url;
       document.getElementById('qrModal').classList.add('show');
     }
     function copyQrSubName() { if (qrSubName) copyText(qrSubName); }
+    function copyQrFullInfo() { if (qrShareText) copyText(qrShareText); }
     function shareQrSubscription() {
       const url = document.getElementById('qrSubUrl').textContent;
       if (!url) return;
-      const details = document.getElementById('qrSubDetails').textContent;
-      const shareUrl = 'https://t.me/share/url?' + new URLSearchParams({ url, text: details });
+      const shareUrl = 'https://t.me/share/url?' + new URLSearchParams({ url, text: qrInfoText });
       if (tg?.openTelegramLink) tg.openTelegramLink(shareUrl);
       else window.open(shareUrl, '_blank', 'noopener,noreferrer');
     }

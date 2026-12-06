@@ -964,8 +964,20 @@ check('QR modal has one-click copy buttons for the sub link and the sub name',
   'QR modal copy buttons missing');
 const openQrSrc = extract(html, 'function openQr(', '\n    function copyQrSubName', false);
 check('QR modal shows the sub name (alias or username) in its details',
-  openQrSrc.includes('نام اشتراک:') && openQrSrc.includes('qrSubName = sub.alias || sub.username'),
+  openQrSrc.includes('🏷 ${sub.alias}') && openQrSrc.includes('qrSubName = sub.alias || sub.username'),
   'QR details do not show the sub name');
+// --- QR modal: send/copy ALL sub info, like the chat sub message -----------
+check('QR modal has a copy-full-info button',
+  html.includes('📋 کپی اطلاعات کامل') && html.includes('copyQrFullInfo()'),
+  'QR modal copy-full-info button missing');
+check('openQr builds the full share text (package, status, usage, expiry, link)',
+  openQrSrc.includes('qrShareText = qrInfoText') && openQrSrc.includes('🔗 لینک اشتراک:') &&
+  openQrSrc.includes('📊 وضعیت:') && openQrSrc.includes('⏳ انقضا:') && openQrSrc.includes('sub.months'),
+  'openQr does not build the full share text');
+const shareSrc = extract(html, 'function shareQrSubscription(', '\n    function closeQr', false);
+check('share sends the full info text with the sub link',
+  shareSrc.includes('text: qrInfoText') && shareSrc.includes('t.me/share/url'),
+  'share does not send the full info text');
 
 wizardFlow.then(() => {
   console.log(`\n${pass} passed, ${fail} failed`);
