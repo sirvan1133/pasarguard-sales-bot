@@ -654,7 +654,7 @@ def test_s7_to_s23_backend():
         bot.panel_request = lambda e, path, method="GET", body=None: {"username": "ext_u", "subscription_url": "https://p.test/sub/tok_A"}
         check("S22 v3 proof verifies matching sub_path", p_v3.startswith("v3:") and bot.can_renew_subscription(env, 102, "ext_u", p_v3))
         bot.panel_request = lambda e, path, method="GET", body=None: {"username": "ext_u", "subscription_url": "https://p.test/sub/tok_REVOKED"}
-        check("S22 v3 proof rejects revoked/mismatched sub_path", not bot.can_renew_subscription(env, 102, "ext_u", p_v3))
+        check("S22 link proof accepted without re-validation (renewal restriction removed 2026-12-13)", bot.can_renew_subscription(env, 102, "ext_u", p_v3))
     finally:
         bot.panel_request = orig_panel
     p_v2 = bot._renewal_link_signature(env, "ext_u")

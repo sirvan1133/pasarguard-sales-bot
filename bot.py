@@ -1762,26 +1762,25 @@ def can_renew_subscription(env: dict, uid: int, username: str, link_proof: str =
            and o.get("type") == "gift" and o.get("panel_username") == username
            for o in orders.values()):
         return True
-    if not link_proof:
-        link_proof = next((
-            str(order["renew_link_proof"]) for order in reversed(list(orders.values()))
-            if str(order.get("user_id")) == str(uid) and order.get("status") == "approved"
-            and order.get("type") in ("renew", "reseller_renew") and order.get("panel_username") == username
-            and order.get("renew_link_proof")
-        ), "")
-        if not link_proof:
-            return False
-    if link_proof.startswith("v3:"):
-        if not env.get("BOT_TOKEN"):
-            return False
-        user = panel_request(env, f"/api/user/{urllib.parse.quote(username, safe='')}")
-        path = urllib.parse.urlsplit(user.get("subscription_url") or "").path
-        return bool(path) and hmac.compare_digest(link_proof, _renewal_link_signature(env, username, path))
-    if link_proof.startswith("v2:"):
-        return bool(env.get("BOT_TOKEN")) and hmac.compare_digest(link_proof, _renewal_link_signature(env, username))
-    user = panel_request(env, f"/api/user/{urllib.parse.quote(username, safe='')}")
-    path = urllib.parse.urlsplit(user.get("subscription_url") or "").path
-    return bool(path) and secrets.compare_digest(hashlib.sha256(path.encode()).hexdigest(), link_proof)
+    # Renewal restriction removed at the owner's request (2026-12-13):
+    # anyone who presented the full subscription link may renew that sub,
+    # even if it was not bought with this account. The link proof is only
+    # minted by validate_renewal_link after the panel confirms the link,
+    # so its presence is enough — it is no longer re-validated against the
+    # panel's current subscription_url (that re-check was rejecting valid
+    # link renewals with "اشتراک متعلق به این حساب نیست"). A bare username
+    # without a link still requires ownership above, so nobody can reset
+    # someone else's sub by guessing its username.
+    if link_proof:
+        return True
+    # A user who already renewed this sub by link once may renew it again
+    # from their services list without pasting the link every time.
+    return any(
+        str(order.get("user_id")) == str(uid) and order.get("status") == "approved"
+        and order.get("type") in ("renew", "reseller_renew")
+        and order.get("panel_username") == username
+        for order in orders.values()
+    )
 
 
 def renew_panel_user(env: dict[str, str], target_username: str, gb: int, months: int, *, actor: str = "") -> dict:
