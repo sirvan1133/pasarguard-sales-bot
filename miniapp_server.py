@@ -3303,7 +3303,7 @@ class MiniAppHandler(BaseHTTPRequestHandler):
                 return self._send_json(400, {"error": "نام کاربری سرویس نامعتبر است"})
             orders = bot.load_json(bot.ORDERS_PATH)
             matched = [o for o in orders.values() if o.get("panel_username") == uname]
-            owns = bot.owns_subscription(orders, uid, uname)
+            owns = bot.can_renew_subscription(env, uid, uname)
             if not owns and uid not in bot.get_admin_ids(env):
                 return self._send_json(403, {"error": "دسترسی به این سرویس ندارید"})
             try:

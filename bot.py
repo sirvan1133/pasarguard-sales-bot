@@ -7911,7 +7911,7 @@ def handle_callback(token: str, env: dict[str, str], cb: dict) -> None:
         action, uname = data.split(":", 1)
         orders = load_json(ORDERS_PATH)
         owns = owns_subscription(orders, user_id, uname)
-        if not owns and action != "sub_revoke":
+        if not owns:
             try:
                 owns = can_renew_subscription(env, user_id, uname)
             except Exception:
